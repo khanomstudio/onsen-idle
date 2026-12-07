@@ -150,7 +150,7 @@
 `art/chibi_wc/<名前>.png`（名前は `NAME_ART`）があると、景色を歩く従業員がドット絵の代わりにその絵になる（背の高さ `CHIBI_H`、歩くときはぴょこぴょこ跳ねる）。ドット絵の装備は重ねない。
 - `python3 tools/prepare_chibi.py 元の絵.webp yuzu --check`：白い紙と、まわりのにじみ・飛び散りを消して高さ256pxで書き出す（`--check` で暗い地に置いた確認用の絵を /tmp に出す）
 - 横向きの絵 `art/chibi_wc/<名前>_left.png` / `<名前>_right.png` があると、歩くときはその向きの絵になり、立ち止まると正面の絵に戻る。ないときは正面の絵を左右反転して歩く。作り方は同じ（`python3 tools/prepare_chibi.py 左向き.webp yuzu_left`）。白髪や色白の顔が背景といっしょに消えるときは `--white` を付ける（背景がまっ白な絵用に、紙とみなす白をきびしくする）。腕と体のすきまに白い紙が残るときは `--white --gaps`
-- 客：`art/chibi_wc/guest_<種類>_left.png` / `_right.png`（種類は `GUEST_WC`：father・tourist・toji・woman・child）があると、景色を歩く客はこの水彩の客になる（`guest_<種類>.png` の正面の絵があれば、止まると正面を向く）。湯につかるときは頭と肩（上 `SOAK_PART`）だけ見せる
+- 客：`art/chibi_wc/guest_<種類>_left.png` / `_right.png`（種類は `GUEST_WC`：father・tourist・toji・woman・child）があると、景色を歩く客はこの水彩の客になる（`guest_<種類>.png` の正面の絵があれば、止まると正面を向く）。湯につかるときは頭と肩（上 `SOAK_PART`）だけ見せる。`guest_<種類>_bath.png`（湯につかった肩から上の絵、水は描かない）があれば、湯船ではそれに替える（高さは歩く背の `BATH_H` 倍、下の端が湯の面に来る）。下の18%は透明にぼかしてあり、湯になじむ。子どもの絵は湯気が体にくっついていたので、湯気の所を白で塗ってから `--white` で切った
 - 体から離れた飛び散りは消えるが、体にくっついたうすいにじみは少し残る。にじみのない絵ほどきれいに切れる
 - 二世など NAME_ART にない名前の人は、今までどおりドット絵
 
