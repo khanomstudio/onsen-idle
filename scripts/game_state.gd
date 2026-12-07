@@ -9,6 +9,7 @@ signal blend_made(def: Dictionary, first: bool)   # 湯を混ぜた（first は�
 signal married(a: Dictionary, b: Dictionary)
 signal raid_changed(phase: String)               # 襲撃："warn" / "wave" / "won" / "lost" / "clear"
 signal stray_arrived(species: String)            # 時代の珍しい子が軒下に来た（迎えるまで待っている）
+signal day_started(daily: Dictionary, birthdays: Array)   # 日付が変わった（今日の小さな出来事・誕生日の人）
 signal story_page(chapter: int, page: int)         # 女将の日記に新しいページ
 signal book_milestone(level: int)                  # 宿の図鑑が10件ふえた（level = 10件ごとの段）
 signal bustle_changed(on: bool)                   # 大繁盛が始まった／終わった
@@ -41,6 +42,7 @@ const Ads := preload("res://scripts/ads.gd")
 const Pets := preload("res://scripts/pets.gd")
 const Requests := preload("res://scripts/requests.gd")
 const Story := preload("res://scripts/story.gd")
+const Seasons := preload("res://scripts/seasons.gd")
 
 const SAVE_PATH := "user://save.json"
 const OFFLINE_CAP_SEC := 8 * 3600   # 留守中に進むのは最大8時間ぶん
@@ -113,6 +115,8 @@ var pet_book: Dictionary = {}       # 図鑑（代を越えて残る）：飼っ
 var dish_book: Dictionary = {}      # 図鑑：名物にしたことのある料理の id → 回数
 var festival_book: Dictionary = {}  # 図鑑：見たことのある復活祭の id → 回数
 var era_book: Dictionary = {}       # 図鑑：営んだことのある時代の名前 → 1
+var last_day: String = ""          # 今日の出来事を知らせた日（"2026-12-07"）
+var _date: Dictionary = {}          # いまの日付（2秒ごとに読む）
 var story_pages: Dictionary = {}    # 女将の日記：読めるようになったページ "章-ページ" → 1（代を越えて残る）
 var story_unread: int = 0           # まだ開いていない新しいページの数
 var book_level: int = 0             # 図鑑の段（10件ごと）。段ごとに収入が少し上がる
@@ -268,7 +272,7 @@ var _payments: Array = []   # これから払われる [{left: 秒, facility, am
 ## 客が来る間隔（秒）。宿の★が高いほどよく来る
 func visit_gap() -> float:
 	var gap := clampf(4.0 / (1.0 + 0.15 * (stars() - 1)), 1.2, 4.0)
-	return gap / ((1.0 + blend_effect("visit") + pet_effect("visit")) * festival_multiplier("odori", 2.0) * (BUSTLE_MULT if bustle_left > 0.0 else 1.0) * (1.0 + fame_visit()))
+	return gap / ((1.0 + blend_effect("visit") + pet_effect("visit") + season_effect("visit")) * festival_multiplier("odori", 2.0) * (BUSTLE_MULT if bustle_left > 0.0 else 1.0) * (1.0 + fame_visit()))
 
 
 ## いま客が使える施設（湯といつでもあるお土産屋のほか、台所や改装があれば食事・宿泊）
@@ -565,12 +569,76 @@ func _tick_book(delta: float) -> void:
 	if dish != "" and not dish_book.has(dish):
 		dish_book[dish] = 1
 	_tick_story()
+	_tick_day()
 	var lv := book_count().x / BOOK_STEP
 	if lv > book_level:
 		book_level = lv
 		jot("宿の図鑑が%d件になった。収入がずっと +%d%%" % [lv * BOOK_STEP, int(round(BOOK_BONUS * 100.0 * lv))], true)
 		book_milestone.emit(lv)
 		changed.emit()
+
+
+# ---------------------------------------------------------------- 季節・今日の小さな出来事・誕生日
+
+func today() -> Dictionary:
+	if _date.is_empty():
+		_date = Time.get_date_dict_from_system()
+	return _date
+
+
+func season() -> Dictionary:
+	return Seasons.SEASONS[Seasons.season_id(int(today()["month"]))]
+
+
+func daily() -> Dictionary:
+	var d := today()
+	return Seasons.daily_for(int(d["year"]), int(d["month"]), int(d["day"]))
+
+
+## 季節と今日の出来事の効き目
+func season_effect(kind: String) -> float:
+	var v := 0.0
+	for def in [season(), daily()]:
+		if def.get("effect", "") == kind:
+			v += float(def["value"])
+	return v
+
+
+func _roll_birthday() -> String:
+	var days := [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+	var mo := _rng.randi_range(1, 12)
+	return "%02d-%02d" % [mo, _rng.randi_range(1, days[mo - 1])]
+
+
+func is_birthday(member: Dictionary) -> bool:
+	return str(member.get("birthday", "")) == Seasons.md_key(today())
+
+
+func birthday_text(member: Dictionary) -> String:
+	var b := str(member.get("birthday", ""))
+	if b.length() != 5:
+		return ""
+	return "%d月%d日" % [int(b.substr(0, 2)), int(b.substr(3, 2))]
+
+
+## 日付が変わったら（はじめて開いた日も）今日の出来事と誕生日を知らせる
+func _tick_day() -> void:
+	_date = Time.get_date_dict_from_system()
+	if opening != "":
+		return
+	var key := Seasons.today_key(_date)
+	if key == last_day:
+		return
+	last_day = key
+	var dl := daily()
+	jot("%s。今日は「%s」：%s" % [season()["line"], dl["name"], dl["line"]])
+	var names := []
+	for m in staff:
+		if is_birthday(m):
+			names.append(m["name"])
+			jot("今日は%sの誕生日。みんなでお祝いした（今日は経験 +%d%%）" % [m["name"], int(Seasons.BIRTHDAY_XP * 100.0)], true)
+	day_started.emit(dl, names)
+	changed.emit()
 
 
 # ---------------------------------------------------------------- 女将の日記（7章の話）
@@ -1106,6 +1174,7 @@ func _make_candidate() -> Dictionary:
 		"study_apt": Licenses.roll_aptitude(_rng),
 		"stats": stats,
 		"talents": StaffTraits.roll_talents(_rng, float(office()["two_talents"])),
+		"birthday": _roll_birthday(),
 	}
 	m["role"] = StaffTraits.best_role(m, unlocked_roles())
 	# まれにレア役割の人が来る（雇用所のランクが高いほど来やすい）
@@ -1270,7 +1339,7 @@ func _gain_xp(member: Dictionary, seconds: float) -> int:
 		if not is_same(other, member):
 			team += member_bonus(other, "team_xp")
 	team += kakun_sum("team_xp")
-	member["xp"] += seconds * TRAITS.get(member["trait"], 1.0) * StaffTraits.xp_multiplier(member) * (1.0 + Items.effect(member.get("item", ""), "xp") + member_bonus(member, "xp") + team + blend_effect("xp") + inn_effect("xp")) * festival_multiplier("kagura", 2.0)
+	member["xp"] += seconds * TRAITS.get(member["trait"], 1.0) * StaffTraits.xp_multiplier(member) * (1.0 + Items.effect(member.get("item", ""), "xp") + member_bonus(member, "xp") + team + blend_effect("xp") + inn_effect("xp") + (Seasons.BIRTHDAY_XP if is_birthday(member) else 0.0)) * festival_multiplier("kagura", 2.0)
 	var ups := 0
 	while member["xp"] >= xp_to_next(member["level"]):
 		member["xp"] -= xp_to_next(member["level"])
@@ -2083,7 +2152,7 @@ func inn_effect(kind: String) -> float:
 	for def in [Policies.policy_def(policy), Policies.dish_def(dish)]:
 		if def.get("effect", "") == kind:
 			v += float(def["value"])
-	return v + pet_effect(kind)
+	return v + pet_effect(kind) + season_effect(kind)
 
 
 func policy_unlocked() -> bool:
@@ -2258,6 +2327,7 @@ func _load_generations(data: Dictionary) -> void:
 	era_book = _load_counts(data.get("era_book", {}))
 	book_level = int(data.get("book_level", 0))
 	story_pages = _load_counts(data.get("story_pages", {}))
+	last_day = str(data.get("last_day", ""))
 	story_unread = int(data.get("story_unread", 0))
 	tally = {}
 	var td = data.get("tally", {})
@@ -3098,6 +3168,7 @@ func save_game() -> void:
 		"era_book": era_book,
 		"book_level": book_level,
 		"story_pages": story_pages,
+		"last_day": last_day,
 		"story_unread": story_unread,
 		"requests": requests,
 		"requests_done": requests_done,
@@ -3297,6 +3368,7 @@ func load_game() -> void:
 func _load_member(m: Dictionary) -> Dictionary:
 	var out := {
 		"name": str(m.get("name", "ゆず")),
+		"birthday": str(m.get("birthday", _roll_birthday())),
 		"role": str(m.get("role", "受付")),
 		"trait": str(m.get("trait", "ふつう")),
 		"level": int(m.get("level", 1)),
