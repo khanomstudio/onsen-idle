@@ -3318,9 +3318,11 @@ static func daylight_at(hour: float) -> Color:
 
 func _apply_daylight() -> void:
 	var c := Color(1, 1, 1)
+	var tm := Time.get_time_dict_from_system()
+	var hour := float(tm["hour"]) + float(tm["minute"]) / 60.0
+	Sfx.set_night(hour >= 19.5 or hour < 5.0)
 	if Settings.get_value("day_night"):
-		var t := Time.get_time_dict_from_system()
-		c = daylight_at(float(t["hour"]) + float(t["minute"]) / 60.0)
+		c = daylight_at(hour)
 	_scene.modulate = c
 	if _big_bg:
 		_big_bg.modulate = c
@@ -4226,6 +4228,8 @@ func _on_setting_toggled(on: bool, key: String) -> void:
 	Settings.set_value(key, on)
 	if key == "day_night":
 		_apply_daylight()
+	if key == "ambient" or key == "bgm":
+		Sfx.refresh_loops()
 	if key == "sound":
 		Sfx.set_enabled(on)
 	if key == "always_on_top":

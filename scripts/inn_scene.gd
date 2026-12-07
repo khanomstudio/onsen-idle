@@ -49,6 +49,19 @@ var _guests: Array[Sprite2D] = []
 var _event_animal: Sprite2D
 var _drill: Sprite2D
 var _tamed: Dictionary = {}   # 動物id → Sprite2D
+var _decos: Dictionary = {}   # 景色の飾り id → Sprite2D（宿が育つと増える）
+
+## 景色が育つ：宿の評判や代を重ねると、飾りが少しずつ増える。
+## x は景色の左端からの位置（拡大後のpx）。need は [種類, 数]：stars（★）/ generation（代）/ book（図鑑の段）
+const DECOS := [
+	{"id": "toro", "x": 250.0, "need": ["stars", 2], "name": "石灯籠"},
+	{"id": "bench", "x": 300.0, "need": ["stars", 3], "name": "縁台"},
+	{"id": "nobori", "x": 262.0, "need": ["stars", 4], "name": "のぼり旗"},
+	{"id": "sakura", "x": 368.0, "need": ["stars", 5], "name": "桜の木"},
+	{"id": "torii", "x": 70.0, "need": ["generation", 2], "name": "小さな鳥居"},
+	{"id": "kaki", "x": 540.0, "need": ["generation", 3], "name": "竹垣"},
+	{"id": "tanuki", "x": 228.0, "need": ["book", 3], "name": "狸の置物"},
+]
 var _pets: Dictionary = {}    # 飼っている子の species → Sprite2D（宿の前をうろうろする）
 var _stray: Sprite2D          # 軒下で待っている迷い子
 var _paid_wait: Dictionary = {}     # 施設 → 次に「+○円」を出せるまでの秒数（たくさん出すぎないように）
@@ -78,6 +91,11 @@ func _ready() -> void:
 	_noren.centered = false
 	_noren.visible = false
 	add_child(_noren)
+	for d in DECOS:   # 建物の手前、人より奥に描く（人はあとから足すので上に重なる）
+		var dsp := _sprite("deco_" + d["id"])
+		dsp.visible = false
+		add_child(dsp)
+		_decos[d["id"]] = dsp
 	_sync_skins()
 	_hover = Label.new()
 	_hover.add_theme_font_size_override("font_size", 13)
@@ -298,6 +316,7 @@ func _sync() -> void:
 	_sync_equipment()
 	_drill.visible = GameState.drilling or not GameState.springs.is_empty()
 	_sync_pets()
+	_sync_decos()
 
 
 ## のれんと湯船の見た目（お土産屋で選ぶ）
@@ -466,6 +485,28 @@ func _sync_pets() -> void:
 		add_child(_stray)
 	_stray.visible = true
 	_stray.position = Vector2(_inn.position.x + _size(_inn).x * 0.45, _ground - _size(_stray).y)
+
+
+## 景色が育つ：条件を満たした飾りを出す。はじめて出たときは名前を浮かべる
+func _sync_decos() -> void:
+	for d in DECOS:
+		var sp: Sprite2D = _decos[d["id"]]
+		var need: Array = d["need"]
+		var have := 0
+		match str(need[0]):
+			"stars":
+				have = GameState.stars()
+			"generation":
+				have = GameState.generation
+			"book":
+				have = GameState.book_level
+		var on := have >= int(need[1])
+		sp.position = Vector2(_left + float(d["x"]), _ground - _size(sp).y)
+		if on and not sp.visible and _ground > 0.0 and sp.get_meta("shown", false) == false and is_inside_tree():
+			if sp.get_meta("ready", false):
+				_float_text("%sができた" % d["name"], sp.position + Vector2(-10, -18), Color(1.0, 0.95, 0.7), 13, 2.5)
+		sp.set_meta("ready", true)
+		sp.visible = on
 
 
 ## ペットがうろうろする横位置：雇用所から宿の前まで

@@ -13,6 +13,15 @@ var _players: Array[AudioStreamPlayer] = []
 var _last: Dictionary = {}
 var enabled := true
 
+# 環境音とBGM（ずっと小さく流れる）
+const AMBIENT_DB := -24.0
+const BGM_DB := -18.0
+const LOOP_SEC := 8.0
+var _water: AudioStreamPlayer
+var _mushi: AudioStreamPlayer
+var _bgm: AudioStreamPlayer
+var _night := false
+
 
 func _ready() -> void:
 	enabled = Settings.get_value("sound")
@@ -25,6 +34,11 @@ func _ready() -> void:
 		p.volume_db = VOLUME_DB
 		add_child(p)
 		_players.append(p)
+	_water = _loop_player(_load_or("ambient_water", _make_water), AMBIENT_DB)
+	_mushi = _loop_player(_load_or("ambient_night", _make_mushi), AMBIENT_DB - 4.0)
+	if ResourceLoader.exists("res://art/bgm/main.ogg"):
+		_bgm = _loop_player(load("res://art/bgm/main.ogg"), BGM_DB)
+	refresh_loops()
 
 
 ## 名前の音を鳴らす（"coin" / "chime" / "taiko" / "pop"）
@@ -103,3 +117,91 @@ func _to_wav(buf: PackedFloat32Array, gain: float) -> AudioStreamWAV:
 	wav.stereo = false
 	wav.data = data
 	return wav
+
+
+# ---------------------------------------------------------------- 環境音・BGM
+
+func _loop_player(stream: AudioStream, db: float) -> AudioStreamPlayer:
+	if stream is AudioStreamWAV:
+		stream.loop_mode = AudioStreamWAV.LOOP_FORWARD
+		stream.loop_end = stream.data.size() / 2
+	elif stream is AudioStreamOggVorbis:
+		stream.loop = true
+	var p := AudioStreamPlayer.new()
+	p.stream = stream
+	p.volume_db = db
+	add_child(p)
+	return p
+
+
+## 夜は虫の声も混ぜる（main.gd が時刻に合わせて呼ぶ）
+func set_night(on: bool) -> void:
+	if _night == on:
+		return
+	_night = on
+	refresh_loops()
+
+
+## 設定に合わせて、環境音とBGMを流す・止める
+func refresh_loops() -> void:
+	var amb := Settings.get_value("ambient")
+	_set_playing(_water, amb)
+	_set_playing(_mushi, amb and _night)
+	_set_playing(_bgm, Settings.get_value("bgm"))
+
+
+func _set_playing(p: AudioStreamPlayer, on: bool) -> void:
+	if p == null:
+		return
+	if on and not p.playing:
+		p.play()
+	elif not on and p.playing:
+		p.stop()
+
+
+## 湯の流れる音：やわらかくしたノイズに、ときどき小さな泡の音。つなぎ目が目立たないよう端を重ねる
+func _make_water() -> AudioStreamWAV:
+	var n := int(LOOP_SEC * RATE)
+	var fade := int(0.5 * RATE)
+	var buf := PackedFloat32Array()
+	buf.resize(n + fade)
+	var lp := 0.0
+	var lp2 := 0.0
+	for i in buf.size():
+		var t := float(i) / RATE
+		lp += (randf() * 2.0 - 1.0 - lp) * 0.08
+		lp2 += (lp - lp2) * 0.3
+		var swell := 0.75 + 0.25 * sin(TAU * t / LOOP_SEC * 2.0) * sin(TAU * t / LOOP_SEC * 3.0)
+		buf[i] = lp2 * swell
+	# 泡：小さく上がっていく音
+	for k in 14:
+		var start := randi_range(0, n - int(0.08 * RATE))
+		var f0 := randf_range(500.0, 900.0)
+		for j in int(0.06 * RATE):
+			var t := float(j) / RATE
+			buf[start + j] += 0.15 * sin(TAU * (f0 + 4000.0 * t) * t) * exp(-t / 0.02)
+	for i in fade:   # 終わりを始まりに重ねて、つなぎ目をなくす
+		var a := float(i) / fade
+		buf[i] = buf[i] * a + buf[n + i] * (1.0 - a)
+	buf.resize(n)
+	return _to_wav(buf, 0.5)
+
+
+## 夜の虫の声：高い音が「りりり」と鳴っては休む
+func _make_mushi() -> AudioStreamWAV:
+	var n := int(LOOP_SEC * RATE)
+	var buf := PackedFloat32Array()
+	buf.resize(n)
+	var t0 := 0.2
+	while t0 < LOOP_SEC - 1.0:
+		var f := randf_range(3800.0, 4600.0)
+		var pulses := randi_range(4, 9)
+		for p in pulses:
+			var s := int((t0 + p * 0.05) * RATE)
+			for j in int(0.03 * RATE):
+				if s + j >= n:
+					break
+				var t := float(j) / RATE
+				buf[s + j] += sin(TAU * f * t) * sin(PI * t / 0.03)
+		t0 += pulses * 0.05 + randf_range(0.4, 1.2)
+	return _to_wav(buf, 0.35)
