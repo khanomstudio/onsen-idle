@@ -80,6 +80,24 @@ var _career_list: Label
 var _license_list: VBoxContainer
 var _career_hint: Label
 var _career_target := -1
+var _era_button: Button              # 何代目・時代。押すと代替わりの画面
+var _era_panel: Panel
+var _era_header: Label
+var _era_tab_era: Button
+var _era_tab_kakun: Button
+var _era_page_era: VBoxContainer
+var _era_page_kakun: Control
+var _era_desc: Label
+var _era_rows: Array = []            # [{bar, label}]（★・源泉・稼いだ額）
+var _era_legend_row: HBoxContainer   # 伝説にする従業員を選ぶ
+var _era_legend_pick: Array = []     # 選んだ従業員の番号
+var _era_legend_shown := ""
+var _era_succeed: Button
+var _era_confirm := false            # 「代を譲る」を1回押した（もう1回で確定）
+var _era_note: Label
+var _kakun_buttons: Dictionary = {}  # 家訓id → Button
+var _kakun_hover := ""
+var _kakun_hint: Label
 var _event_panel: Panel
 var _event_label: Label
 var _event_picture: TextureRect
@@ -141,9 +159,18 @@ func _build_ui() -> void:
 	left.custom_minimum_size = Vector2(LEFT_WIDTH, 0)
 	columns.add_child(left)
 
+	var coin_row := HBoxContainer.new()
+	left.add_child(coin_row)
 	_coin_label = Label.new()
 	_coin_label.add_theme_font_size_override("font_size", 22)
-	left.add_child(_coin_label)
+	_coin_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	coin_row.add_child(_coin_label)
+	_era_button = Button.new()
+	_era_button.add_theme_font_size_override("font_size", 12)
+	_era_button.tooltip_text = "代替わり：時代の目標と家訓"
+	_era_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_era_button.pressed.connect(func(): _open_overlay(_era_panel, not _era_panel.visible))
+	coin_row.add_child(_era_button)
 
 	_rate_label = Label.new()
 	left.add_child(_rate_label)
@@ -221,8 +248,9 @@ func _build_ui() -> void:
 	_build_rest_panel()
 	_build_career_panel()
 	_build_rating_panel()
+	_build_era_panel()
 	var theme := _make_theme()
-	for c in [_inn, _skill_panel, _equip_panel, _staff_skill_panel, _profile_panel, _office_panel, _rest_panel, _career_panel, _rating_panel, _event_panel]:
+	for c in [_inn, _skill_panel, _equip_panel, _staff_skill_panel, _profile_panel, _office_panel, _rest_panel, _career_panel, _rating_panel, _era_panel, _event_panel]:
 		c.theme = theme
 
 	_notice_label = Label.new()
@@ -872,6 +900,8 @@ func _make_candidate_card(m: Dictionary, i: int) -> Button:
 	var who := Label.new()
 	var rare: bool = m.get("rare_role", "") != ""
 	who.text = "%s\n%s%s %s" % [m["name"], "◆" if rare else "", m["role"], traits.rank(traits.aptitude(m, m["role"]))]
+	if m.get("lineage", "") != "":
+		card.tooltip_text = "伝説の%s。押すと詳しい能力" % m["lineage"]
 	who.add_theme_font_size_override("font_size", 13)
 	who.add_theme_color_override("font_color", Color(0.62, 0.38, 0.05) if rare else Color(0.25, 0.17, 0.12))
 	top.add_child(who)
@@ -886,6 +916,12 @@ func _make_candidate_card(m: Dictionary, i: int) -> Button:
 	stats.add_theme_font_size_override("font_size", 12)
 	stats.add_theme_color_override("font_color", Color(0.25, 0.17, 0.12))
 	col.add_child(stats)
+	if m.get("lineage", "") != "":
+		var kin := Label.new()
+		kin.text = "◇" + m["lineage"]
+		kin.add_theme_font_size_override("font_size", 12)
+		kin.add_theme_color_override("font_color", Color(0.55, 0.2, 0.45))
+		col.add_child(kin)
 	for name_ in traits.talent_names(m):
 		var t := Label.new()
 		t.text = "★" + name_
@@ -1193,7 +1229,7 @@ func _set_skills_open(open: bool) -> void:
 
 ## 宿パネルの上に重ねる画面（スキル・装備・評価）を1つだけ開く。open=false で閉じる
 func _open_overlay(panel: Panel, open: bool) -> void:
-	for p in [_skill_panel, _equip_panel, _rating_panel, _staff_skill_panel, _profile_panel, _office_panel, _rest_panel, _career_panel]:
+	for p in [_skill_panel, _equip_panel, _rating_panel, _staff_skill_panel, _profile_panel, _office_panel, _rest_panel, _career_panel, _era_panel]:
 		p.visible = open and p == panel
 	_inn.visible = not open
 	_refresh()
@@ -1259,6 +1295,263 @@ func _build_rating_panel() -> void:
 	hint.add_theme_font_size_override("font_size", 12)
 	hint.modulate = Color(1, 1, 1, 0.7)
 	box.add_child(hint)
+
+
+# ---------------------------------------------------------------- 代替わり
+
+const KAKUN_BUTTON := Vector2(150, 26)
+
+
+## 「初代」「二代目」…
+func _gen_name(n: int) -> String:
+	const KANJI := ["", "一", "二", "三", "四", "五", "六", "七", "八", "九", "十"]
+	if n <= 1:
+		return "初代"
+	return "%s代目" % (KANJI[n] if n < KANJI.size() else str(n))
+
+
+func _build_era_panel() -> void:
+	_era_panel = Panel.new()
+	_era_panel.size = INN_SIZE
+	_era_panel.add_theme_stylebox_override("panel", _panel_style(Color(0.24, 0.17, 0.2, 0.97)))
+	_era_panel.visible = false
+	add_child(_era_panel)
+
+	var box := VBoxContainer.new()
+	box.position = Vector2(12, 8)
+	box.size = INN_SIZE - Vector2(24, 16)
+	box.add_theme_constant_override("separation", 4)
+	_era_panel.add_child(box)
+
+	var header := HBoxContainer.new()
+	box.add_child(header)
+	_era_header = Label.new()
+	_era_header.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_era_header.clip_text = true
+	_era_header.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	header.add_child(_era_header)
+	_era_tab_era = Button.new()
+	_era_tab_era.text = "時代"
+	_era_tab_era.toggle_mode = true
+	_era_tab_era.pressed.connect(func(): _set_era_tab(false))
+	header.add_child(_era_tab_era)
+	_era_tab_kakun = Button.new()
+	_era_tab_kakun.text = "家訓"
+	_era_tab_kakun.toggle_mode = true
+	_era_tab_kakun.pressed.connect(func(): _set_era_tab(true))
+	header.add_child(_era_tab_kakun)
+	var back := Button.new()
+	back.text = "戻る"
+	back.pressed.connect(func(): _open_overlay(_era_panel, false))
+	header.add_child(back)
+
+	# --- 時代のページ ---
+	_era_page_era = VBoxContainer.new()
+	_era_page_era.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_era_page_era.add_theme_constant_override("separation", 3)
+	box.add_child(_era_page_era)
+	_era_desc = Label.new()
+	_era_desc.add_theme_font_size_override("font_size", 12)
+	_era_desc.modulate = Color(1, 1, 1, 0.75)
+	_era_desc.clip_text = true
+	_era_desc.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_era_page_era.add_child(_era_desc)
+	for _i in 3:
+		var row := HBoxContainer.new()
+		_era_page_era.add_child(row)
+		var bar := ProgressBar.new()
+		bar.max_value = 100.0
+		bar.show_percentage = false
+		var fill := StyleBoxFlat.new()
+		fill.bg_color = Color(0.95, 0.75, 0.35)
+		fill.set_corner_radius_all(3)
+		bar.add_theme_stylebox_override("fill", fill)
+		bar.custom_minimum_size = Vector2(150, 12)
+		bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		row.add_child(bar)
+		var label := Label.new()
+		label.add_theme_font_size_override("font_size", 12)
+		row.add_child(label)
+		_era_rows.append({"bar": bar, "label": label})
+	var t := Label.new()
+	t.text = "伝説にする人（最大%d人。次の代から子や孫が雇用所に来る）" % GameState.Eras.MAX_LEGENDS
+	t.add_theme_font_size_override("font_size", 12)
+	t.modulate = Color(1, 1, 1, 0.75)
+	_era_page_era.add_child(t)
+	var legend_scroll := ScrollContainer.new()
+	legend_scroll.custom_minimum_size = Vector2(0, 30)
+	legend_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_era_page_era.add_child(legend_scroll)
+	_era_legend_row = HBoxContainer.new()
+	_era_legend_row.add_theme_constant_override("separation", 4)
+	legend_scroll.add_child(_era_legend_row)
+	var bottom := HBoxContainer.new()
+	_era_page_era.add_child(bottom)
+	_era_note = Label.new()
+	_era_note.add_theme_font_size_override("font_size", 12)
+	_era_note.modulate = Color(1, 1, 1, 0.75)
+	_era_note.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_era_note.clip_text = true
+	_era_note.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	bottom.add_child(_era_note)
+	_era_succeed = Button.new()
+	_era_succeed.pressed.connect(_on_succeed_pressed)
+	bottom.add_child(_era_succeed)
+
+	# --- 家訓のページ（枝分かれの木） ---
+	_era_page_kakun = Control.new()
+	_era_page_kakun.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_era_page_kakun.visible = false
+	_era_page_kakun.draw.connect(_draw_kakun_lines)
+	box.add_child(_era_page_kakun)
+	for d in GameState.Eras.KAKUN:
+		var b := Button.new()
+		var r := _kakun_rect(d["id"])
+		b.position = r.position
+		b.size = r.size
+		b.add_theme_font_size_override("font_size", 12 if r.size.x > 100 else 11)
+		b.clip_text = true
+		b.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		var id: String = d["id"]
+		b.pressed.connect(func(): GameState.learn_kakun(id))
+		b.mouse_entered.connect(func(): _kakun_hover = "%s：%s（格 %d）" % [d["name"], d["desc"], d["cost"]]; _refresh_era())
+		b.mouse_exited.connect(func(): _kakun_hover = ""; _refresh_era())
+		_era_page_kakun.add_child(b)
+		_kakun_buttons[id] = b
+	_kakun_hint = Label.new()
+	_kakun_hint.add_theme_font_size_override("font_size", 12)
+	_kakun_hint.modulate = Color(1, 1, 1, 0.75)
+	_kakun_hint.position = Vector2(0, 118)
+	_kakun_hint.size = Vector2(INN_SIZE.x - 24, 20)
+	_kakun_hint.clip_text = true
+	_kakun_hint.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_era_page_kakun.add_child(_kakun_hint)
+
+	GameState.succeeded.connect(func(gen, gain): _show_notice("%sに宿を譲りました。時代は「%s」へ。宿の格 +%d" % [_gen_name(gen), GameState.era()["name"], gain]))
+	_set_era_tab(false)
+
+
+## 家訓の木の置き場所：根が上、3本の枝が2段目、葉が3段目に2つずつ
+func _kakun_rect(id: String) -> Rect2:
+	var col := {"a": 0, "b": 1, "c": 2}
+	if id == "k_r":
+		return Rect2(Vector2(243, 0), KAKUN_BUTTON)
+	var x0 := 6 + 212 * int(col.get(id.substr(2, 1), 0))
+	if id.length() == 3:
+		return Rect2(Vector2(x0 + 25, 40), KAKUN_BUTTON)
+	var leaf := Vector2(98, KAKUN_BUTTON.y)
+	return Rect2(Vector2(x0 + (102 if id.ends_with("2") else 0), 80), leaf)
+
+
+func _draw_kakun_lines() -> void:
+	for d in GameState.Eras.KAKUN:
+		if d["parent"] == "":
+			continue
+		var pr := _kakun_rect(d["parent"])
+		var cr := _kakun_rect(d["id"])
+		var a := pr.position + Vector2(pr.size.x / 2, pr.size.y)
+		var b := cr.position + Vector2(cr.size.x / 2, 0)
+		var col := Color(0.95, 0.8, 0.45) if GameState.kakun_learned(d["id"]) else Color(1, 1, 1, 0.3)
+		var mid := (a.y + b.y) / 2
+		_era_page_kakun.draw_polyline(PackedVector2Array([a, Vector2(a.x, mid), Vector2(b.x, mid), b]), col, 2.0)
+
+
+func _set_era_tab(kakun: bool) -> void:
+	_era_page_era.visible = not kakun
+	_era_page_kakun.visible = kakun
+	_era_tab_era.button_pressed = not kakun
+	_era_tab_kakun.button_pressed = kakun
+	_era_confirm = false
+	_refresh_era()
+
+
+func _on_succeed_pressed() -> void:
+	if not _era_confirm:
+		_era_confirm = true
+		_refresh_era()
+		return
+	_era_confirm = false
+	var picks := _era_legend_pick.duplicate()
+	_era_legend_pick = []
+	_era_legend_shown = ""
+	if GameState.succeed(picks):
+		_open_overlay(_era_panel, false)
+
+
+func _toggle_legend(i: int) -> void:
+	if _era_legend_pick.has(i):
+		_era_legend_pick.erase(i)
+	elif _era_legend_pick.size() < GameState.Eras.MAX_LEGENDS:
+		_era_legend_pick.append(i)
+	_era_legend_shown = ""
+	_refresh_era()
+
+
+func _refresh_era() -> void:
+	var era := GameState.era()
+	_era_button.text = "%s・%s" % [_gen_name(GameState.generation), era["name"]]
+	if GameState.era_goal_met():
+		_era_button.text += " ✦"
+	_era_panel.position = _inn.position
+	if not _era_panel.visible:
+		return
+	_era_header.text = "%s　%s「%s」　宿の格 %d" % [_gen_name(GameState.generation), era["name"], era["title"], GameState.kaku_free()]
+
+	if _era_page_era.visible:
+		_era_desc.text = era["desc"] + "。この時代の目標："
+		var prog := GameState.era_progress()
+		for i in prog.size():
+			var p: Dictionary = prog[i]
+			var row: Dictionary = _era_rows[i]
+			row["bar"].value = 100.0 * clampf(p["have"] / maxf(p["need"], 1.0), 0.0, 1.0)
+			var have := _format(p["have"]) if i == 2 else str(int(p["have"]))
+			var need := _format(p["need"]) if i == 2 else str(int(p["need"]))
+			row["label"].text = "%s%s　%s / %s" % ["✓ " if p["done"] else "", p["label"], have, need]
+			row["label"].modulate = Color(0.75, 1, 0.7) if p["done"] else Color.WHITE
+		_era_legend_pick = _era_legend_pick.filter(func(i): return i < GameState.staff.size())
+		var key := "%s|%s" % [_era_legend_pick, GameState.staff.map(func(m): return m["name"])]
+		if key != _era_legend_shown:
+			_era_legend_shown = key
+			for c in _era_legend_row.get_children():
+				c.queue_free()
+			for i in GameState.staff.size():
+				var m: Dictionary = GameState.staff[i]
+				var b := Button.new()
+				b.add_theme_font_size_override("font_size", 12)
+				var on := _era_legend_pick.has(i)
+				b.text = "%s%s（%s）" % ["◆" if on else "", m["name"], m["role"]]
+				if on:
+					b.add_theme_color_override("font_color", Color(0.62, 0.38, 0.05))
+				b.pressed.connect(func(): _toggle_legend(i))
+				_era_legend_row.add_child(b)
+			if GameState.staff.is_empty():
+				var none := Label.new()
+				none.text = "従業員がいません"
+				none.add_theme_font_size_override("font_size", 12)
+				_era_legend_row.add_child(none)
+		var met := GameState.era_goal_met()
+		var next_name: String = GameState.Eras.era(GameState.generation + 1)["name"]
+		if GameState.is_last_era():
+			next_name = "もう一度「%s」" % era["name"]
+		_era_succeed.disabled = not met
+		if _era_confirm and met:
+			_era_succeed.text = "本当に譲る？（お金・湯船・従業員は最初から）"
+		else:
+			_era_succeed.text = "代を譲る → %s（格 +%d）" % [next_name, GameState.kaku_preview()]
+		var legends: Array = GameState.legends.map(func(l): return l["name"])
+		_era_note.text = "伝説：%s" % ("、".join(legends) if not legends.is_empty() else "まだいない")
+		if not GameState.history.is_empty():
+			_era_note.text += "　代々 %d代" % GameState.history.size()
+	else:
+		for id in _kakun_buttons:
+			var b: Button = _kakun_buttons[id]
+			var d := GameState.Eras.kakun_def(id)
+			var learned := GameState.kakun_learned(id)
+			b.text = "%s（%d）" % [d["name"], d["cost"]] if not learned else d["name"]
+			b.disabled = not learned and not GameState.can_learn_kakun(id)
+			b.modulate = Color(1, 0.9, 0.6) if learned else Color.WHITE
+		_kakun_hint.text = _kakun_hover if _kakun_hover != "" else "家訓は代を越えてずっと残る。宿の格は代を譲るともらえる"
+		_era_page_kakun.queue_redraw()
 
 
 func _star_text(n: int) -> String:
@@ -1427,6 +1720,7 @@ func _refresh() -> void:
 	_refresh_office()
 	_refresh_rest()
 	_refresh_career()
+	_refresh_era()
 	_refresh_event()
 
 
@@ -1444,7 +1738,7 @@ func _refresh_drill() -> void:
 	else:
 		_drill_label.text = "次の源泉：%s（%dm）" % [target["name"], int(target["depth"])]
 		_drill_button.visible = true
-		_drill_button.text = "掘る（%s 円）" % _format(target["cost"])
+		_drill_button.text = "掘る（%s 円）" % _format(GameState.spring_cost(target))
 		_drill_button.disabled = not GameState.can_start_drill()
 
 

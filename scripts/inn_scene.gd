@@ -132,6 +132,10 @@ func _sync() -> void:
 
 func _sync_tubs() -> void:
 	var want := mini(GameState.baths, MAX_TUBS)
+	# 代を譲ると湯船が減る
+	while _tubs.size() > want:
+		_tubs.pop_back().queue_free()
+		_steams.pop_back().queue_free()
 	while _tubs.size() < want:
 		var i := _tubs.size()
 		var tub := _sprite("tub")
@@ -148,6 +152,13 @@ func _sync_tubs() -> void:
 func _sync_staff() -> void:
 	var staff: Array = GameState.staff
 	var want := mini(staff.size(), MAX_STAFF_SHOWN)
+	# 代を譲ると従業員がいなくなる
+	while _staff_sprites.size() > want:
+		var gone: Sprite2D = _staff_sprites.pop_back()
+		var tw = gone.get_meta("tween", null)
+		if tw is Tween:
+			tw.kill()
+		gone.queue_free()
 	# 役割が変わった人は、服を替えた絵に描き直す
 	for i in mini(_staff_sprites.size(), staff.size()):
 		var old := _staff_sprites[i]

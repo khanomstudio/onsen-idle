@@ -10,6 +10,7 @@ signal item_found(item: Dictionary)
 signal license_got(member: Dictionary, license: Dictionary)
 signal license_failed(member: Dictionary, license: Dictionary)
 signal career_up(member: Dictionary, role: String, rank: String)
+signal succeeded(generation: int, kaku: int)
 
 const Skills := preload("res://scripts/skills.gd")
 const Items := preload("res://scripts/items.gd")
@@ -17,6 +18,7 @@ const StaffSkills := preload("res://scripts/staff_skills.gd")
 const StaffTraits := preload("res://scripts/staff_traits.gd")
 const Roles := preload("res://scripts/roles.gd")
 const Licenses := preload("res://scripts/licenses.gd")
+const Eras := preload("res://scripts/eras.gd")
 
 const SAVE_PATH := "user://save.json"
 const OFFLINE_CAP_SEC := 8 * 3600   # 留守中に進むのは最大8時間ぶん
@@ -66,6 +68,13 @@ var inn_level: int = 0              # 宿の改装の段階
 var kitchen_level: int = 0          # 台所の拡張の段階
 var ingredients: Dictionary = {}    # 食材の id → 倉庫にある量
 var _last_rep := 0
+
+# 代替わり（代を越えて残るもの）
+var generation: int = 1             # いまが何代目か（時代は Eras.era(generation)）
+var kaku: int = 0                   # 宿の格（家訓に使う）
+var kakun: Array = []               # 覚えた家訓の id
+var legends: Array = []             # 伝説の従業員 [{name, role, stats, talents, generation}]
+var history: Array = []             # 代々の記録 [{generation, era, earned, stars, springs, legends}]
 
 # 起動時に計算した「留守中の出来事」
 var offline_earned: float = 0.0
@@ -120,7 +129,13 @@ func rate() -> float:
 	for member in staff:
 		item_income += Items.effect(member.get("item", ""), "income")
 	var base := (baths * 1.0 * (1.0 + role_sum("bath")) + role_sum("flat")) * (1.0 + role_sum("mult"))
-	return base * (1.0 + skill_sum("income") + item_income) * onsen_multiplier() * star_multiplier() * spring_multiplier() * Events.income_multiplier() * Rhythm.multiplier()
+	return base * (1.0 + skill_sum("income") + item_income + kakun_sum("income")) * onsen_multiplier() * star_multiplier() * spring_multiplier() * Events.income_multiplier() * totonoi_multiplier()
+
+
+## ととのいの倍率（家訓「湯治の極意」で上がる）
+func totonoi_multiplier() -> float:
+	var m := Rhythm.multiplier()
+	return m + kakun_sum("totonoi") if m > 1.0 else m
 
 
 ## 役割の効果（roles.gd の per_lv）を、全員ぶん「働きの強さ」を掛けて足したもの
@@ -242,6 +257,9 @@ func _refill_candidates() -> void:
 	candidates = []
 	for _i in int(office()["slots"]):
 		candidates.append(_make_candidate())
+	# 伝説の従業員の子や孫が、ときどき雇用所に来る
+	if not legends.is_empty() and _rng.randf() < LEGEND_CHILD_CHANCE:
+		candidates[0] = _make_descendant(legends[_rng.randi_range(0, legends.size() - 1)])
 	office_refresh_left = float(office()["refresh"])
 	changed.emit()
 
@@ -429,6 +447,7 @@ func _gain_xp(member: Dictionary, seconds: float) -> int:
 	for other in staff:
 		if not is_same(other, member):
 			team += member_bonus(other, "team_xp")
+	team += kakun_sum("team_xp")
 	member["xp"] += seconds * TRAITS.get(member["trait"], 1.0) * StaffTraits.xp_multiplier(member) * (1.0 + Items.effect(member.get("item", ""), "xp") + member_bonus(member, "xp") + team)
 	var ups := 0
 	while member["xp"] >= xp_to_next(member["level"]):
@@ -500,15 +519,20 @@ func drill_speed() -> float:
 	return DRILL_SPEED * (1.0 + 0.1 * staff.size()) * (1.0 + bonus("drill_speed"))
 
 
+## 採掘の値段（家訓「源泉の地図」で安くなる）
+func spring_cost(sp: Dictionary) -> int:
+	return int(float(sp.get("cost", 0)) * (1.0 - kakun_sum("spring_discount")))
+
+
 func can_start_drill() -> bool:
 	var target := next_spring()
-	return not drilling and not target.is_empty() and coins >= int(target["cost"])
+	return not drilling and not target.is_empty() and coins >= spring_cost(target)
 
 
 func start_drill() -> bool:
 	if not can_start_drill():
 		return false
-	coins -= int(next_spring()["cost"])
+	coins -= spring_cost(next_spring())
 	drilling = true
 	save_game()
 	changed.emit()
@@ -806,7 +830,7 @@ func learn(id: String) -> bool:
 const BONUS_CAP := {"event_gap": 0.6, "feed_discount": 0.9, "cost_discount": 0.3, "item_luck": 0.5}
 
 func bonus(key: String) -> float:
-	var total := skill_sum(key) + role_sum(key)
+	var total := skill_sum(key) + role_sum(key) + kakun_sum(key)
 	for m in staff:
 		total += member_bonus(m, key)
 	return minf(total, float(BONUS_CAP.get(key, 100.0)))
@@ -879,6 +903,179 @@ func offline_cap_sec() -> float:
 	return OFFLINE_CAP_SEC + bonus("offline_hours") * 3600.0
 
 
+# ---------------------------------------------------------------- 代替わり
+# 時代の目標（★・源泉・この代で稼いだ額）を満たすと、次の代に宿を譲れる。
+# 譲ると宿の格がもらえ、家訓の木で代を越えて残る強化を覚えられる。
+# 選んだ従業員は「伝説」になり、次の代から子や孫が雇用所に来る。
+
+const LEGEND_CHILD_CHANCE := 0.25   # 候補が入れ替わるとき、伝説の子や孫が来る確率
+const LEGEND_INHERIT := 0.5         # 子や孫が親から受け継ぐ能力の割合
+
+
+func era() -> Dictionary:
+	return Eras.era(generation)
+
+
+func is_last_era() -> bool:
+	return generation >= Eras.ERAS.size()
+
+
+func kakun_sum(key: String) -> float:
+	return Eras.kakun_sum(kakun, key)
+
+
+## 時代の目標の進み具合 [{label, have, need, done}]
+func era_progress() -> Array:
+	var g: Dictionary = era()["goal"]
+	return [
+		{"label": "宿のランク ★", "have": float(stars()), "need": float(g["stars"]), "done": stars() >= int(g["stars"])},
+		{"label": "源泉", "have": float(springs.size()), "need": float(g["springs"]), "done": springs.size() >= int(g["springs"])},
+		{"label": "この代で稼いだ額", "have": total_earned, "need": float(g["earned"]), "done": total_earned >= float(g["earned"])},
+	]
+
+
+func era_goal_met() -> bool:
+	for p in era_progress():
+		if not p["done"]:
+			return false
+	return true
+
+
+## いま譲るともらえる宿の格
+func kaku_preview() -> int:
+	return Eras.kaku_gain(total_earned, stars(), springs.size())
+
+
+## 代を譲る。legend_indices の従業員（最大 MAX_LEGENDS 人）が伝説になる
+func succeed(legend_indices: Array = []) -> bool:
+	if not era_goal_met():
+		return false
+	var chosen := []
+	for i in legend_indices:
+		if int(i) >= 0 and int(i) < staff.size() and chosen.size() < Eras.MAX_LEGENDS and not chosen.has(int(i)):
+			chosen.append(int(i))
+	var names := []
+	for i in chosen:
+		var m: Dictionary = staff[i]
+		legends.append({
+			"name": m["name"], "role": m["role"], "stats": m["stats"].duplicate(),
+			"talents": m.get("talents", []).duplicate(), "generation": generation,
+		})
+		names.append(m["name"])
+	var gain := kaku_preview()
+	history.append({
+		"generation": generation, "era": era()["name"], "earned": total_earned,
+		"stars": stars(), "springs": springs.size(), "legends": names,
+	})
+	kaku += gain
+	generation = mini(generation + 1, Eras.ERAS.size())
+	_reset_generation()
+	succeeded.emit(generation, gain)
+	save_game()
+	changed.emit()
+	return true
+
+
+## 新しい代の始まり。代を越えて残るもの（格・家訓・伝説・記録・飼いならした動物以外）は最初から
+func _reset_generation() -> void:
+	coins = 0.0
+	total_earned = 0.0
+	_last_rep = 0
+	baths = 1 + int(kakun_sum("start_baths"))
+	staff = []
+	office_level = clampi(1 + int(kakun_sum("start_office")), 1, OFFICE_MAX)
+	depth = 0.0
+	drilling = false
+	springs = []
+	skills = []
+	items = {}
+	inn_level = 0
+	kitchen_level = 0
+	ingredients = {}
+	Events.tame = {}
+	_refill_candidates()
+	# 新しい代の最初は、伝説の子や孫が必ず1人来る
+	if not legends.is_empty():
+		candidates[0] = _make_descendant(legends[legends.size() - 1])
+
+
+## 伝説の従業員の子や孫を作る。能力の一部と特技を1つ受け継ぐ
+func _make_descendant(legend: Dictionary) -> Dictionary:
+	var m := _make_candidate()
+	if m["name"] == legend.get("name", ""):
+		var used := {legend["name"]: true}
+		for c in candidates:
+			used[c["name"]] = true
+		m["name"] = _pick_name(used)
+	var steps := maxi(1, generation - int(legend.get("generation", generation - 1)))
+	var kin := "子" if steps <= 1 else ("孫" if steps == 2 else "子孫")
+	var plus := int(kakun_sum("legend_bonus"))
+	for st in StaffTraits.STATS:
+		var mine := float(m["stats"].get(st, StaffTraits.DEFAULT_STAT))
+		var theirs := float(legend.get("stats", {}).get(st, mine))
+		m["stats"][st] = clampi(int(lerpf(mine, theirs, LEGEND_INHERIT)) + plus, StaffTraits.STAT_MIN, StaffTraits.STAT_MAX)
+	var tals: Array = legend.get("talents", [])
+	if not tals.is_empty():
+		var t: String = tals[_rng.randi_range(0, tals.size() - 1)]
+		if not m["talents"].has(t):
+			m["talents"] = [t] + m["talents"].slice(0, 1)
+	m["lineage"] = "%sの%s" % [legend.get("name", "?"), kin]
+	if m.get("rare_role", "") == "":
+		var parent_role: String = legend.get("role", "")
+		m["role"] = parent_role if unlocked_roles().has(parent_role) else StaffTraits.best_role(m, unlocked_roles())
+	return m
+
+
+func kakun_learned(id: String) -> bool:
+	return kakun.has(id)
+
+
+func kakun_spent() -> int:
+	var n := 0
+	for id in kakun:
+		n += int(Eras.kakun_def(id).get("cost", 0))
+	return n
+
+
+func kaku_free() -> int:
+	return kaku - kakun_spent()
+
+
+func can_learn_kakun(id: String) -> bool:
+	var def := Eras.kakun_def(id)
+	if def.is_empty() or kakun.has(id):
+		return false
+	if def["parent"] != "" and not kakun.has(def["parent"]):
+		return false
+	return kaku_free() >= int(def["cost"])
+
+
+func learn_kakun(id: String) -> bool:
+	if not can_learn_kakun(id):
+		return false
+	kakun.append(id)
+	save_game()
+	changed.emit()
+	return true
+
+
+func _load_generations(data: Dictionary) -> void:
+	generation = clampi(int(data.get("generation", 1)), 1, Eras.ERAS.size())
+	kaku = maxi(0, int(data.get("kaku", 0)))
+	kakun = []
+	for id in data.get("kakun", []):
+		if not Eras.kakun_def(str(id)).is_empty() and not kakun.has(str(id)):
+			kakun.append(str(id))
+	legends = []
+	for l in data.get("legends", []):
+		if typeof(l) == TYPE_DICTIONARY and l.has("name"):
+			legends.append(l)
+	history = []
+	for h in data.get("history", []):
+		if typeof(h) == TYPE_DICTIONARY:
+			history.append(h)
+
+
 # ---------------------------------------------------------------- セーブ／ロード
 
 func save_game() -> void:
@@ -899,6 +1096,11 @@ func save_game() -> void:
 		"kitchen_level": kitchen_level,
 		"ingredients": ingredients,
 		"total_earned": total_earned,
+		"generation": generation,
+		"kaku": kaku,
+		"kakun": kakun,
+		"legends": legends,
+		"history": history,
 		"saved_at": Time.get_unix_time_from_system(),
 	}
 	var f := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
@@ -960,6 +1162,8 @@ func load_game() -> void:
 				var k := Items.normalize(str(id))   # 古いセーブの "happi" は「並・法被+0」に
 				items[k] = int(items.get(k, 0)) + int(item_data[id])
 
+	_load_generations(data)
+
 	Events.tame = {}
 	var tame_data = data.get("tame", {})
 	if typeof(tame_data) == TYPE_DICTIONARY:
@@ -999,6 +1203,8 @@ func _load_member(m: Dictionary) -> Dictionary:
 	if out["item"] != "":
 		out["item"] = Items.normalize(out["item"]) if not Items.get_def(out["item"]).is_empty() else ""
 	out["rare_role"] = str(m.get("rare_role", ""))
+	if m.has("lineage"):
+		out["lineage"] = str(m["lineage"])
 	if not Roles.is_rare(out["rare_role"]):
 		out["rare_role"] = ""
 	if Roles.get_def(out["role"]).is_empty():
