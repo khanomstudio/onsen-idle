@@ -5,6 +5,7 @@ extends Node2D
 const Settings := preload("res://scripts/settings.gd")
 const BAR_HEIGHT := 310      # 画面下の帯の高さ（px）
 const INN_SIZE := Vector2(740, 196)
+const UI_Z := 50   # 画面・帳場・お知らせの z_index。景色の中の物（最大でも 20）より必ず手前
 const INN_MARGIN := 24       # 画面右端からの余白
 const LEFT_WIDTH := 300      # 宿パネル左側（お金・湯船）の幅
 const EVENT_HEIGHT := 64     # 宿の上に出るイベント帯の高さ（左にイベントの絵）
@@ -510,12 +511,14 @@ func _build_ui() -> void:
 	var theme := _make_theme()
 	for c in [_inn, _skill_panel, _equip_panel, _staff_skill_panel, _profile_panel, _office_panel, _rest_panel, _career_panel, _rating_panel, _era_panel, _quest_panel, _auto_panel, _journal_panel, _system_panel, _title_panel, _skin_panel, _shop_panel, _staff_hub, _spring_panel, _policy_panel, _post_panel, _ad_panel, _pet_panel, _req_panel, _book_panel, _story_panel, _open_panel, _bar, _big_ui, _event_panel]:
 		c.theme = theme
+		c.z_index = UI_Z   # 景色（湯船の客・浮かぶ金額などは z_index が上がる）より手前に
 
 	_notice_label = Label.new()
 	_notice_label.size = Vector2(INN_SIZE.x, 24)
 	_notice_label.clip_text = true
 	_notice_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_notice_label.modulate = Color(1, 1, 1, 0)
+	_notice_label.z_index = UI_Z
 	add_child(_notice_label)
 
 
