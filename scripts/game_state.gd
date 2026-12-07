@@ -7,6 +7,7 @@ signal staff_leveled(member: Dictionary)
 signal spring_found(spring: Dictionary)
 signal blend_made(def: Dictionary, first: bool)   # 湯を混ぜた（first は図鑑にはじめて載ったとき）
 signal married(a: Dictionary, b: Dictionary)
+signal bustle_changed(on: bool)                   # 大繁盛が始まった／終わった
 signal festival_started(def: Dictionary)          # 湯の勢いが戻って復活祭が始まった
 signal reputation_up(total: int)
 signal item_found(item: Dictionary)
@@ -94,6 +95,8 @@ var dish_choices: Array = []        # 名物料理の候補（台所をはじめ
 var bonds: Dictionary = {}          # 従業員どうしの縁（その代だけ）："名前|名前" → 0〜BOND_MAX
 var spouses: Dictionary = {}        # 夫婦（その代だけ）：名前 → 相手の名前
 var _bond_tick := 0.0
+var bustle_left: float = 0.0        # 大繁盛の残り秒数（0 ならふだん）
+var _bustle_wait: float = 0.0       # 次の大繁盛までの秒数（起動のたびに決め直す。セーブしない）
 var guestbook: Dictionary = {}      # 宿帳（代を越えて残る）：名物客の id → もてなした回数
 var keepsakes: Array = []           # 宿の蔵（代を越えて残る）：忘れ物 [{id, name, from, era, generation, found}]
 var inn_name: String = ""            # 宿の名前（開業のときに決める。代を越えて残る）
@@ -164,6 +167,7 @@ func _process(delta: float) -> void:
 	_drill(delta)
 	_tick_vigor(delta)
 	_tick_bonds(delta)
+	_tick_bustle(delta)
 	_tick_ingredients(delta)
 	_tick_expeditions()
 	_auto_tick += delta
@@ -232,7 +236,7 @@ var _payments: Array = []   # これから払われる [{left: 秒, facility, am
 ## 客が来る間隔（秒）。宿の★が高いほどよく来る
 func visit_gap() -> float:
 	var gap := clampf(4.0 / (1.0 + 0.15 * (stars() - 1)), 1.2, 4.0)
-	return gap / ((1.0 + blend_effect("visit")) * festival_multiplier("odori", 2.0))
+	return gap / ((1.0 + blend_effect("visit")) * festival_multiplier("odori", 2.0) * (BUSTLE_MULT if bustle_left > 0.0 else 1.0))
 
 
 ## いま客が使える施設（湯といつでもあるお土産屋のほか、台所や改装があれば食事・宿泊）
@@ -281,6 +285,36 @@ func _new_visit(spend: float) -> void:
 			_use_vigor()
 		_payments.append({"left": float(FACILITIES[f]["at"]), "facility": f, "amount": amount})
 	guest_visit.emit({"uses": uses, "party": 1 if _rng.randf() < 0.7 else _rng.randi_range(2, 3)})
+
+
+# ---------------------------------------------------------------- 大繁盛
+# ときどき（遊んでいる時間で20〜40分に1回）客がどっと来る。30秒のあいだ客が3倍来て、そのぶん支払いも増える。
+# 見ているだけで気持ちいい放置のご褒美。留守中には起きない
+
+const BUSTLE_SEC := 30.0
+const BUSTLE_MULT := 3.0
+const BUSTLE_GAP := [1200.0, 2400.0]
+
+
+func _tick_bustle(delta: float) -> void:
+	if bustle_left > 0.0:
+		bustle_left -= delta
+		if bustle_left <= 0.0:
+			bustle_left = 0.0
+			bustle_changed.emit(false)
+		return
+	if _bustle_wait <= 0.0:
+		_bustle_wait = _rng.randf_range(BUSTLE_GAP[0], BUSTLE_GAP[1])
+	_bustle_wait -= delta
+	if _bustle_wait <= 0.0 and opening == "" and not staff.is_empty():
+		start_bustle()
+
+
+func start_bustle() -> void:
+	bustle_left = BUSTLE_SEC
+	_bustle_wait = 0.0
+	jot("大繁盛！ 客がどっと押し寄せた")
+	bustle_changed.emit(true)
 
 
 # ---------------------------------------------------------------- 湯船

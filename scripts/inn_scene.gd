@@ -88,7 +88,8 @@ func _ready() -> void:
 	GameState.guest_visit.connect(_on_guest_visit)
 	GameState.facility_paid.connect(_on_facility_paid)
 	GameState.festival_started.connect(func(def): _float_text("復活祭！ %s" % def["name"], _pool.position + Vector2(40, -60), Color(1.0, 0.6, 0.4), 16, 3.0))
-	Events.started.connect(func(_ev): _sync_event())
+	Events.started.connect(func(_ev): _sync_event(); Sfx.play("pop"))
+	GameState.bustle_changed.connect(_on_bustle_changed)
 	Events.ended.connect(func(_ev, _r): _sync_event(); _sync_tamed())
 	Events.rewarded.connect(_on_rewarded)
 	GameState.staff_leveled.connect(_on_staff_leveled)
@@ -394,7 +395,8 @@ func _sync_tamed() -> void:
 # ---------------------------------------------------------------- 動き
 
 func _max_guests() -> int:
-	return mini(MAX_GUESTS, 3 + GameState.baths / 2 + GameState.stars())
+	var n := mini(MAX_GUESTS, 3 + GameState.baths / 2 + GameState.stars())
+	return n * 2 if GameState.bustle_left > 0.0 else n   # 大繁盛のときは景色に出る客も倍
 
 
 ## 従業員を湯船のあたりで行ったり来たりさせる。立ち止まると正面を向き、ときどきひと言
@@ -428,7 +430,8 @@ func _on_facility_paid(facility: String, amount: float) -> void:
 	_paid_sum[facility] = float(_paid_sum.get(facility, 0.0)) + amount
 	if float(_paid_wait.get(facility, 0.0)) > 0.0:
 		return
-	_paid_wait[facility] = PAID_EVERY
+	_paid_wait[facility] = PAID_EVERY * (0.4 if GameState.bustle_left > 0.0 else 1.0)
+	Sfx.play("coin", -4.0 if GameState.bustle_left > 0.0 else -8.0)
 	var total: float = _paid_sum[facility]
 	_paid_sum[facility] = 0.0
 	var at := _inn.position + Vector2(_rng.randf_range(20, 110), -16)
@@ -562,6 +565,34 @@ func _float_text(text: String, pos: Vector2, color: Color, size: int, life := 1.
 	tw.tween_property(label, "position:y", pos.y - 16, life).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
 	tw.tween_property(label, "modulate:a", 0.0, life).set_ease(Tween.EASE_IN)
 	tw.chain().tween_callback(label.queue_free)
+
+
+## 大繁盛：大きな文字と太鼓・鈴。終わったら「ありがとうございました」
+func _on_bustle_changed(on: bool) -> void:
+	var at := _inn.position + Vector2(_size(_inn).x * 0.2, -36)
+	if on:
+		Sfx.play("taiko", 2.0)
+		Sfx.play("chime")
+		var label := Label.new()
+		label.text = "大繁盛！"
+		label.add_theme_font_size_override("font_size", 30)
+		label.add_theme_color_override("font_color", Color(1.0, 0.45, 0.3))
+		label.add_theme_color_override("font_outline_color", Color(0.25, 0.1, 0.05))
+		label.add_theme_constant_override("outline_size", 8)
+		label.position = at
+		label.z_index = 12
+		label.pivot_offset = Vector2(60, 20)
+		add_child(label)
+		label.scale = Vector2.ZERO
+		var tw := create_tween()
+		tw.tween_property(label, "scale", Vector2.ONE, 0.35).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+		tw.tween_interval(2.2)
+		tw.tween_property(label, "modulate:a", 0.0, 0.8)
+		tw.tween_callback(label.queue_free)
+		for i in 4:   # 景色の客もどっと出す
+			_spawn_guest("", 0.4 * i, i % 2 == 0, i == 3)
+	else:
+		_float_text("ありがとうございました！", at + Vector2(0, 10), Color(1.0, 0.86, 0.5), 16, 2.5)
 
 
 ## ぽんっと出てくる（大きさ0から少し行き過ぎて戻る）
