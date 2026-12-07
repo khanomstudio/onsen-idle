@@ -685,7 +685,17 @@ func _step(sp: Sprite2D, x: float) -> void:
 func _pose(sp: Sprite2D, frame: int) -> void:
 	if not is_instance_valid(sp):
 		return
-	if sp.get_meta("chibi", false):   # 水彩の二頭身は1枚の絵。歩くときは、ぴょこぴょこ跳ねる
+	if sp.get_meta("chibi", false):   # 水彩の二頭身。歩くときは横向きの絵（あれば）で、ぴょこぴょこ跳ねる
+		var walking := frame == 1 or frame == 2
+		var side = sp.get_meta("side_left" if sp.get_meta("facing_left", false) else "side_right", null)
+		if walking and side is Texture2D:
+			sp.texture = side
+			sp.flip_h = false
+		else:
+			sp.texture = sp.get_meta("front")
+			sp.flip_h = sp.get_meta("facing_left", false) and walking
+		# 絵の幅がちがっても、足もとの真ん中がずれないように
+		sp.offset.x = (float(sp.get_meta("front").get_width()) - float(sp.texture.get_width())) / 2.0
 		sp.offset.y = 0.0 if frame != 1 else -CHIBI_HOP / sp.scale.y
 		return
 	sp.frame = frame
@@ -860,6 +870,11 @@ func _staff_sprite(member: Dictionary) -> Sprite2D:
 		var s := CHIBI_H / float(sp.texture.get_height())
 		sp.scale = Vector2(s, s)
 		sp.set_meta("chibi", true)
+		sp.set_meta("front", sp.texture)
+		var base := chibi_path.get_basename()
+		for side in ["left", "right"]:   # 横向きの絵（name_left / name_right）があれば、歩くときに使う
+			if ResourceLoader.exists(base + "_" + side + ".png"):
+				sp.set_meta("side_" + side, load(base + "_" + side + ".png"))
 		return sp
 	var art: Array = GameState.role_art(member["role"])
 	var body := _sprite("body_" + art[0], PERSON_FRAMES)
@@ -880,6 +895,9 @@ func _staff_sprite(member: Dictionary) -> Sprite2D:
 ## 左右の向き。重ねた絵（頭・帽子・装備）も一緒に向きを変える
 func _set_flip(sp: Sprite2D, flip: bool) -> void:
 	if not is_instance_valid(sp):
+		return
+	if sp.get_meta("chibi", false):   # 水彩の二頭身は、次のコマで向きの絵を選ぶ
+		sp.set_meta("facing_left", flip)
 		return
 	sp.flip_h = flip
 	for c in sp.get_children():
