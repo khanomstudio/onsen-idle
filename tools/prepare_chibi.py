@@ -26,6 +26,7 @@ STRICT_MIN = 236      # 白に近い紙だけ（白髪・白い前掛けを消�
 STRICT_SAT = 22
 REACH = 7            # 体からこの距離（px、元の絵で）までは、白に近くない所を体に戻す
 CUT_R = 3             # 体と飛び散りの細いつながりを切る太さ（px、元の絵で）
+PURE_CUT = False      # --white --gaps のとき True
 EDGE = 4              # 境目を半透明にする幅（px、元の絵で）
 IMPORT = """[remap]
 
@@ -81,6 +82,9 @@ def cut(im: Image.Image) -> Image.Image:
     opad = np.ones((h + 2, w + 2), bool)
     opad[1:-1, 1:-1] = ~closed
     inside = ~_flood(opad, (0, 0))[1:-1, 1:-1]
+    if PURE_CUT:   # まっ白な背景の絵：腕と体のすきまなど、ふさいで入った「まっ白な紙」は抜き直す
+        pure = (lo >= 254) & (sat <= 2)
+        inside = inside & ~(pure & ~body)
     body = body | inside
     a = body.astype(np.float32)
     # 境目：少しだけ内側をぼかして、白っぽい画素ほど透かす
@@ -104,10 +108,13 @@ def main():
     ap.add_argument("--check", action="store_true", help="暗い地に置いた確認用の絵も /tmp に出す")
     ap.add_argument("--white", action="store_true",
                     help="背景がまっ白な絵用：紙とみなす白をきびしくする（白髪や色白の顔が消えるとき）")
+    ap.add_argument("--gaps", action="store_true",
+                    help="--white といっしょに：腕と体のすきまに残った白い紙を抜く（白髪のてっぺんが欠けるときは付けない）")
     args = ap.parse_args()
     if args.white:
-        global PAPER_MIN, PAPER_SAT, STRICT_MIN, STRICT_SAT, CLOSE_R
+        global PAPER_MIN, PAPER_SAT, STRICT_MIN, STRICT_SAT, CLOSE_R, PURE_CUT
         PAPER_MIN, PAPER_SAT, STRICT_MIN, STRICT_SAT, CLOSE_R = 253, 4, 254, 3, 16
+        PURE_CUT = args.gaps
     im = cut(Image.open(args.src))
     s = HEIGHT / im.height
     im = im.resize((max(1, round(im.width * s)), HEIGHT), Image.LANCZOS)
