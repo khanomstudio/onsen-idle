@@ -11,6 +11,7 @@ signal item_found(item: Dictionary)
 const Skills := preload("res://scripts/skills.gd")
 const Items := preload("res://scripts/items.gd")
 const StaffSkills := preload("res://scripts/staff_skills.gd")
+const StaffTraits := preload("res://scripts/staff_traits.gd")
 
 const SAVE_PATH := "user://save.json"
 const OFFLINE_CAP_SEC := 8 * 3600   # 留守中に進むのは最大8時間ぶん
@@ -48,7 +49,10 @@ const DRILL_SPEED := 0.5            # 1秒に掘り進む深さ（m）。従業�
 
 var coins: float = 0.0
 var baths: int = 1
-var staff: Array = []               # [{name, role, trait, level, xp, item, skills}, ...]
+var staff: Array = []               # [{name, role, trait, level, xp, item, skills, stats, talents}, ...]
+var candidates: Array = []          # 雇用所に来ている人（雇う前に能力と特技が見える）
+var office_level: int = 1           # 雇用所のランク（1〜OFFICE_MAX）
+var office_refresh_left: float = 0.0   # 候補が入れ替わるまでの秒数
 var depth: float = 0.0              # いま掘れている深さ（m）
 var drilling: bool = false
 var springs: Array = []             # 見つけた源泉の id
@@ -68,10 +72,12 @@ var offline_spring: String = ""        # 留守中に見つかった源泉の名
 var _ui_tick := 0.0
 var _save_tick := 0.0
 var _rng := RandomNumberGenerator.new()
+var _hour := 12                     # いまの時刻（早起き・夜型の特技に使う）
 
 
 func _ready() -> void:
 	_rng.randomize()
+	_update_hour()
 	load_game()
 
 
@@ -84,10 +90,14 @@ func _process(delta: float) -> void:
 	for member in staff:
 		_gain_xp(member, delta)
 	_drill(delta)
+	office_refresh_left -= delta
+	if office_refresh_left <= 0.0:
+		_refill_candidates()
 
 	_ui_tick += delta
 	if _ui_tick >= 0.25:
 		_ui_tick = 0.0
+		_update_hour()
 		changed.emit()
 
 	_save_tick += delta
@@ -106,7 +116,7 @@ func rate() -> float:
 	var item_income := 0.0
 	for member in staff:
 		var it: String = member.get("item", "")
-		var lv: float = member["level"] * (1.0 + Items.effect(it, "role")) * (1.0 + StaffSkills.member_sum(member, "power"))
+		var lv: float = work_level(member)
 		item_income += Items.effect(it, "income")
 		match member["role"]:
 			"湯番":
@@ -123,7 +133,7 @@ func rate() -> float:
 
 ## 次の湯船の値段（放置ゲームでよく使う、1.15倍ずつ上がる曲線）
 func bath_cost() -> int:
-	return int(10.0 * pow(1.15, baths - 1) * (1.0 - skill_sum("bath_discount")))
+	return int(10.0 * pow(1.15, baths - 1) * (1.0 - skill_sum("bath_discount")) * (1.0 - bonus("cost_discount")))
 
 
 func buy_bath() -> bool:
@@ -148,26 +158,141 @@ func hire_cost() -> int:
 	return int(50.0 * pow(1.6, staff.size()))
 
 
-func can_hire() -> bool:
-	return staff.size() < max_staff() and coins >= hire_cost()
+func can_hire(index: int = 0) -> bool:
+	return staff.size() < max_staff() and coins >= hire_cost() and index >= 0 and index < candidates.size()
 
 
-func hire() -> bool:
-	if not can_hire():
+## 雇用所の候補から1人雇う
+func hire(index: int = 0) -> bool:
+	if not can_hire(index):
 		return false
 	coins -= hire_cost()
-	staff.append({
-		"name": _pick_name(),
-		"role": ROLES[_rng.randi_range(0, ROLES.size() - 1)],
+	var m: Dictionary = candidates[index]
+	candidates.remove_at(index)
+	if _name_taken(m["name"]):
+		m["name"] = _pick_name()
+	staff.append(m)
+	save_game()
+	changed.emit()
+	return true
+
+
+# ---------------------------------------------------------------- 雇用所
+# ランクを上げると、並ぶ人数が増え、能力の高い人や特技を2つ持つ人が来やすくなり、
+# 候補の入れ替わりも早くなる。
+
+const OFFICE_MAX := 5
+const OFFICE := [
+	# ランク1〜5：並ぶ人数, 能力の上乗せ, 特技2つの確率, 入れ替わりの間隔（秒）
+	{"slots": 2, "stat_bonus": 0, "two_talents": 0.15, "refresh": 900.0},
+	{"slots": 3, "stat_bonus": 4, "two_talents": 0.25, "refresh": 720.0},
+	{"slots": 3, "stat_bonus": 8, "two_talents": 0.35, "refresh": 600.0},
+	{"slots": 4, "stat_bonus": 12, "two_talents": 0.45, "refresh": 480.0},
+	{"slots": 4, "stat_bonus": 16, "two_talents": 0.6, "refresh": 360.0},
+]
+
+
+func office() -> Dictionary:
+	return OFFICE[clampi(office_level, 1, OFFICE_MAX) - 1]
+
+
+func office_upgrade_cost() -> int:
+	return int(400.0 * pow(4.0, office_level - 1))
+
+
+func can_upgrade_office() -> bool:
+	return office_level < OFFICE_MAX and coins >= office_upgrade_cost()
+
+
+func upgrade_office() -> bool:
+	if not can_upgrade_office():
+		return false
+	coins -= office_upgrade_cost()
+	office_level += 1
+	while candidates.size() < int(office()["slots"]):
+		candidates.append(_make_candidate())
+	save_game()
+	changed.emit()
+	return true
+
+
+## 今すぐ候補を入れ替える（雇う値段の2割）
+func reroll_cost() -> int:
+	return int(hire_cost() * 0.2)
+
+
+func can_reroll() -> bool:
+	return coins >= reroll_cost()
+
+
+func reroll_candidates() -> bool:
+	if not can_reroll():
+		return false
+	coins -= reroll_cost()
+	_refill_candidates()
+	save_game()
+	return true
+
+
+func _refill_candidates() -> void:
+	candidates = []
+	for _i in int(office()["slots"]):
+		candidates.append(_make_candidate())
+	office_refresh_left = float(office()["refresh"])
+	changed.emit()
+
+
+## 雇う前の候補を作る。能力に合わせて、いちばん向いている役割に就く
+func _make_candidate() -> Dictionary:
+	var used := {}
+	for c in candidates:
+		used[c["name"]] = true
+	var name_ := _pick_name(used)
+	var stats := StaffTraits.roll_stats(name_, _rng)
+	for st in stats:
+		stats[st] = mini(StaffTraits.STAT_MAX, int(stats[st]) + int(office()["stat_bonus"]))
+	var m := {
+		"name": name_,
+		"role": "受付",
 		"trait": _pick_trait(),
 		"level": 1,
 		"xp": 0.0,
 		"item": "",
 		"skills": [],
-	})
+		"stats": stats,
+		"talents": StaffTraits.roll_talents(_rng, float(office()["two_talents"])),
+	}
+	m["role"] = StaffTraits.best_role(m)
+	return m
+
+
+## 役割を付け替える。技は役割ごとなので覚え直し（ポイントは戻る）
+func staff_set_role(index: int, role: String) -> bool:
+	if index < 0 or index >= staff.size() or not ROLES.has(role):
+		return false
+	var m: Dictionary = staff[index]
+	if m["role"] == role:
+		return false
+	m["role"] = role
+	m["skills"] = []
 	save_game()
 	changed.emit()
 	return true
+
+
+## 役割の働きの強さ（レベル × 適性 × 装備 × 技・特技）
+func work_level(member: Dictionary) -> float:
+	var it: String = member.get("item", "")
+	return member["level"] * StaffTraits.aptitude_multiplier(member) * (1.0 + Items.effect(it, "role")) * (1.0 + member_bonus(member, "power"))
+
+
+## 1人の従業員の、技と特技を合わせた効果
+func member_bonus(member: Dictionary, key: String) -> float:
+	return StaffSkills.member_sum(member, key) + StaffTraits.talent_sum(member, key, _hour)
+
+
+func _update_hour() -> void:
+	_hour = int(Time.get_datetime_dict_from_system()["hour"])
 
 
 ## 次のレベルまでに必要な経験値
@@ -176,18 +301,30 @@ func xp_to_next(level: int) -> float:
 
 
 func _gain_xp(member: Dictionary, seconds: float) -> int:
-	member["xp"] += seconds * TRAITS.get(member["trait"], 1.0) * (1.0 + Items.effect(member.get("item", ""), "xp") + StaffSkills.member_sum(member, "xp"))
+	var team := 0.0   # ほかの人の「世話焼き」
+	for other in staff:
+		if not is_same(other, member):
+			team += member_bonus(other, "team_xp")
+	member["xp"] += seconds * TRAITS.get(member["trait"], 1.0) * StaffTraits.xp_multiplier(member) * (1.0 + Items.effect(member.get("item", ""), "xp") + member_bonus(member, "xp") + team)
 	var ups := 0
 	while member["xp"] >= xp_to_next(member["level"]):
 		member["xp"] -= xp_to_next(member["level"])
 		member["level"] += 1
+		StaffTraits.grow(member, _rng)
 		ups += 1
 		staff_leveled.emit(member)
 	return ups
 
 
-func _pick_name() -> String:
-	var used := {}
+func _name_taken(name_: String) -> bool:
+	for member in staff:
+		if member["name"] == name_:
+			return true
+	return false
+
+
+func _pick_name(used: Dictionary = {}) -> String:
+	used = used.duplicate()
 	for member in staff:
 		used[member["name"]] = true
 	var pool := NAMES.filter(func(n): return not used.has(n))
@@ -283,12 +420,13 @@ func _drill(seconds: float) -> Dictionary:
 const STAR_STEPS := [60, 120, 200, 300]   # ★2, ★3, ★4, ★5 になる合計値
 
 
+## 役割ごとのレベルの合計（適性で増減する）
 func _role_levels(role: String) -> int:
-	var n := 0
+	var n := 0.0
 	for m in staff:
 		if m["role"] == role:
-			n += int(m["level"])
-	return n
+			n += float(m["level"]) * StaffTraits.aptitude_multiplier(m)
+	return int(round(n))
 
 
 ## 役割ごとの、従業員スキルによる評価の上乗せ
@@ -296,7 +434,7 @@ func _role_rating(role: String) -> int:
 	var n := 0
 	for m in staff:
 		if m["role"] == role:
-			n += int(StaffSkills.member_sum(m, "rating"))
+			n += int(member_bonus(m, "rating"))
 	return n
 
 
@@ -340,11 +478,11 @@ func inn_gap_multiplier() -> float:
 
 
 func inn_upgrade_cost() -> int:
-	return int(300.0 * pow(2.2, inn_level))
+	return int(300.0 * pow(2.2, inn_level) * (1.0 - bonus("cost_discount")))
 
 
 func kitchen_upgrade_cost() -> int:
-	return int(300.0 * pow(2.2, kitchen_level))
+	return int(300.0 * pow(2.2, kitchen_level) * (1.0 - bonus("cost_discount")))
 
 
 func upgrade_inn() -> bool:
@@ -461,13 +599,40 @@ func learn(id: String) -> bool:
 # ---------------------------------------------------------------- 従業員のスキル
 
 ## 宿のスキルと従業員のスキルを足した効果（宿全体に効くもの）。上限つき
-const BONUS_CAP := {"event_gap": 0.6, "feed_discount": 0.9}
+const BONUS_CAP := {"event_gap": 0.6, "feed_discount": 0.9, "cost_discount": 0.3}
 
 func bonus(key: String) -> float:
 	var total := skill_sum(key)
 	for m in staff:
-		total += StaffSkills.member_sum(m, key)
+		total += member_bonus(m, key)
 	return minf(total, float(BONUS_CAP.get(key, 100.0)))
+
+
+## 受付の愛想で、おもてなしの報酬が上がる（一番高い人。愛想 60 で +30%）
+func charm_multiplier() -> float:
+	var best := 0
+	for m in staff:
+		if m["role"] == "受付":
+			best = maxi(best, StaffTraits.stat(m, "愛想"))
+	return 1.0 + best / 200.0
+
+
+## 一番度胸のある人の胆力（「怪力」は +30）
+func best_nerve() -> int:
+	var best := 0
+	for m in staff:
+		best = maxi(best, StaffTraits.stat(m, "胆力") + int(member_bonus(m, "nerve")))
+	return best
+
+
+## 胆力で、動物を追い払ったご褒美が上がる（胆力 60 で +30%）
+func nerve_multiplier() -> float:
+	return 1.0 + best_nerve() / 200.0
+
+
+## 「怪力」の人がいれば1人でクマを追い払える
+func can_face_bear() -> bool:
+	return bonus("bear") > 0.0
 
 
 ## この動物を自動で追い払える従業員がいるか
@@ -512,6 +677,9 @@ func save_game() -> void:
 		"coins": coins,
 		"baths": baths,
 		"staff": staff,
+		"candidates": candidates,
+		"office_level": office_level,
+		"office_refresh_left": office_refresh_left,
 		"tame": Events.tame,
 		"depth": depth,
 		"drilling": drilling,
@@ -545,15 +713,15 @@ func load_game() -> void:
 	for m in data.get("staff", []):
 		if typeof(m) != TYPE_DICTIONARY:
 			continue
-		staff.append({
-			"name": str(m.get("name", "ゆず")),
-			"role": str(m.get("role", "受付")),
-			"trait": str(m.get("trait", "ふつう")),
-			"level": int(m.get("level", 1)),
-			"xp": float(m.get("xp", 0.0)),
-			"item": str(m.get("item", "")),
-			"skills": _load_staff_skills(m.get("skills", [])),
-		})
+		staff.append(_load_member(m))
+	office_level = clampi(int(data.get("office_level", 1)), 1, OFFICE_MAX)
+	office_refresh_left = float(data.get("office_refresh_left", 0.0))
+	candidates = []
+	var cand = data.get("candidates", [])
+	if typeof(cand) == TYPE_ARRAY:
+		for c in cand:
+			if typeof(c) == TYPE_DICTIONARY:
+				candidates.append(_load_member(c))
 
 	depth = float(data.get("depth", 0.0))
 	drilling = bool(data.get("drilling", false))
@@ -596,6 +764,39 @@ func load_game() -> void:
 	var found := _drill(away)
 	if not found.is_empty():
 		offline_spring = found["name"]
+
+
+## セーブから従業員を1人読み込む。能力値や特技がない古いセーブは、ここで作る
+func _load_member(m: Dictionary) -> Dictionary:
+	var out := {
+		"name": str(m.get("name", "ゆず")),
+		"role": str(m.get("role", "受付")),
+		"trait": str(m.get("trait", "ふつう")),
+		"level": int(m.get("level", 1)),
+		"xp": float(m.get("xp", 0.0)),
+		"item": str(m.get("item", "")),
+		"skills": _load_staff_skills(m.get("skills", [])),
+	}
+	if not ROLES.has(out["role"]):
+		out["role"] = "受付"
+	var stats = m.get("stats", null)
+	if typeof(stats) == TYPE_DICTIONARY:
+		out["stats"] = {}
+		for s in StaffTraits.STATS:
+			out["stats"][s] = clampi(int(stats.get(s, StaffTraits.DEFAULT_STAT)), StaffTraits.STAT_MIN, StaffTraits.STAT_MAX)
+	else:
+		out["stats"] = StaffTraits.roll_stats(out["name"], _rng)
+		for _i in out["level"] - 1:
+			StaffTraits.grow(out, _rng)
+	var talents = m.get("talents", null)
+	if typeof(talents) == TYPE_ARRAY:
+		out["talents"] = []
+		for id in talents:
+			if not StaffTraits.talent_def(str(id)).is_empty():
+				out["talents"].append(str(id))
+	else:
+		out["talents"] = StaffTraits.roll_talents(_rng)
+	return out
 
 
 func _load_staff_skills(list) -> Array:

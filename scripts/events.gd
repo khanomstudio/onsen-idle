@@ -61,8 +61,13 @@ func income_multiplier() -> float:
 	return m * (1.0 + TAME_BONUS * tamed_count())
 
 
+## 懐くまでの回数（「動物好き」の従業員がいれば減る。最低2回）
+func tame_goal() -> int:
+	return maxi(2, TAME_GOAL - int(GameState.bonus("tame")))
+
+
 func is_tamed(id: String) -> bool:
-	return int(tame.get(id, 0)) >= TAME_GOAL
+	return int(tame.get(id, 0)) >= tame_goal()
 
 
 func tamed_count() -> int:
@@ -85,13 +90,15 @@ func can_chase() -> bool:
 	var def := current()
 	if def.is_empty() or def["kind"] != "animal":
 		return false
+	if def.get("need_staff", 0) > 0 and GameState.can_face_bear():
+		return true   # 「怪力」の人がいれば1人で追い払える
 	return GameState.staff.size() >= int(def.get("need_staff", 0))
 
 
 func chase() -> void:
 	if not can_chase():
 		return
-	_reward(GameState.rate() * float(current()["reward_sec"]) * (1.0 + GameState.bonus("chase_reward")))
+	_reward(GameState.rate() * float(current()["reward_sec"]) * (1.0 + GameState.bonus("chase_reward")) * GameState.nerve_multiplier())
 	_finish("chased")
 	if _rng.randf() < 0.3:
 		GameState.give_item()
@@ -121,7 +128,7 @@ func welcome() -> void:
 	var def := current()
 	if def.is_empty() or def["kind"] != "guest":
 		return
-	_reward(GameState.rate() * float(def["reward_sec"]) * (1.0 + GameState.bonus("guest_reward")) * GameState.food_multiplier())
+	_reward(GameState.rate() * float(def["reward_sec"]) * (1.0 + GameState.bonus("guest_reward")) * GameState.food_multiplier() * GameState.charm_multiplier())
 	_finish("welcomed")
 	if _rng.randf() < 0.4:
 		GameState.give_item()
@@ -186,7 +193,7 @@ func _start(id: String) -> void:
 		return
 	# 従業員スキル「見張り番」「山の主」
 	if def["kind"] == "animal" and GameState.is_guarded(id):
-		_reward(GameState.rate() * float(def["reward_sec"]) * (1.0 + GameState.bonus("chase_reward")))
+		_reward(GameState.rate() * float(def["reward_sec"]) * (1.0 + GameState.bonus("chase_reward")) * GameState.nerve_multiplier())
 		_finish("guarded")
 		return
 	# 湯番が育っていれば、サルは自動で追い払う
