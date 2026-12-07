@@ -60,7 +60,7 @@ var drilling: bool = false
 var springs: Array = []             # 見つけた源泉の id
 var skills: Array = []              # 覚えたスキルの id
 var total_earned: float = 0.0       # これまでに稼いだ合計（評判ポイントのもと）
-var items: Dictionary = {}          # 持っているアイテム（装備していないもの）: id → 個数
+var items: Dictionary = {}          # 持っているアイテム（装備していないもの）: キー（"id|ランク|強化"）→ 個数
 var inn_level: int = 0              # 宿の改装の段階
 var kitchen_level: int = 0          # 台所の拡張の段階
 var ingredients: Dictionary = {}    # 食材の id → 倉庫にある量
@@ -625,35 +625,102 @@ func upgrade_kitchen() -> bool:
 
 # ---------------------------------------------------------------- アイテム
 
-## アイテムを1つ手に入れる（id が空ならランダム）
+## アイテムを1つ手に入れる（id が空ならランダム）。ランクもランダム
 func give_item(id: String = "") -> Dictionary:
 	if id == "":
 		id = Items.roll(_rng)
-	items[id] = int(items.get(id, 0)) + 1
-	var def := Items.get_def(id)
+	var key := Items.make_key(id, Items.roll_grade(_rng), 0)
+	_add_item(key)
+	var def := Items.get_def(key).duplicate()
+	def["key"] = key
+	def["display"] = Items.display_name(key)
 	item_found.emit(def)
 	changed.emit()
 	return def
 
 
-## 従業員にアイテムを装備させる。id が空なら外す。前に付けていた物は持ち物に戻る
-func equip(member_index: int, id: String) -> bool:
+func _add_item(key: String, n: int = 1) -> void:
+	items[key] = int(items.get(key, 0)) + n
+	if items[key] <= 0:
+		items.erase(key)
+
+
+## 従業員にアイテムを装備させる。key が空なら外す。前に付けていた物は持ち物に戻る
+func equip(member_index: int, key: String) -> bool:
 	if member_index < 0 or member_index >= staff.size():
 		return false
-	if id != "" and int(items.get(id, 0)) <= 0:
+	if key != "" and int(items.get(key, 0)) <= 0:
 		return false
 	var member: Dictionary = staff[member_index]
 	var old: String = member.get("item", "")
 	if old != "":
-		items[old] = int(items.get(old, 0)) + 1
-	if id != "":
-		items[id] = int(items[id]) - 1
-		if items[id] <= 0:
-			items.erase(id)
-	member["item"] = id
+		_add_item(old)
+	if key != "":
+		_add_item(key, -1)
+	member["item"] = key
 	save_game()
 	changed.emit()
 	return true
+
+
+## 強化：お金を払って +1。成功したら新しいキーを、失敗なら空を返す
+## member_index >= 0 なら、その人が装備している物を強化する
+func enhance(key: String, member_index: int = -1) -> String:
+	var p := Items.parse(key)
+	if p["plus"] >= Items.MAX_PLUS:
+		return ""
+	var cost := Items.enhance_cost(key)
+	if coins < cost:
+		return ""
+	if member_index < 0 and int(items.get(key, 0)) <= 0:
+		return ""
+	coins -= cost
+	if _rng.randf() > float(Items.PLUS_SUCCESS[p["plus"]]):
+		changed.emit()
+		return ""
+	var new_key := Items.make_key(p["id"], p["grade"], p["plus"] + 1)
+	if member_index >= 0:
+		staff[member_index]["item"] = new_key
+	else:
+		_add_item(key, -1)
+		_add_item(new_key)
+	save_game()
+	changed.emit()
+	return new_key
+
+
+## 合成できる数（同じアイテム・同じランクの持ち物の合計。強化の度合いは問わない）
+func combine_count(key: String) -> int:
+	var p := Items.parse(key)
+	var n := 0
+	for k in items:
+		var q := Items.parse(k)
+		if q["id"] == p["id"] and q["grade"] == p["grade"]:
+			n += int(items[k])
+	return n
+
+
+func can_combine(key: String) -> bool:
+	var p := Items.parse(key)
+	return p["grade"] < Items.GRADES.size() - 1 and combine_count(key) >= Items.COMBINE_COUNT
+
+
+## 合成：同じアイテム・同じランクを3つ使って、1つ上のランクを作る（強化の低いものから使う）
+func combine(key: String) -> String:
+	if not can_combine(key):
+		return ""
+	var p := Items.parse(key)
+	var need := Items.COMBINE_COUNT
+	for plus in Items.MAX_PLUS + 1:
+		var k := Items.make_key(p["id"], p["grade"], plus)
+		while need > 0 and int(items.get(k, 0)) > 0:
+			_add_item(k, -1)
+			need -= 1
+	var new_key := Items.make_key(p["id"], p["grade"] + 1, 0)
+	_add_item(new_key)
+	save_game()
+	changed.emit()
+	return new_key
 
 
 # ---------------------------------------------------------------- お金の出入り
@@ -869,7 +936,8 @@ func load_game() -> void:
 	if typeof(item_data) == TYPE_DICTIONARY:
 		for id in item_data:
 			if not Items.get_def(str(id)).is_empty() and int(item_data[id]) > 0:
-				items[str(id)] = int(item_data[id])
+				var k := Items.normalize(str(id))   # 古いセーブの "happi" は「並・法被+0」に
+				items[k] = int(items.get(k, 0)) + int(item_data[id])
 
 	Events.tame = {}
 	var tame_data = data.get("tame", {})
@@ -907,6 +975,8 @@ func _load_member(m: Dictionary) -> Dictionary:
 		"item": str(m.get("item", "")),
 		"skills": _load_staff_skills(m.get("skills", [])),
 	}
+	if out["item"] != "":
+		out["item"] = Items.normalize(out["item"]) if not Items.get_def(out["item"]).is_empty() else ""
 	if Roles.get_def(out["role"]).is_empty():
 		out["role"] = "受付"
 	var stats = m.get("stats", null)

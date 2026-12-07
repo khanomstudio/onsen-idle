@@ -95,7 +95,7 @@ func _ready() -> void:
 	get_window().size_changed.connect(_update_click_area)
 	GameState.changed.connect(_refresh)
 	GameState.staff_leveled.connect(_on_staff_leveled)
-	GameState.item_found.connect(func(it): _show_notice("%sを手に入れた！（%s）従業員の「装備」から付けられます" % [it["name"], it["desc"]]))
+	GameState.item_found.connect(func(it): _show_notice("%sを手に入れた！（%s）従業員の「装備」から付けられます" % [it["display"], GameState.Items.describe(it["key"])]))
 	GameState.reputation_up.connect(func(_n): _show_notice("評判が上がった！ 評判ポイント +1（「宿スキル」から使えます）"))
 	GameState.spring_found.connect(func(sp): _show_notice("%sを掘り当てました！ 収入が×%.2fになります" % [sp["name"], sp["mult"]]))
 	Events.started.connect(func(_ev): _refresh(); _update_click_area())
@@ -305,6 +305,8 @@ func _build_equip_panel() -> void:
 	box.add_child(header)
 	_equip_header = Label.new()
 	_equip_header.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_equip_header.clip_text = true
+	_equip_header.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	header.add_child(_equip_header)
 	var back := Button.new()
 	back.text = "戻る"
@@ -332,15 +334,21 @@ func _rebuild_equip_list() -> void:
 		c.queue_free()
 	if _equip_target < 0 or _equip_target >= GameState.staff.size():
 		return
+	var I = GameState.Items
 	var m: Dictionary = GameState.staff[_equip_target]
 	_equip_portrait.texture = load(_portrait_path(m))
 	var current: String = m.get("item", "")
 	var now_name := "なし"
 	if current != "":
-		now_name = "%s（%s）" % [GameState.Items.get_def(current)["name"], GameState.Items.get_def(current)["desc"]]
+		now_name = "%s（%s）" % [I.display_name(current), I.describe(current)]
 	_equip_header.text = "%s（%s）の装備：%s" % [m["name"], m["role"], now_name]
 	if current != "":
-		_add_equip_button("外す", "")
+		var row := HBoxContainer.new()
+		_equip_list.add_child(row)
+		var off := _equip_row_button("外す", Color(1, 1, 1))
+		off.pressed.connect(_on_equip_pressed.bind(""))
+		row.add_child(off)
+		row.add_child(_enhance_button(current, _equip_target))
 	if GameState.items.is_empty():
 		var empty := Label.new()
 		empty.text = "持ち物はありません。おもてなし・動物の追い払い・源泉の掘り当てで手に入ります。"
@@ -348,19 +356,71 @@ func _rebuild_equip_list() -> void:
 		empty.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		_equip_list.add_child(empty)
 		return
-	for d in GameState.Items.LIST:
-		var n := int(GameState.items.get(d["id"], 0))
-		if n > 0:
-			_add_equip_button("%s ×%d　%s" % [d["name"], n, d["desc"]], d["id"])
+	# ランクの高い順、同じなら強化の高い順
+	var keys: Array = GameState.items.keys()
+	keys.sort_custom(func(a, b):
+		var pa: Dictionary = I.parse(a)
+		var pb: Dictionary = I.parse(b)
+		return pa["grade"] * 10 + pa["plus"] > pb["grade"] * 10 + pb["plus"])
+	for key in keys:
+		var n := int(GameState.items[key])
+		var row := HBoxContainer.new()
+		_equip_list.add_child(row)
+		var grade: int = I.parse(key)["grade"]
+		var b := _equip_row_button("%s ×%d　%s" % [I.display_name(key), n, I.describe(key)], I.GRADE_COLORS[grade])
+		b.tooltip_text = "押すと装備する"
+		b.pressed.connect(_on_equip_pressed.bind(key))
+		row.add_child(b)
+		row.add_child(_enhance_button(key, -1))
+		if grade < I.GRADES.size() - 1:
+			var c := Button.new()
+			c.add_theme_font_size_override("font_size", 12)
+			c.text = "合成 %d/%d" % [mini(GameState.combine_count(key), I.COMBINE_COUNT), I.COMBINE_COUNT]
+			c.tooltip_text = "同じアイテム・同じランクを%dつで「%s」にする" % [I.COMBINE_COUNT, I.GRADES[grade + 1]]
+			c.disabled = not GameState.can_combine(key)
+			c.pressed.connect(func():
+				var made: String = GameState.combine(key)
+				if made != "":
+					_show_notice("合成して「%s」ができました！" % I.display_name(made))
+				_rebuild_equip_list())
+			row.add_child(c)
 
 
-func _add_equip_button(text: String, id: String) -> void:
+func _equip_row_button(text: String, color: Color) -> Button:
 	var b := Button.new()
 	b.text = text
 	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	b.clip_text = true
+	b.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	b.add_theme_font_size_override("font_size", 13)
-	b.pressed.connect(_on_equip_pressed.bind(id))
-	_equip_list.add_child(b)
+	if color != Color(1, 1, 1):
+		b.add_theme_color_override("font_color", color.darkened(0.55))
+	return b
+
+
+## 強化ボタン（member_index >= 0 なら装備中の物）
+func _enhance_button(key: String, member_index: int) -> Button:
+	var I = GameState.Items
+	var b := Button.new()
+	b.add_theme_font_size_override("font_size", 12)
+	var plus: int = I.parse(key)["plus"]
+	if plus >= I.MAX_PLUS:
+		b.text = "強化 最大"
+		b.disabled = true
+		return b
+	var cost: int = I.enhance_cost(key)
+	b.text = "強化 %s円" % _format(cost)
+	b.tooltip_text = "+%d にする（成功率 %d%%、失敗してもアイテムは無くならない）" % [plus + 1, int(I.PLUS_SUCCESS[plus] * 100)]
+	b.disabled = GameState.coins < cost
+	b.pressed.connect(func():
+		var made: String = GameState.enhance(key, member_index)
+		if made != "":
+			_show_notice("強化成功！「%s」になりました" % I.display_name(made))
+		else:
+			_show_notice("強化に失敗しました……（アイテムはそのまま）")
+		_rebuild_equip_list())
+	return b
 
 
 func _on_equip_pressed(id: String) -> void:
@@ -1487,8 +1547,8 @@ func _refresh_staff() -> void:
 		skill.text = "技（%d）" % pts if pts > 0 else "技"
 		var gear: Button = _staff_list.get_child(i).get_child(3)
 		var it: String = m.get("item", "")
-		gear.text = GameState.Items.get_def(it)["name"] if it != "" else "装備"
-		gear.tooltip_text = GameState.Items.get_def(it)["desc"] if it != "" else "アイテムを装備する"
+		gear.text = GameState.Items.display_name(it) if it != "" else "装備"
+		gear.tooltip_text = GameState.Items.describe(it) if it != "" else "アイテムを装備する"
 		var face: TextureRect = _staff_list.get_child(i).get_child(0)
 		var look := "%s/%s" % [m["name"], m["role"]]
 		if face.get_meta("look", "") != look:   # 役割が変わると服が変わる
