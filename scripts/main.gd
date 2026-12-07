@@ -416,8 +416,17 @@ func _refresh_staff() -> void:
 
 	# 人数が変わったときだけ行を足し引きし、文字はいつも更新する
 	while _staff_list.get_child_count() < staff.size():
-		var row := Label.new()
-		row.add_theme_font_size_override("font_size", 13)
+		var m: Dictionary = staff[_staff_list.get_child_count()]
+		var row := HBoxContainer.new()
+		var face := TextureRect.new()
+		face.texture = load("res://art/placeholder/head_%s.png" % GameState.NAME_ART.get(m["name"], "taro"))
+		face.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		face.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		face.custom_minimum_size = Vector2(20, 14)
+		row.add_child(face)
+		var text := Label.new()
+		text.add_theme_font_size_override("font_size", 13)
+		row.add_child(text)
 		_staff_list.add_child(row)
 	while _staff_list.get_child_count() > staff.size():
 		var last := _staff_list.get_child(_staff_list.get_child_count() - 1)
@@ -427,7 +436,7 @@ func _refresh_staff() -> void:
 	for i in staff.size():
 		var m: Dictionary = staff[i]
 		var progress := int(100.0 * m["xp"] / GameState.xp_to_next(m["level"]))
-		var row: Label = _staff_list.get_child(i)
+		var row: Label = _staff_list.get_child(i).get_child(1)
 		row.text = "%s　%s・%s　Lv%d（%d%%）" % [m["name"], m["role"], m["trait"], m["level"], progress]
 
 
