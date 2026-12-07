@@ -183,10 +183,11 @@ func _pick(special: bool = true) -> String:
 	if special:
 		var r0 := _rng.randf()
 		var famous := Famous.for_era(str(GameState.era()["name"]))
-		if r0 < Famous.CHANCE and not famous.is_empty():
+		var famous_chance: float = Famous.CHANCE * GameState.fame_famous()   # 知名度が高いと名物客が来やすい
+		if r0 < famous_chance and not famous.is_empty():
 			return "famous:" + str(famous[_rng.randi_range(0, famous.size() - 1)]["id"])
 		var old := GameState.visiting_legends()
-		if r0 < Famous.CHANCE + Famous.LEGEND_CHANCE and not old.is_empty():
+		if r0 < famous_chance + Famous.LEGEND_CHANCE and not old.is_empty():
 			return "legend:%d" % int(old[_rng.randi_range(0, old.size() - 1)])
 	var total := 0
 	var pool := []
