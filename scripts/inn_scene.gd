@@ -19,9 +19,13 @@ const ART := "res://art/placeholder/"
 # 水彩の景色（tools/prepare_scene.py で作る）。あれば仮のドット絵の代わりに使う。
 # 幅は景色の中での大きさ（拡大後のpx）。高さは絵の縦横比のまま
 const WC := "res://art/scene_wc/"
-const WC_WIDTH := {"inn": 160.0, "shop": 100.0, "pool": 210.0}
+const WC_WIDTH := {"office": 92.0, "inn": 160.0, "shop": 100.0, "pool": 210.0}
 const NOREN_AT := Vector2(0.63, 0.655)   # 水彩の宿で、のれんを掛ける位置（宿の絵の幅・高さに対する割合、のれんの上の真ん中）
 const NOREN_WIDTH := 0.15               # のれんの幅（宿の絵の幅に対する割合）
+# 従業員の水彩の二頭身（tools/prepare_chibi.py で作る）。名前の絵があれば、ドット絵の体＋頭の代わりに使う
+const CHIBI := "res://art/chibi_wc/"
+const CHIBI_H := 54.0         # 景色の中での背の高さ（拡大後のpx）
+const CHIBI_HOP := 2.5        # 歩くときに跳ねる高さ（拡大後のpx）
 const PERSON_FRAMES := 3      # 従業員の絵のコマ：0 = 正面、1・2 = 横向きで歩く
 const GUEST_FRAMES := 4       # 客の絵のコマ：従業員と同じ3つ ＋ 3 = 湯につかる（肩から上）
 const SOAK_FRAME := 3
@@ -274,6 +278,7 @@ func _sync_skins() -> void:
 	var before := _size(_inn)
 	_set_tex(_inn, "inn", WC_WIDTH["inn"], "inn_" + noren)
 	_set_tex(_shop, "shop", WC_WIDTH["shop"], "shop")
+	_set_tex(_office, "office", WC_WIDTH["office"], "office")
 	_set_tex(_pool, "pool_" + GameState.skin("bath"), WC_WIDTH["pool"], "pool_" + GameState.skin("bath"))
 	# 水彩の宿には、のれんを別の絵として掛ける（ドット絵の宿は、のれんが描きこんである）
 	var noren_path := WC + "noren_" + noren + ".png"
@@ -322,7 +327,7 @@ func _sync_staff() -> void:
 	while _staff_sprites.size() < want:
 		var m: Dictionary = staff[_staff_sprites.size()]
 		var sp := _staff_sprite(m)
-		sp.position = Vector2(_area_x(_rng.randf()), _ground - sp.texture.get_height() * SCALE)
+		sp.position = Vector2(_area_x(_rng.randf()), _ground - _size(sp).y)
 		add_child(sp)
 		_staff_sprites.append(sp)
 		_wander(sp)
@@ -337,6 +342,8 @@ func _sync_equipment() -> void:
 		if sp.get_meta("item", "") == item:
 			continue
 		sp.set_meta("item", item)
+		if sp.get_meta("chibi", false):   # 水彩の二頭身には、ドット絵の装備は重ねない
+			continue
 		var equip: Sprite2D = sp.get_node_or_null("Equip")
 		if equip == null:
 			equip = Sprite2D.new()
@@ -544,6 +551,9 @@ func _step(sp: Sprite2D, x: float) -> void:
 func _pose(sp: Sprite2D, frame: int) -> void:
 	if not is_instance_valid(sp):
 		return
+	if sp.get_meta("chibi", false):   # 水彩の二頭身は1枚の絵。歩くときは、ぴょこぴょこ跳ねる
+		sp.offset.y = 0.0 if frame != 1 else -CHIBI_HOP / sp.scale.y
+		return
 	sp.frame = frame
 	for c in sp.get_children():
 		if c is Sprite2D and c.texture != null:
@@ -688,7 +698,7 @@ func _on_staff_leveled(member: Dictionary) -> void:
 	var sp := _staff_sprites[i]
 	var y := sp.offset.y
 	var tw := create_tween()
-	tw.tween_property(sp, "offset:y", y - 4.0, 0.15).set_ease(Tween.EASE_OUT)
+	tw.tween_property(sp, "offset:y", y - 4.0 * SCALE / sp.scale.y, 0.15).set_ease(Tween.EASE_OUT)
 	tw.tween_property(sp, "offset:y", y, 0.2).set_ease(Tween.EASE_IN).set_trans(Tween.TRANS_BOUNCE)
 	_float_text("Lv UP!", sp.position + Vector2(-6, -22), Color(0.55, 0.95, 1.0), 14)
 
@@ -706,8 +716,17 @@ func _short(v: float) -> String:
 
 # ---------------------------------------------------------------- 道具
 
-## 従業員の絵：役割の体の上に、その人の頭と、役割の帽子を重ねる
+## 従業員の絵：水彩の二頭身があればそれを。なければ役割の体の上に、その人の頭と、役割の帽子を重ねる
 func _staff_sprite(member: Dictionary) -> Sprite2D:
+	var chibi_path := CHIBI + str(GameState.NAME_ART.get(member["name"], "")) + ".png"
+	if ResourceLoader.exists(chibi_path):
+		var sp := Sprite2D.new()
+		sp.texture = load(chibi_path)
+		sp.centered = false
+		var s := CHIBI_H / float(sp.texture.get_height())
+		sp.scale = Vector2(s, s)
+		sp.set_meta("chibi", true)
+		return sp
 	var art: Array = GameState.role_art(member["role"])
 	var body := _sprite("body_" + art[0], PERSON_FRAMES)
 	var head := Sprite2D.new()
