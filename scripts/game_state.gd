@@ -82,6 +82,10 @@ var _rule_choices: Array = []       # いま出ている家訓の候補（代を
 var legends: Array = []             # 伝説の従業員 [{name, role, stats, talents, generation}]
 var guestbook: Dictionary = {}      # 宿帳（代を越えて残る）：名物客の id → もてなした回数
 var keepsakes: Array = []           # 宿の蔵（代を越えて残る）：忘れ物 [{id, name, from, era, generation, found}]
+var inn_name: String = ""            # 宿の名前（開業のときに決める。代を越えて残る）
+var opening: String = ""             # 開業の途中なら "name" / "spring" / "staff"（終わったら ""）
+var opening_choices: Array = []     # 開業で選べる最初の従業員（3人）
+var spring_book: Dictionary = {}    # 泉質図鑑（代を越えて残る）：源泉の id → 掘り当てた回数
 var skins: Dictionary = {}          # 見た目（代を越えて残る）：枠 → スキンの id（Skins.SLOTS）
 var gen_famous: Array = []          # この代に来た名物客の id（手紙の文面に使う）
 var expeditions: Array = []        # 遠征中 [{quest, party: [名前], ends_at: unix秒, sec: かかる秒数, repeat}]
@@ -124,6 +128,8 @@ func _ready() -> void:
 	Rhythm.break_ended.connect(_on_break_ended)
 	_update_hour()
 	load_game()
+	if not has_save():
+		opening = "name"   # はじめて遊ぶときは開業から
 
 
 func _process(delta: float) -> void:
@@ -598,6 +604,7 @@ func _drill(seconds: float) -> Dictionary:
 	if depth >= target["depth"]:
 		drilling = false
 		springs.append(target["id"])
+		spring_book[target["id"]] = int(spring_book.get(target["id"], 0)) + 1
 		spring_found.emit(target)
 		give_item("yudama" if target["id"] == "kinsen" else "")
 		save_game()
@@ -1045,6 +1052,7 @@ func succeed(rule_id: String, legend_indices: Array = []) -> bool:
 	var letters := _make_letters()
 	generation = mini(generation + 1, Eras.ERAS.size())
 	_reset_generation()
+	opening = "spring"   # 新しい代は、その時代の最初の泉を掘るところから
 	for text in letters:
 		jot(text, true)
 	succeeded.emit(generation, Eras.kakun_def(rule_id))
@@ -1126,6 +1134,21 @@ func _load_generations(data: Dictionary) -> void:
 	for l in data.get("legends", []):
 		if typeof(l) == TYPE_DICTIONARY and l.has("name"):
 			legends.append(l)
+	inn_name = str(data.get("inn_name", ""))
+	opening = str(data.get("opening", ""))
+	if not opening in ["", "name", "spring", "staff"]:
+		opening = ""
+	opening_choices = []
+	for c in data.get("opening_choices", []):
+		if typeof(c) == TYPE_DICTIONARY:
+			opening_choices.append(_load_member(c))
+	if opening == "staff" and opening_choices.is_empty():
+		_make_opening_choices()
+	spring_book = {}
+	var sb = data.get("spring_book", {})
+	if typeof(sb) == TYPE_DICTIONARY:
+		for id in sb:
+			spring_book[str(id)] = int(sb[id])
 	skins = Skins.defaults()
 	var sk = data.get("skins", {})
 	if typeof(sk) == TYPE_DICTIONARY:
@@ -1149,6 +1172,96 @@ func _load_generations(data: Dictionary) -> void:
 	for h in data.get("history", []):
 		if typeof(h) == TYPE_DICTIONARY:
 			history.append(h)
+
+
+# ---------------------------------------------------------------- 開業（宿の名前とのれん → 最初の泉 → 最初の従業員）
+# はじめて遊ぶとき（と「最初から」）は名前から。代を譲ったあとは、最初の泉から。
+
+const INN_NAMES := ["湯けむり荘", "月見の湯", "ほたる屋", "山の湯宿", "いろは旅館", "こもれび荘"]
+const INN_NAME_MAX := 12
+# 最初の泉：浅いところで当たる。たいてい単純泉、たまに炭酸泉、まれに硫黄泉
+const FIRST_SPRING := [["simple", 0.70], ["soda", 0.25], ["sulfur", 0.05]]
+const SPRING_FLAVOR := {
+	"simple": "やわらかい湯。どんな客にも好かれる",
+	"soda": "しゅわしゅわの湯。旅人や若い客が好む",
+	"sulfur": "においの強い名湯。湯治客がわざわざ来る（めずらしい！）",
+	"nigori": "白くにごった湯。肌がすべすべになると評判",
+	"kinsen": "鉄分で金色に光る湯。伝説の名湯",
+}
+
+
+func random_inn_name() -> String:
+	return INN_NAMES[_rng.randi_range(0, INN_NAMES.size() - 1)]
+
+
+func display_inn_name() -> String:
+	return inn_name if inn_name != "" else "名もなき湯宿"
+
+
+## 開業1：名前とのれん
+func opening_set_name(name_: String, noren: String) -> void:
+	var n := name_.strip_edges().left(INN_NAME_MAX)
+	inn_name = n if n != "" else random_inn_name()
+	if Skins.has_skin("noren", noren):
+		skins["noren"] = noren
+	opening = "spring"
+	save_game()
+	changed.emit()
+
+
+## 開業2：最初の泉を掘る。見つけた源泉を返す
+func opening_dig() -> Dictionary:
+	var r := _rng.randf()
+	var id := "simple"
+	for pair in FIRST_SPRING:
+		if r < float(pair[1]):
+			id = pair[0]
+			break
+		r -= float(pair[1])
+	var sp := {}
+	for x in SPRINGS:
+		if x["id"] == id:
+			sp = x
+	if not springs.has(id):
+		springs.append(id)
+	spring_book[id] = int(spring_book.get(id, 0)) + 1
+	spring_found.emit(sp)
+	opening = "staff"
+	_make_opening_choices()
+	save_game()
+	changed.emit()
+	return sp
+
+
+func _make_opening_choices() -> void:
+	opening_choices = []
+	var saved := candidates
+	candidates = []
+	for _i in 3:
+		var m := _make_candidate()
+		candidates.append(m)   # 名前がかぶらないように
+		opening_choices.append(m)
+	candidates = saved
+	# 2代目からは、1人は伝説の子孫
+	if not legends.is_empty():
+		opening_choices[0] = _make_descendant(legends[legends.size() - 1])
+
+
+## 開業3：最初の従業員を選ぶ（無料）
+func opening_hire(i: int) -> void:
+	if i < 0 or i >= opening_choices.size():
+		return
+	var m: Dictionary = opening_choices[i]
+	if _name_taken(m["name"]):
+		m["name"] = _pick_name()
+	staff.append(m)
+	add_feat("hires")
+	opening_choices = []
+	opening = ""
+	jot("%sが開業した。最初の従業員は%s（%s）" % [display_inn_name(), m["name"], m["role"]])
+	read_journal()   # 開業のあいだのこと（最初の泉など）は画面で見たので、読んだことにする
+	save_game()
+	changed.emit()
 
 
 # ---------------------------------------------------------------- 見た目・あいさつ・噂・次にやること
@@ -1307,7 +1420,7 @@ func _gen_name(g: int) -> String:
 ## 代を譲るときに、前の代の客から届く手紙（1〜2通）
 func _make_letters() -> Array:
 	var out := []
-	var place: String = era()["title"]
+	var place: String = "「%s」" % inn_name if inn_name != "" else str(era()["title"])
 	# いちばん目立った功績
 	var best := ""
 	var best_v := 0.0
@@ -1777,6 +1890,10 @@ func save_game() -> void:
 		"legends": legends,
 		"guestbook": guestbook,
 		"skins": skins,
+		"inn_name": inn_name,
+		"opening": opening,
+		"opening_choices": opening_choices,
+		"spring_book": spring_book,
 		"keepsakes": keepsakes,
 		"gen_famous": gen_famous,
 		"history": history,
@@ -1810,6 +1927,10 @@ func new_game() -> void:
 	guestbook = {}
 	keepsakes = []
 	skins = Skins.defaults()
+	inn_name = ""
+	opening = "name"
+	opening_choices = []
+	spring_book = {}
 	journal = []
 	journal_unread = 0
 	quest_log = []
