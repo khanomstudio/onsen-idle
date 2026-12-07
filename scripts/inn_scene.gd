@@ -15,6 +15,7 @@ const SOAK_FRAME := 3
 
 const GUEST_TEX := ["guest_yukata", "guest_yukata2", "guest_yukata3", "guest_yukata4", "guest_yukata5", "guest_elder"]
 const GUEST_LINES := ["いい湯〜", "ふぅ〜", "極楽", "♪", "♨", "また来よう", "あったまる", "最高！", "ぽかぽか"]
+const NUDGE_LINES := ["そろそろ一息どうですか", "お茶でもいかがですか", "肩、こってませんか", "少し休みましょう"]
 const STAFF_LINES := ["いらっしゃいませ", "お湯加減どうですか", "♪", "よいしょ", "ごゆっくり"]
 
 var _ground := 0.0            # 地面の y
@@ -46,6 +47,8 @@ func _ready() -> void:
 	Events.ended.connect(func(_ev, _r): _sync_event(); _sync_tamed())
 	Events.rewarded.connect(_on_rewarded)
 	GameState.staff_leveled.connect(_on_staff_leveled)
+	Rhythm.nudged.connect(func(_m): _staff_say(NUDGE_LINES[_rng.randi_range(0, NUDGE_LINES.size() - 1)]))
+	Rhythm.break_ended.connect(_on_break_ended)
 
 
 ## 景色の右下の角（ウィンドウ内の座標）を受け取って並べ直す
@@ -304,6 +307,20 @@ func _walk(tw: Tween, sp: Sprite2D, from: float, to: float, speed: float) -> voi
 	tw.tween_callback(func(): _pose(sp, 0))
 
 
+func _on_break_ended(_minutes: int, totonoi_min: int) -> void:
+	if totonoi_min > 0:
+		_staff_say("おかえりなさい、ととのいましたね")
+
+
+## 従業員のだれか1人がしゃべる（いなければ宿の入口から）
+func _staff_say(text: String) -> void:
+	var pos := Vector2(_inn.position.x + 60, _ground - 70)
+	if not _staff_sprites.is_empty():
+		var sp := _staff_sprites[_rng.randi_range(0, _staff_sprites.size() - 1)]
+		pos = sp.position + Vector2(-20, -24)
+	_float_text(text, pos, Color(1.0, 0.92, 0.7), 15, 4.0)
+
+
 ## 頭の上に、ひと言の吹き出し
 func _say(sp: Sprite2D, text: String) -> void:
 	if not is_instance_valid(sp):
@@ -346,7 +363,7 @@ func _pose(sp: Sprite2D, frame: int) -> void:
 # ---------------------------------------------------------------- 演出
 
 ## ふわっと浮かんで消える文字
-func _float_text(text: String, pos: Vector2, color: Color, size: int) -> void:
+func _float_text(text: String, pos: Vector2, color: Color, size: int, life := 1.4) -> void:
 	var label := Label.new()
 	label.text = text
 	label.add_theme_font_size_override("font_size", size)
@@ -357,8 +374,8 @@ func _float_text(text: String, pos: Vector2, color: Color, size: int) -> void:
 	label.z_index = 10
 	add_child(label)
 	var tw := create_tween().set_parallel()
-	tw.tween_property(label, "position:y", pos.y - 16, 1.4).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
-	tw.tween_property(label, "modulate:a", 0.0, 1.4).set_ease(Tween.EASE_IN)
+	tw.tween_property(label, "position:y", pos.y - 16, life).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
+	tw.tween_property(label, "modulate:a", 0.0, life).set_ease(Tween.EASE_IN)
 	tw.chain().tween_callback(label.queue_free)
 
 
