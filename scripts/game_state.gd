@@ -42,6 +42,7 @@ const Raids := preload("res://scripts/raids.gd")
 const Ads := preload("res://scripts/ads.gd")
 const Pets := preload("res://scripts/pets.gd")
 const Requests := preload("res://scripts/requests.gd")
+const Shop := preload("res://scripts/shop.gd")
 const Story := preload("res://scripts/story.gd")
 const Seasons := preload("res://scripts/seasons.gd")
 const Regulars := preload("res://scripts/regulars.gd")
@@ -128,6 +129,9 @@ var story_unread: int = 0           # まだ開いていない新しいページ
 var book_level: int = 0             # 図鑑の段（10件ごと）。段ごとに収入が少し上がる
 var _book_tick: float = 0.0
 var tally: Dictionary = {}          # 頼みごとのために数えるもの（ずっと増える）：key → 数
+var shop_genre: String = Shop.DEFAULT_GENRE   # お土産屋で仕入れるジャンル（次の仕入れから）
+var shop_stock: Array = []           # お土産屋の棚：{key, price, sold}
+var shop_restock_left := 0.0         # 次の仕入れまで（秒）
 var requests: Array = []            # 来ている頼みごと Requests.SLOTS 個。{id, need, base} か、次が来るまでの {wait}
 var requests_done: int = 0          # 片づけた頼みごとの数（ずっと）
 var _swap_wait: float = 0.0         # 頼みごとを次に取り替えられるまでの秒数
@@ -210,6 +214,7 @@ func _process(delta: float) -> void:
 	_tick_pets(delta)
 	_tick_book(delta)
 	_tick_requests(delta)
+	_tick_shop(delta)
 	_tick_ingredients(delta)
 	_tick_expeditions()
 	_auto_tick += delta
@@ -1840,6 +1845,78 @@ func upgrade_kitchen() -> bool:
 	return true
 
 
+# ---------------------------------------------------------------- お土産屋（装備の仕入れ）
+
+func _tick_shop(delta: float) -> void:
+	shop_restock_left -= delta
+	if shop_restock_left <= 0.0 or shop_stock.is_empty():
+		_restock_shop()
+
+
+## 棚を選んだジャンルの品で並べ直す
+func _restock_shop() -> void:
+	shop_restock_left = Shop.RESTOCK_SEC
+	var g := Shop.get_genre(shop_genre)
+	var pool: Array = g.get("items", [])
+	var total := 0
+	for id in pool:
+		total += Items.WEIGHTS[int(Items.get_def(id).get("rarity", 0))]
+	shop_stock = []
+	var r := rate()
+	for _i in Shop.STOCK:
+		var pick: String = pool[0]
+		var x := _rng.randi_range(1, total)
+		for id in pool:
+			x -= Items.WEIGHTS[int(Items.get_def(id).get("rarity", 0))]
+			if x <= 0:
+				pick = id
+				break
+		var grade := Shop.roll_grade(_rng)
+		shop_stock.append({"key": Items.make_key(pick, grade, 0), "price": Shop.price(Items.get_def(pick), grade, r), "sold": false})
+
+
+## 仕入れるジャンルを選ぶ（次の仕入れから）
+func set_shop_genre(id: String) -> void:
+	if Shop.get_genre(id).is_empty():
+		return
+	shop_genre = id
+	save_game()
+	changed.emit()
+
+
+func shop_restock_price() -> int:
+	return Shop.restock_price(rate())
+
+
+## 待たずに仕入れ直す（お金がかかる）
+func restock_shop_now() -> bool:
+	var cost := shop_restock_price()
+	if coins < cost:
+		return false
+	coins -= cost
+	_restock_shop()
+	save_game()
+	changed.emit()
+	return true
+
+
+## 棚の i 番目を買う。持ち物に入る
+func buy_shop(i: int) -> bool:
+	if i < 0 or i >= shop_stock.size():
+		return false
+	var s: Dictionary = shop_stock[i]
+	if s["sold"] or coins < int(s["price"]):
+		return false
+	coins -= int(s["price"])
+	s["sold"] = true
+	_add_item(str(s["key"]))
+	tally_add("shop_buys")
+	jot("お土産屋で%sを仕入れた（%s）" % [Items.display_name(str(s["key"])), Items.describe(str(s["key"]))])
+	save_game()
+	changed.emit()
+	return true
+
+
 # ---------------------------------------------------------------- アイテム
 
 ## アイテムを1つ手に入れる（id が空ならランダム）。ランクもランダム
@@ -2478,6 +2555,14 @@ func _load_generations(data: Dictionary) -> void:
 		if typeof(r) == TYPE_DICTIONARY and (r.has("wait") or not Requests.get_def(str(r.get("id", ""))).is_empty()):
 			requests.append(r)
 	requests_done = int(data.get("requests_done", 0))
+	shop_genre = str(data.get("shop_genre", Shop.DEFAULT_GENRE))
+	if Shop.get_genre(shop_genre).is_empty():
+		shop_genre = Shop.DEFAULT_GENRE
+	shop_stock = []
+	for s in data.get("shop_stock", []):
+		if typeof(s) == TYPE_DICTIONARY and not Items.get_def(str(s.get("key", ""))).is_empty():
+			shop_stock.append({"key": Items.normalize(str(s["key"])), "price": int(s.get("price", 0)), "sold": bool(s.get("sold", false))})
+	shop_restock_left = float(data.get("shop_restock_left", 0.0))
 	_swap_wait = float(data.get("swap_wait", 0.0))
 	stray = str(data.get("stray", ""))
 	if Pets.get_def(stray).is_empty():
@@ -3314,6 +3399,9 @@ func save_game() -> void:
 		"combo_book": combo_book,
 		"story_unread": story_unread,
 		"requests": requests,
+		"shop_genre": shop_genre,
+		"shop_stock": shop_stock,
+		"shop_restock_left": shop_restock_left,
 		"requests_done": requests_done,
 		"swap_wait": _swap_wait,
 		"stray": stray,
@@ -3389,6 +3477,9 @@ func new_game() -> void:
 	tally = {}
 	requests = []
 	requests_done = 0
+	shop_genre = Shop.DEFAULT_GENRE
+	shop_stock = []
+	shop_restock_left = 0.0
 	pets = []
 	stray = ""
 	fame = 0.0
