@@ -111,6 +111,10 @@ var _quest_repeat: CheckBox
 var _quest_go: Button
 var _quest_log: Label
 var _profile_combat: Label
+var _auto_button: Button             # オート（おまかせ）
+var _auto_panel: Panel
+var _auto_master: CheckButton
+var _auto_checks: Dictionary = {}    # 任せること → CheckBox
 var _event_panel: Panel
 var _event_label: Label
 var _event_picture: TextureRect
@@ -184,6 +188,12 @@ func _build_ui() -> void:
 	_era_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_era_button.pressed.connect(func(): _open_overlay(_era_panel, not _era_panel.visible))
 	coin_row.add_child(_era_button)
+	_auto_button = Button.new()
+	_auto_button.add_theme_font_size_override("font_size", 12)
+	_auto_button.tooltip_text = "オート：イベントや買い物を従業員に任せる"
+	_auto_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_auto_button.pressed.connect(func(): _open_overlay(_auto_panel, not _auto_panel.visible))
+	coin_row.add_child(_auto_button)
 
 	_rate_label = Label.new()
 	left.add_child(_rate_label)
@@ -276,8 +286,9 @@ func _build_ui() -> void:
 	_build_rating_panel()
 	_build_era_panel()
 	_build_quest_panel()
+	_build_auto_panel()
 	var theme := _make_theme()
-	for c in [_inn, _skill_panel, _equip_panel, _staff_skill_panel, _profile_panel, _office_panel, _rest_panel, _career_panel, _rating_panel, _era_panel, _quest_panel, _event_panel]:
+	for c in [_inn, _skill_panel, _equip_panel, _staff_skill_panel, _profile_panel, _office_panel, _rest_panel, _career_panel, _rating_panel, _era_panel, _quest_panel, _auto_panel, _event_panel]:
 		c.theme = theme
 
 	_notice_label = Label.new()
@@ -1264,7 +1275,7 @@ func _set_skills_open(open: bool) -> void:
 
 ## 宿パネルの上に重ねる画面（スキル・装備・評価）を1つだけ開く。open=false で閉じる
 func _open_overlay(panel: Panel, open: bool) -> void:
-	for p in [_skill_panel, _equip_panel, _rating_panel, _staff_skill_panel, _profile_panel, _office_panel, _rest_panel, _career_panel, _era_panel, _quest_panel]:
+	for p in [_skill_panel, _equip_panel, _rating_panel, _staff_skill_panel, _profile_panel, _office_panel, _rest_panel, _career_panel, _era_panel, _quest_panel, _auto_panel]:
 		p.visible = open and p == panel
 	_inn.visible = not open
 	_refresh()
@@ -1587,6 +1598,71 @@ func _refresh_era() -> void:
 			b.modulate = Color(1, 0.9, 0.6) if learned else Color.WHITE
 		_kakun_hint.text = _kakun_hover if _kakun_hover != "" else "家訓は代を越えてずっと残る。宿の格は代を譲るともらえる"
 		_era_page_kakun.queue_redraw()
+
+
+# ---------------------------------------------------------------- オート
+
+func _build_auto_panel() -> void:
+	_auto_panel = Panel.new()
+	_auto_panel.size = INN_SIZE
+	_auto_panel.add_theme_stylebox_override("panel", _panel_style(Color(0.17, 0.22, 0.24, 0.97)))
+	_auto_panel.visible = false
+	add_child(_auto_panel)
+
+	var box := VBoxContainer.new()
+	box.position = Vector2(12, 8)
+	box.size = INN_SIZE - Vector2(24, 16)
+	box.add_theme_constant_override("separation", 4)
+	_auto_panel.add_child(box)
+
+	var header := HBoxContainer.new()
+	box.add_child(header)
+	_auto_master = CheckButton.new()
+	_auto_master.text = "オート（従業員におまかせ）"
+	_auto_master.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_auto_master.toggled.connect(func(on): GameState.set_auto("", on))
+	header.add_child(_auto_master)
+	var back := Button.new()
+	back.text = "戻る"
+	back.pressed.connect(func(): _open_overlay(_auto_panel, false))
+	header.add_child(back)
+
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation", 16)
+	grid.add_theme_constant_override("v_separation", 0)
+	box.add_child(grid)
+	for k in GameState.AUTO_KINDS:
+		var d: Dictionary = GameState.AUTO_KINDS[k]
+		var cb := CheckBox.new()
+		cb.text = d["name"] + ("（%s）" % d["desc"] if d["desc"] != "" else "")
+		cb.add_theme_font_size_override("font_size", 12)
+		cb.custom_minimum_size = Vector2(300, 0)
+		cb.clip_text = true
+		cb.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		var kind: String = k
+		cb.toggled.connect(func(on): GameState.set_auto(kind, on))
+		grid.add_child(cb)
+		_auto_checks[k] = cb
+
+	var hint := Label.new()
+	hint.text = "自分で押すと報酬は満額。オートでも、押したいときはいつでも押せます"
+	hint.add_theme_font_size_override("font_size", 12)
+	hint.modulate = Color(1, 1, 1, 0.7)
+	box.add_child(hint)
+
+
+func _refresh_auto() -> void:
+	_auto_button.text = "オート" if GameState.auto_mode else "手動"
+	_auto_button.modulate = Color(0.75, 1, 0.75) if GameState.auto_mode else Color.WHITE
+	_auto_panel.position = _inn.position
+	if not _auto_panel.visible:
+		return
+	_auto_master.set_pressed_no_signal(GameState.auto_mode)
+	for k in _auto_checks:
+		var cb: CheckBox = _auto_checks[k]
+		cb.set_pressed_no_signal(bool(GameState.auto.get(k, GameState.AUTO_KINDS[k]["default"])))
+		cb.disabled = not GameState.auto_mode
 
 
 # ---------------------------------------------------------------- 遠征
@@ -1970,6 +2046,7 @@ func _refresh() -> void:
 	_refresh_career()
 	_refresh_era()
 	_refresh_quests()
+	_refresh_auto()
 	_refresh_event()
 
 
@@ -2008,6 +2085,9 @@ func _refresh_event() -> void:
 	if ResourceLoader.exists(pic):
 		_event_picture.texture = load(pic)
 	_event_label.text = "%s（あと%d秒）" % [def["title"], left]
+	var auto_left := Events.auto_left()
+	if auto_left > 0.0 and (kind == "guest" or (kind == "animal" and Events.can_chase())):
+		_event_label.text += "　%d秒後おまかせ" % ceili(auto_left)
 	_welcome_button.visible = kind == "guest"
 	_chase_button.visible = kind == "animal"
 	_feed_button.visible = kind == "animal" and not def.get("no_feed", false)
@@ -2025,6 +2105,11 @@ func _on_event_ended(def: Dictionary, result: String) -> void:
 	match result:
 		"welcomed":
 			_show_notice("おもてなしをして、お客さんが喜んでくれました")
+		"auto":
+			if def["kind"] == "guest":
+				_show_notice("従業員がおもてなしをしてくれました（オート）")
+			else:
+				_show_notice("従業員が%sを追い払ってくれました（オート）" % animal)
 		"left":
 			_show_notice("お客さんは帰ってしまいました")
 		"chased":

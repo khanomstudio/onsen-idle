@@ -13,6 +13,8 @@ const TAME_GOAL := 5                      # 餌をこの回数あげると懐い
 const TAME_BONUS := 0.05                  # 名物になった動物1種につき収入 +5%
 const FEED_COST_SEC := 10.0               # 餌代：いまの収入の10秒ぶん
 const GUARD_LEVEL := 5                    # 湯番がこのレベル以上ならサルを自動で追い払う
+const AUTO_DELAY := 8.0                   # オートのとき、イベントが始まってから従業員が動くまで（秒）
+const AUTO_SHARE := 0.7                   # オートで片づけたときの報酬の割合（自分で押すと満額）
 
 # kind:
 #   guest  … 「おもてなし」を押すと報酬。放っておくと帰ってしまう
@@ -47,6 +49,10 @@ func _process(delta: float) -> void:
 			_start(_pick())
 		return
 	active["remaining"] -= delta
+	active["elapsed"] = float(active.get("elapsed", 0.0)) + delta
+	if GameState.auto_on("events") and active["elapsed"] >= AUTO_DELAY:
+		_auto_resolve()
+		return
 	if active["remaining"] <= 0.0:
 		var def: Dictionary = DEFS[active["id"]]
 		_finish("left" if def["kind"] == "guest" else "timeout")
@@ -95,11 +101,11 @@ func can_chase() -> bool:
 	return GameState.staff.size() >= int(def.get("need_staff", 0))
 
 
-func chase() -> void:
+func chase(share: float = 1.0) -> void:
 	if not can_chase():
 		return
-	_reward(GameState.rate() * float(current()["reward_sec"]) * (1.0 + GameState.bonus("chase_reward")) * GameState.nerve_multiplier())
-	_finish("chased")
+	_reward(share * GameState.rate() * float(current()["reward_sec"]) * (1.0 + GameState.bonus("chase_reward")) * GameState.nerve_multiplier())
+	_finish("chased" if share >= 1.0 else "auto")
 	if _rng.randf() < 0.3 + GameState.bonus("item_luck"):
 		GameState.give_item()
 
@@ -124,12 +130,12 @@ func feed() -> void:
 	_finish("tamed" if is_tamed(id) else "fed")
 
 
-func welcome() -> void:
+func welcome(share: float = 1.0) -> void:
 	var def := current()
 	if def.is_empty() or def["kind"] != "guest":
 		return
-	_reward(GameState.rate() * float(def["reward_sec"]) * (1.0 + GameState.bonus("guest_reward")) * GameState.food_multiplier() * GameState.charm_multiplier())
-	_finish("welcomed")
+	_reward(share * GameState.rate() * float(def["reward_sec"]) * (1.0 + GameState.bonus("guest_reward")) * GameState.food_multiplier() * GameState.charm_multiplier())
+	_finish("welcomed" if share >= 1.0 else "auto")
 	if _rng.randf() < 0.4 + GameState.bonus("item_luck"):
 		GameState.give_item()
 
@@ -150,9 +156,10 @@ func simulate_offline(away_sec: float, earned: float) -> Dictionary:
 	for _i in visits:
 		var id := _pick()
 		var def: Dictionary = DEFS[id]
-		if def["kind"] == "guest" and has_desk:
+		var auto := GameState.auto_on("events")
+		if def["kind"] == "guest" and (has_desk or auto):
 			guests += 1
-			bonus += GameState.rate() * float(def["reward_sec"]) * 0.5
+			bonus += GameState.rate() * float(def["reward_sec"]) * (AUTO_SHARE if auto else 0.5)
 		elif def["kind"] == "animal":
 			animals += 1
 	var loss := earned * minf(0.10, 0.02 * animals)
@@ -203,6 +210,24 @@ func _start(id: String) -> void:
 				_reward(GameState.rate() * float(DEFS[id]["reward_sec"]))
 				_finish("guarded")
 				return
+
+
+## オート：従業員が客をもてなし、動物を追い払う（報酬は少し減る）。追い払えない動物はそのまま
+func _auto_resolve() -> void:
+	var def := current()
+	if def["kind"] == "guest":
+		welcome(AUTO_SHARE)
+	elif def["kind"] == "animal" and can_chase():
+		chase(AUTO_SHARE)
+	elif active["remaining"] <= 0.0:
+		_finish("timeout")
+
+
+## オートで従業員が動くまでの秒数（オートでなければ -1）
+func auto_left() -> float:
+	if active.is_empty() or not GameState.auto_on("events"):
+		return -1.0
+	return maxf(0.0, AUTO_DELAY - float(active.get("elapsed", 0.0)))
 
 
 func _reward(amount: float) -> void:
