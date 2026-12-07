@@ -1,27 +1,46 @@
 extends Node
-## ゲーム全体の状態（お金・施設）と、セーブ／ロード、放置中の収入を管理する。
+## ゲーム全体の状態（お金・施設・従業員）と、セーブ／ロード、放置中の進行を管理する。
 ## project.godot で「GameState」という名前の自動読み込み（Autoload）に登録している。
 
 signal changed
+signal staff_leveled(member: Dictionary)
 
 const SAVE_PATH := "user://save.json"
-const OFFLINE_CAP_SEC := 8 * 3600   # 留守中にたまるのは最大8時間ぶん
+const OFFLINE_CAP_SEC := 8 * 3600   # 留守中に進むのは最大8時間ぶん
 const AUTOSAVE_SEC := 30.0
+
+# --- 従業員の定義 ---
+# 役割ごとの効果（1レベルあたり）
+#   受付：毎秒 +0.5 円
+#   湯番：湯船の収入 +10%
+#   料理人：収入全体 +5%
+const ROLES := ["受付", "湯番", "料理人"]
+const NAMES := ["ゆず", "こはく", "すず", "はな", "そら", "もも", "りん", "たろう", "げん", "うめ", "きく", "ぽん", "なぎ", "ちよ"]
+# 性格：経験値のたまりやすさ
+const TRAITS := {"ふつう": 1.0, "働き者": 1.5, "物覚えがいい": 2.0, "のんびり": 0.7}
 
 var coins: float = 0.0
 var baths: int = 1
-var offline_earned: float = 0.0     # 起動時に計算した「留守中の収入」
+var staff: Array = []               # [{name, role, trait, level, xp}, ...]
+
+# 起動時に計算した「留守中の出来事」
+var offline_earned: float = 0.0
+var offline_levelups: int = 0
 
 var _ui_tick := 0.0
 var _save_tick := 0.0
+var _rng := RandomNumberGenerator.new()
 
 
 func _ready() -> void:
+	_rng.randomize()
 	load_game()
 
 
 func _process(delta: float) -> void:
 	coins += rate() * delta
+	for member in staff:
+		_gain_xp(member, delta)
 
 	_ui_tick += delta
 	if _ui_tick >= 0.25:
@@ -34,10 +53,26 @@ func _process(delta: float) -> void:
 		save_game()
 
 
+# ---------------------------------------------------------------- 収入
+
 ## 1秒あたりの収入
 func rate() -> float:
-	return baths * 1.0
+	var bath_bonus := 0.0
+	var desk := 0.0
+	var cook := 0.0
+	for member in staff:
+		var lv: int = member["level"]
+		match member["role"]:
+			"湯番":
+				bath_bonus += 0.10 * lv
+			"受付":
+				desk += 0.5 * lv
+			"料理人":
+				cook += 0.05 * lv
+	return (baths * 1.0 * (1.0 + bath_bonus) + desk) * (1.0 + cook)
 
+
+# ---------------------------------------------------------------- 湯船
 
 ## 次の湯船の値段（放置ゲームでよく使う、1.15倍ずつ上がる曲線）
 func bath_cost() -> int:
@@ -55,10 +90,82 @@ func buy_bath() -> bool:
 	return true
 
 
+# ---------------------------------------------------------------- 従業員
+
+## 雇える人数の上限：湯船3つごとに1人増える
+func max_staff() -> int:
+	return 1 + baths / 3
+
+
+func hire_cost() -> int:
+	return int(50.0 * pow(1.6, staff.size()))
+
+
+func can_hire() -> bool:
+	return staff.size() < max_staff() and coins >= hire_cost()
+
+
+func hire() -> bool:
+	if not can_hire():
+		return false
+	coins -= hire_cost()
+	staff.append({
+		"name": _pick_name(),
+		"role": ROLES[_rng.randi_range(0, ROLES.size() - 1)],
+		"trait": _pick_trait(),
+		"level": 1,
+		"xp": 0.0,
+	})
+	save_game()
+	changed.emit()
+	return true
+
+
+## 次のレベルまでに必要な経験値
+func xp_to_next(level: int) -> float:
+	return 30.0 * pow(level, 1.5)
+
+
+func _gain_xp(member: Dictionary, seconds: float) -> int:
+	member["xp"] += seconds * TRAITS.get(member["trait"], 1.0)
+	var ups := 0
+	while member["xp"] >= xp_to_next(member["level"]):
+		member["xp"] -= xp_to_next(member["level"])
+		member["level"] += 1
+		ups += 1
+		staff_leveled.emit(member)
+	return ups
+
+
+func _pick_name() -> String:
+	var used := {}
+	for member in staff:
+		used[member["name"]] = true
+	var pool := NAMES.filter(func(n): return not used.has(n))
+	if pool.is_empty():
+		pool = NAMES
+	return pool[_rng.randi_range(0, pool.size() - 1)]
+
+
+func _pick_trait() -> String:
+	# ふつう 50%、働き者 25%、のんびり 15%、物覚えがいい 10%
+	var r := _rng.randf()
+	if r < 0.5:
+		return "ふつう"
+	elif r < 0.75:
+		return "働き者"
+	elif r < 0.9:
+		return "のんびり"
+	return "物覚えがいい"
+
+
+# ---------------------------------------------------------------- セーブ／ロード
+
 func save_game() -> void:
 	var data := {
 		"coins": coins,
 		"baths": baths,
+		"staff": staff,
 		"saved_at": Time.get_unix_time_from_system(),
 	}
 	var f := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
@@ -79,11 +186,26 @@ func load_game() -> void:
 		return
 	coins = float(data.get("coins", 0.0))
 	baths = int(data.get("baths", 1))
+	staff = []
+	for m in data.get("staff", []):
+		if typeof(m) != TYPE_DICTIONARY:
+			continue
+		staff.append({
+			"name": str(m.get("name", "ゆず")),
+			"role": str(m.get("role", "受付")),
+			"trait": str(m.get("trait", "ふつう")),
+			"level": int(m.get("level", 1)),
+			"xp": float(m.get("xp", 0.0)),
+		})
 
+	# 留守中の進行：お金と、従業員の経験値
 	var now := Time.get_unix_time_from_system()
 	var away: float = clampf(now - float(data.get("saved_at", now)), 0.0, OFFLINE_CAP_SEC)
 	offline_earned = rate() * away
 	coins += offline_earned
+	offline_levelups = 0
+	for member in staff:
+		offline_levelups += _gain_xp(member, away)
 
 
 func _notification(what: int) -> void:
