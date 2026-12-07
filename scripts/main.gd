@@ -5,6 +5,7 @@ extends Node2D
 const Settings := preload("res://scripts/settings.gd")
 const BAR_HEIGHT := 310      # 画面下の帯の高さ（px）
 const INN_SIZE := Vector2(740, 196)
+const UI_Z := 50   # 画面・帳場・お知らせの z_index。景色の中の物（最大でも 20）より必ず手前
 const INN_MARGIN := 24       # 画面右端からの余白
 const LEFT_WIDTH := 300      # 宿パネル左側（お金・湯船）の幅
 const EVENT_HEIGHT := 64     # 宿の上に出るイベント帯の高さ（左にイベントの絵）
@@ -246,6 +247,8 @@ func _ready() -> void:
 	GameState.book_milestone.connect(func(lv): _show_notice("宿の図鑑が%d件に！ 収入がずっと +%d%%" % [lv * GameState.BOOK_STEP, int(round(GameState.BOOK_BONUS * 100.0 * lv))]))
 	GameState.stray_arrived.connect(func(id): _show_notice("%s。ペットの画面で迎えられます" % GameState.Pets.STRAY_LINES.get(id, "迷い子が来た")))
 	GameState.raid_changed.connect(_on_raid_changed)
+	GameState.shard_found.connect(func(def): _show_notice("幻の湯のかけら「%s」を見つけた！（%d/%d）収入がずっと +%d%%" % [def["name"], GameState.shards.size(), GameState.Maboroshi.SHARDS.size(), int(round(GameState.Maboroshi.SHARD_BONUS * 100.0))]))
+	GameState.maboroshi_revived.connect(func(): _show_notice("幻の湯がよみがえった！ 復活祭のはじまり。収入がずっと ×%.1f" % GameState.Maboroshi.REVIVED_MULT))
 	GameState.festival_started.connect(func(def): _show_notice("湯の勢いが戻った！ 復活祭「%s」：%s" % [def["name"], def["desc"]]))
 	GameState.reputation_up.connect(func(_n): _show_notice("評判が上がった！ 評判ポイント +1（「宿スキル」から使えます）"))
 	Events.started.connect(func(_ev): _refresh(); _update_click_area())
@@ -510,12 +513,14 @@ func _build_ui() -> void:
 	var theme := _make_theme()
 	for c in [_inn, _skill_panel, _equip_panel, _staff_skill_panel, _profile_panel, _office_panel, _rest_panel, _career_panel, _rating_panel, _era_panel, _quest_panel, _auto_panel, _journal_panel, _system_panel, _title_panel, _skin_panel, _shop_panel, _staff_hub, _spring_panel, _policy_panel, _post_panel, _ad_panel, _pet_panel, _req_panel, _book_panel, _story_panel, _open_panel, _bar, _big_ui, _event_panel]:
 		c.theme = theme
+		c.z_index = UI_Z   # 景色（湯船の客・浮かぶ金額などは z_index が上がる）より手前に
 
 	_notice_label = Label.new()
 	_notice_label.size = Vector2(INN_SIZE.x, 24)
 	_notice_label.clip_text = true
 	_notice_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_notice_label.modulate = Color(1, 1, 1, 0)
+	_notice_label.z_index = UI_Z
 	add_child(_notice_label)
 
 
@@ -2924,7 +2929,7 @@ func _build_big_ui() -> void:
 	close.pressed.connect(_set_desk.bind(false))
 	_big_ui.add_child(close)
 
-	# 右上の札の下：目標の3段（今日・次・代）。押すとその画面が開く
+	# 右上の札の下：目標の段（今日・次・この代・いつか＝幻の湯）。押すとその画面が開く
 	var goals := Panel.new()
 	goals.name = "Goals"
 	goals.add_theme_stylebox_override("panel", _wood_style(Color(0.97, 0.93, 0.84, 0.9)))
@@ -2933,8 +2938,8 @@ func _build_big_ui() -> void:
 	g_box.name = "Box"
 	g_box.add_theme_constant_override("separation", 2)
 	goals.add_child(g_box)
-	var tier_colors := [Color(0.75, 0.38, 0.22), Color(0.3, 0.45, 0.62), Color(0.45, 0.32, 0.55)]
-	for i in 3:
+	var tier_colors := [Color(0.75, 0.38, 0.22), Color(0.3, 0.45, 0.62), Color(0.45, 0.32, 0.55), Color(0.62, 0.5, 0.18)]
+	for i in tier_colors.size():
 		var btn := Button.new()
 		btn.flat = true
 		btn.custom_minimum_size = Vector2(0, 36)
@@ -3159,7 +3164,7 @@ func _layout_big() -> void:
 	close.position = Vector2(scene_rect.end.x - 110, status.position.y + status.size.y + 6)
 	close.size = Vector2(100, 26)
 	var goals: Panel = _big_ui.get_node("Goals")
-	goals.size = Vector2(420, 3 * 36 + 2 * 2 + 12)
+	goals.size = Vector2(420, _goal_rows.size() * 36 + (_goal_rows.size() - 1) * 2 + 12)
 	goals.position = Vector2(scene_rect.end.x - goals.size.x - 10, close.position.y + close.size.y + 6)
 	var g_box: VBoxContainer = goals.get_node("Box")
 	g_box.position = Vector2(8, 6)

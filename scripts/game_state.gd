@@ -14,6 +14,8 @@ signal day_started(daily: Dictionary, birthdays: Array)   # 日付が変わっ�
 signal story_page(chapter: int, page: int)         # 女将の日記に新しいページ
 signal book_milestone(level: int)                  # 宿の図鑑が10件ふえた（level = 10件ごとの段）
 signal bustle_changed(on: bool)                   # 大繁盛が始まった／終わった
+signal shard_found(def: Dictionary)               # 幻の湯のかけらを見つけた
+signal maboroshi_revived                           # 幻の湯がよみがえった（7つそろった）
 signal festival_started(def: Dictionary)          # 湯の勢いが戻って復活祭が始まった
 signal reputation_up(total: int)
 signal item_found(item: Dictionary)
@@ -35,6 +37,7 @@ const Licenses := preload("res://scripts/licenses.gd")
 const Eras := preload("res://scripts/eras.gd")
 const Quests := preload("res://scripts/quests.gd")
 const Famous := preload("res://scripts/famous.gd")
+const Maboroshi := preload("res://scripts/maboroshi.gd")
 const Skins := preload("res://scripts/skins.gd")
 const Blends := preload("res://scripts/blends.gd")
 const Policies := preload("res://scripts/policies.gd")
@@ -120,6 +123,8 @@ var dish_book: Dictionary = {}      # 図鑑：名物にしたことのある料
 var festival_book: Dictionary = {}  # 図鑑：見たことのある復活祭の id → 回数
 var era_book: Dictionary = {}       # 図鑑：営んだことのある時代の名前 → 1
 var combo_book: Dictionary = {}     # 見つけた組み合わせ（代を越えて残る）：id → 1
+var shards: Dictionary = {}         # 幻の湯のかけら（代を越えて残る）：id → 見つけた代
+var maboroshi: bool = false         # 幻の湯がよみがえったか（代を越えて残る）
 var combos_on: Array = []           # いまそろっている組み合わせの id（2秒ごとに見る）
 var regulars: Dictionary = {}       # 常連客（代を越えて残る）：id → {friend, gens, last_gen}
 var last_day: String = ""          # 今日の出来事を知らせた日（"2026-12-07"）
@@ -245,7 +250,7 @@ func rate() -> float:
 	for member in staff:
 		item_income += Items.effect(member.get("item", ""), "income")
 	var base := (baths * 1.0 * (1.0 + role_sum("bath")) + role_sum("flat")) * (1.0 + role_sum("mult"))
-	return base * (1.0 + skill_sum("income") + item_income + kakun_sum("income")) * onsen_multiplier() * star_multiplier() * spring_multiplier() * Events.income_multiplier() * totonoi_multiplier() * (1.0 + blend_effect("income")) * festival_multiplier("matsuri", 1.5) * book_multiplier() * combo_multiplier()
+	return base * (1.0 + skill_sum("income") + item_income + kakun_sum("income")) * onsen_multiplier() * star_multiplier() * spring_multiplier() * Events.income_multiplier() * totonoi_multiplier() * (1.0 + blend_effect("income")) * festival_multiplier("matsuri", 1.5) * book_multiplier() * combo_multiplier() * maboroshi_multiplier()
 
 
 ## ととのいの倍率（家訓「湯治の極意」で上がる）
@@ -559,6 +564,11 @@ func book_sections() -> Array:
 	for er in Eras.ERAS:
 		e.append({"name": er["name"], "got": era_book.has(er["name"])})
 	out.append({"name": "時代", "entries": e})
+	e = []
+	for d in Maboroshi.SHARDS:
+		e.append({"name": d["name"], "got": shards.has(d["id"]), "hint": "%s・%s" % [d["era"], Famous.need_text(d)]})
+	e.append({"name": "幻の湯", "got": maboroshi, "hint": "かけらが7つそろう"})
+	out.append({"name": "幻の湯", "entries": e})
 	return out
 
 
@@ -590,6 +600,7 @@ func _tick_book(delta: float) -> void:
 	_tick_story()
 	_tick_day()
 	_tick_combos()
+	_tick_shards()
 	var lv := book_count().x / BOOK_STEP
 	if lv > book_level:
 		book_level = lv
@@ -638,6 +649,61 @@ func _tick_combos() -> void:
 	if on != combos_on:
 		combos_on = on
 		changed.emit()
+
+
+# ---------------------------------------------------------------- 幻の湯
+
+## そのかけらを、いまの時代で見つけられるか（その時代か、最後の時代「時空の果て」）
+func shard_here(def: Dictionary) -> bool:
+	return def["era"] == era()["name"] or era()["name"] == "時空の果て"
+
+
+func _tick_shards() -> void:
+	if opening != "" or maboroshi:
+		return
+	for def in Maboroshi.SHARDS:
+		if shards.has(def["id"]) or not shard_here(def) or not need_met(def["need"]):
+			continue
+		# 最後のかけらは、ほかの6つがそろってから
+		if def["id"] == "kagi" and shards.size() < Maboroshi.SHARDS.size() - 1:
+			continue
+		shards[def["id"]] = generation
+		earn(rate() * Maboroshi.FOUND_SEC)
+		jot("幻の湯のかけら「%s」を見つけた（%d/%d）。%s" % [def["name"], shards.size(), Maboroshi.SHARDS.size(), def["line"]], true)
+		shard_found.emit(def)
+		if shards.size() >= Maboroshi.SHARDS.size():
+			_revive_maboroshi()
+		changed.emit()
+
+
+func _revive_maboroshi() -> void:
+	maboroshi = true
+	earn(rate() * Maboroshi.REVIVED_SEC)
+	jot("幻の湯がよみがえった！ 七つの時代のかけらが一つの湯になり、宿じゅうで復活祭が開かれた。この湯は、これからずっと宿の名物になる", true)
+	maboroshi_revived.emit()
+
+
+func maboroshi_multiplier() -> float:
+	return (1.0 + Maboroshi.SHARD_BONUS * shards.size()) * (Maboroshi.REVIVED_MULT if maboroshi else 1.0)
+
+
+## 長期の目標：幻の湯
+func _goal_maboroshi() -> Dictionary:
+	var n := shards.size()
+	var all := Maboroshi.SHARDS.size()
+	if maboroshi:
+		return {"tier": "いつか", "text": "幻の湯がよみがえりました。収入 ×%.1f" % Maboroshi.REVIVED_MULT, "frac": 1.0, "action": "book"}
+	var hint := ""
+	for def in Maboroshi.SHARDS:
+		if shards.has(def["id"]):
+			continue
+		if shard_here(def):
+			hint = "この時代は %s で見つかる" % Famous.need_text(def)
+		elif hint == "":
+			hint = "次は「%s」の時代" % def["era"]
+		if shard_here(def):
+			break
+	return {"tier": "いつか", "text": "幻の湯のかけら %d/%d　%s" % [n, all, hint], "frac": float(n) / float(all), "action": "book"}
 
 
 func combo_multiplier() -> float:
@@ -1097,7 +1163,11 @@ func fame_visit() -> float:
 ## 知名度で名物客が来やすくなる倍率
 ## 名物客の来てもらう条件を、この代で満たしているか
 func famous_ready(g: Dictionary) -> bool:
-	var n: Dictionary = g.get("need", {})
+	return need_met(g.get("need", {}))
+
+
+## 条件（名物客・幻の湯のかけらの need）を、この代で満たしているか
+func need_met(n: Dictionary) -> bool:
 	if n.has("stars") and stars() < int(n["stars"]):
 		return false
 	if n.has("springs") and springs.size() < int(n["springs"]):
@@ -2241,7 +2311,7 @@ func era_progress() -> Array:
 ## 3段の目標（短期・中期・長期）。大きな画面の「目標」にいつも出す。
 ## [{tier, text, frac(0〜1), action}]。どれも放っておいても進むもの（押すと早く進むだけ）
 func goals() -> Array:
-	return [_goal_today(), _goal_next(), _goal_era()]
+	return [_goal_today(), _goal_next(), _goal_era(), _goal_maboroshi()]
 
 
 ## 短期：今日のおもてなし（頼みごと）。片づいた頼みがあればそれを、なければ一番進んでいる頼み
@@ -2284,7 +2354,7 @@ func _goal_next() -> Dictionary:
 			met += 1
 		elif famous_ready(f):
 			if waiting == "":
-				waiting = "「%s」が来るのを待っています" % f["name"]
+				waiting = "「%s」がもうすぐ来る" % f["name"]
 		elif locked == "":
 			locked = "「%s」は%sで来る" % [f["name"], Famous.need_text(f)]
 	var fam := "名物客 %d/%d" % [met, famous.size()]
@@ -2644,6 +2714,8 @@ func _load_generations(data: Dictionary) -> void:
 	story_pages = _load_counts(data.get("story_pages", {}))
 	last_day = str(data.get("last_day", ""))
 	combo_book = _load_counts(data.get("combo_book", {}))
+	shards = _load_counts(data.get("shards", {}))
+	maboroshi = bool(data.get("maboroshi", false))
 	regulars = {}
 	var rg = data.get("regulars", {})
 	if typeof(rg) == TYPE_DICTIONARY:
@@ -3503,6 +3575,8 @@ func save_game() -> void:
 		"last_day": last_day,
 		"regulars": regulars,
 		"combo_book": combo_book,
+		"shards": shards,
+		"maboroshi": maboroshi,
 		"story_unread": story_unread,
 		"requests": requests,
 		"shop_genre": shop_genre,
@@ -3579,6 +3653,8 @@ func new_game() -> void:
 	story_unread = 0
 	regulars = {}
 	combo_book = {}
+	shards = {}
+	maboroshi = false
 	combos_on = []
 	tally = {}
 	requests = []
