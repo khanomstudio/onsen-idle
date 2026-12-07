@@ -37,6 +37,7 @@ const Policies := preload("res://scripts/policies.gd")
 const Raids := preload("res://scripts/raids.gd")
 const Ads := preload("res://scripts/ads.gd")
 const Pets := preload("res://scripts/pets.gd")
+const Requests := preload("res://scripts/requests.gd")
 
 const SAVE_PATH := "user://save.json"
 const OFFLINE_CAP_SEC := 8 * 3600   # 留守中に進むのは最大8時間ぶん
@@ -105,6 +106,10 @@ var pets: Array = []                # 飼っている子 {species, name, bond, p
 var stray: String = ""              # 軒下で待っている迷い子（species）。迎えるか見送るまで残る
 var stray_done: bool = false        # この代の迷い子はもう来た
 var _stray_wait: float = -1.0       # 迷い子が来るまでの秒数
+var tally: Dictionary = {}          # 頼みごとのために数えるもの（ずっと増える）：key → 数
+var requests: Array = []            # 来ている頼みごと Requests.SLOTS 個。{id, need, base} か、次が来るまでの {wait}
+var requests_done: int = 0          # 片づけた頼みごとの数（ずっと）
+var _swap_wait: float = 0.0         # 頼みごとを次に取り替えられるまでの秒数
 var _ad_ready: Dictionary = {}      # 宣伝の名前 → また打てるまでの秒数（セーブしない）
 var bustle_left: float = 0.0        # 大繁盛の残り秒数（0 ならふだん）
 var _bustle_wait: float = 0.0       # 次の大繁盛までの秒数（起動のたびに決め直す。セーブしない）
@@ -182,6 +187,7 @@ func _process(delta: float) -> void:
 	_tick_raid(delta)
 	_tick_fame(delta)
 	_tick_pets(delta)
+	_tick_requests(delta)
 	_tick_ingredients(delta)
 	_tick_expeditions()
 	_auto_tick += delta
@@ -276,6 +282,8 @@ func _tick_visits(delta: float) -> void:
 		p["left"] = float(p["left"]) - delta
 		if p["left"] <= 0.0:
 			earn(float(p["amount"]))
+			if p["facility"] == "shop":
+				tally_add("shop_yen", float(p["amount"]))
 			facility_paid.emit(p["facility"], float(p["amount"]))
 			_payments.remove_at(i)
 		else:
@@ -298,6 +306,7 @@ func _new_visit(spend: float) -> void:
 			amount *= vigor
 			_use_vigor()
 		_payments.append({"left": float(FACILITIES[f]["at"]), "facility": f, "amount": amount})
+	tally_add("visits")
 	guest_visit.emit({"uses": uses, "party": 1 if _rng.randf() < 0.7 else _rng.randi_range(2, 3)})
 
 
@@ -427,6 +436,7 @@ func _tick_raid(delta: float) -> void:
 			if _rng.randf() < Raids.CLEAR_ITEM:
 				give_item()   # 落とし物（日誌には give_item が書く）
 			raid = {}
+			tally_add("raid")
 			raid_changed.emit("clear")
 			return
 		raid_changed.emit("won")
@@ -461,6 +471,141 @@ func _tick_fame(delta: float) -> void:
 		_ad_ready[k] = float(_ad_ready[k]) - delta
 		if _ad_ready[k] <= 0.0:
 			_ad_ready.erase(k)
+
+
+# ---------------------------------------------------------------- 頼みごと
+
+func tally_add(key: String, n: float = 1.0) -> void:
+	tally[key] = float(tally.get(key, 0.0)) + n
+
+
+## その頼みを、いま出してよいか（まだできないことは頼まれない）
+func request_allowed(def: Dictionary) -> bool:
+	match str(def.get("needs", "")):
+		"ads":
+			return staff.size() >= 3
+		"pets":
+			return not pets.is_empty()
+		"raids":
+			return staff.size() >= 2 and opening == ""
+		"blend":
+			return springs.size() >= 2
+		"expedition":
+			return staff.size() >= 2 and Quests.LIST.any(func(d): return quest_unlocked(d))
+	return true
+
+
+func _new_request() -> Dictionary:
+	var held := []
+	for r in requests:
+		held.append(str(r.get("id", "")))
+	var pool := Requests.LIST.filter(func(d): return not d["id"] in held and request_allowed(d))
+	if pool.is_empty():
+		return {"wait": Requests.NEXT_SEC}
+	var def: Dictionary = pool[_rng.randi_range(0, pool.size() - 1)]
+	var need := float(_rng.randi_range(int(def["need"][0]), int(def["need"][1])))
+	if def.get("scale", "") == "rate":
+		need = maxf(10.0, round(rate() * need))
+	return {"id": def["id"], "need": need, "base": float(tally.get(def["key"], 0.0))}
+
+
+func _tick_requests(delta: float) -> void:
+	_swap_wait = maxf(0.0, _swap_wait - delta)
+	if opening != "":
+		return
+	while requests.size() < Requests.SLOTS:
+		requests.append({"wait": 0.0})
+	for i in requests.size():
+		var r: Dictionary = requests[i]
+		if not r.has("wait"):
+			continue
+		r["wait"] = float(r["wait"]) - delta
+		if r["wait"] <= 0.0:
+			requests[i] = {}   # _new_request が自分を「持っている頼み」に数えないように
+			requests[i] = _new_request()
+
+
+func request_def(i: int) -> Dictionary:
+	if i < 0 or i >= requests.size():
+		return {}
+	return Requests.get_def(str(requests[i].get("id", "")))
+
+
+func request_progress(i: int) -> float:
+	var def := request_def(i)
+	if def.is_empty():
+		return 0.0
+	var r: Dictionary = requests[i]
+	return clampf(float(tally.get(def["key"], 0.0)) - float(r["base"]), 0.0, float(r["need"]))
+
+
+func request_done(i: int) -> bool:
+	var def := request_def(i)
+	return not def.is_empty() and request_progress(i) >= float(requests[i]["need"])
+
+
+func request_reward(i: int) -> float:
+	var def := request_def(i)
+	return 0.0 if def.is_empty() else maxf(20.0, rate() * float(def["reward"]))
+
+
+## お礼を受け取る。空いた所には少しして次の頼みが来る
+func claim_request(i: int) -> bool:
+	if not request_done(i):
+		return false
+	var def := request_def(i)
+	earn(request_reward(i))
+	if def.has("fame"):
+		fame = minf(Ads.MAX, fame + float(def["fame"]))
+	if def.has("bond"):
+		for p in pets:
+			_add_pet_bond(p, float(def["bond"]))
+	requests_done += 1
+	jot("%sの頼み（%s）を片づけた" % [Requests.from_name(def), request_text(i)])
+	requests[i] = {"wait": Requests.NEXT_SEC}
+	save_game()
+	changed.emit()
+	return true
+
+
+func can_swap_request(i: int) -> bool:
+	return _swap_wait <= 0.0 and not request_def(i).is_empty() and not request_done(i)
+
+
+func swap_wait() -> float:
+	return _swap_wait
+
+
+## 気が乗らない頼みを取り替える（そのあと少し待つ）
+func swap_request(i: int) -> bool:
+	if not can_swap_request(i):
+		return false
+	var old: Dictionary = requests[i]
+	requests[i] = _new_request()
+	if requests[i].has("wait"):   # ほかに頼めることがない
+		requests[i] = old
+		return false
+	_swap_wait = Requests.SWAP_SEC
+	changed.emit()
+	return true
+
+
+func request_text(i: int) -> String:
+	var def := request_def(i)
+	if def.is_empty():
+		return ""
+	var need := float(requests[i]["need"])
+	if def.get("scale", "") == "rate":
+		return str(def["text"]) % _short_yen(need)
+	return str(def["text"]) % int(need)
+
+
+func _short_yen(v: float) -> String:
+	if v >= 100000000.0:
+		return "%.1f億" % (v / 100000000.0)
+	if v >= 10000.0:
+		return "%.1f万" % (v / 10000.0)
+	return str(int(v))
 
 
 # ---------------------------------------------------------------- ペット
@@ -571,6 +716,7 @@ func pet_pet(i: int) -> bool:
 	if not can_pet(i):
 		return false
 	_add_pet_bond(pets[i], Pets.PET_GAIN)
+	tally_add("pet")
 	pets[i]["pet_wait"] = Pets.PET_SEC
 	changed.emit()
 	return true
@@ -582,6 +728,7 @@ func feed_pet(i: int) -> bool:
 		return false
 	coins -= pet_feed_cost()
 	_add_pet_bond(pets[i], Pets.FEED_GAIN)
+	tally_add("pet")
 	pets[i]["feed_wait"] = Pets.FEED_SEC
 	save_game()
 	changed.emit()
@@ -633,6 +780,7 @@ func advertise(i: int) -> bool:
 	coins -= ad_cost(def)
 	fame = minf(Ads.MAX, fame + float(def["fame"]) * (1.0 + pet_effect("fame")))
 	_ad_ready[def["name"]] = Ads.COOLDOWN
+	tally_add("ads")
 	jot("%s。知名度が %d になった" % [def["line"], int(fame)])
 	save_game()
 	changed.emit()
@@ -687,6 +835,7 @@ func buy_bath() -> bool:
 		return false
 	coins -= cost
 	baths += 1
+	tally_add("baths")
 	save_game()
 	changed.emit()
 	return true
@@ -987,6 +1136,7 @@ func _gain_xp(member: Dictionary, seconds: float) -> int:
 		member["level"] += 1
 		StaffTraits.grow(member, _rng)
 		ups += 1
+		tally_add("levels")
 		staff_leveled.emit(member)
 	return ups
 
@@ -1208,6 +1358,7 @@ func make_blend(ids: Array) -> Dictionary:
 	if not can_blend(ids):
 		return {}
 	coins -= blend_cost(ids)
+	tally_add("blend")
 	blend = Blends.key_of(ids, spring_order())
 	var def := Blends.get_def(blend)
 	var first := Blends.is_named(blend) and not blend_book.has(blend)
@@ -1958,6 +2109,17 @@ func _load_generations(data: Dictionary) -> void:
 		if typeof(p) == TYPE_DICTIONARY and not Pets.get_def(str(p.get("species", ""))).is_empty() and pets.size() < Pets.MAX:
 			pets.append({"species": str(p["species"]), "name": str(p.get("name", "")), "bond": clampf(float(p.get("bond", 0.0)), 0.0, Pets.BOND_MAX),
 				"pet_wait": maxf(0.0, float(p.get("pet_wait", 0.0))), "feed_wait": maxf(0.0, float(p.get("feed_wait", 0.0)))})
+	tally = {}
+	var td = data.get("tally", {})
+	if typeof(td) == TYPE_DICTIONARY:
+		for k in td:
+			tally[str(k)] = float(td[k])
+	requests = []
+	for r in data.get("requests", []):
+		if typeof(r) == TYPE_DICTIONARY and (r.has("wait") or not Requests.get_def(str(r.get("id", ""))).is_empty()):
+			requests.append(r)
+	requests_done = int(data.get("requests_done", 0))
+	_swap_wait = float(data.get("swap_wait", 0.0))
 	stray = str(data.get("stray", ""))
 	if Pets.get_def(stray).is_empty():
 		stray = ""
@@ -2140,6 +2302,7 @@ const GREET_SEC := 5.0   # 景色の客をクリックしてあいさつ：い�
 func greet() -> float:
 	var amount := rate() * GREET_SEC
 	earn(amount)
+	tally_add("greet")
 	return amount
 
 
@@ -2203,6 +2366,10 @@ func next_step() -> Dictionary:
 		return {"text": "名物料理を決めましょう", "sub": "台所が広がりました。看板メニューを1つ選べます", "action": "policy", "button": "名物を選ぶ"}
 	if springs.size() >= 2 and blend == "" and coins >= blend_cost(springs.slice(0, 2)):
 		return {"text": "湯を混ぜてみましょう", "sub": "源泉を2つか3つ混ぜると、名前のついた湯ができるかも", "action": "spring", "button": "湯の帳面へ"}
+	for i in requests.size():
+		if request_done(i):
+			var rd := Requests.get_def(requests[i]["id"])
+			return {"text": "頼みごとが片づきました", "sub": "%sの頼み：お礼をもらいましょう" % Requests.from_name(rd), "action": "requests", "button": "頼みごとへ"}
 	if pets.is_empty() and not adoptable().is_empty():
 		var sp := Pets.get_def(adoptable()[0])
 		return {"text": "%sを飼ってみましょう" % sp["name"], "sub": "名前をつけてかわいがると、%sが上がります" % sp["text"], "action": "pets", "button": "ペットへ"}
@@ -2449,6 +2616,7 @@ func _on_event_ended(def: Dictionary, result: String) -> void:
 			_legend_visited(def)
 	elif def.get("kind", "") == "animal" and result in ["chased", "guarded", "auto"]:
 		add_feat("chased")
+		tally_add("chased")
 	elif result == "tamed":
 		add_feat("chased", 3.0)
 		jot("%sが懐いて、宿の名物になった" % def.get("name", "動物"), true)
@@ -2699,6 +2867,7 @@ func _finish_quest(id: String, party: Array) -> void:
 	var ok := _rng.randf() < float(est["chance"])
 	if ok:
 		add_feat("hunts" if def["type"] == "hunt" else "digs")
+		tally_add("expedition")
 	var share := 1.0 if ok else Quests.FAIL_REWARD
 	var coins_got := float(def.get("coins", 0)) * share * (nerve_multiplier() if def["type"] == "hunt" else 1.0)
 	earn(coins_got)
@@ -2772,6 +2941,10 @@ func save_game() -> void:
 		"bonds": bonds,
 		"fame": fame,
 		"pets": pets,
+		"tally": tally,
+		"requests": requests,
+		"requests_done": requests_done,
+		"swap_wait": _swap_wait,
 		"stray": stray,
 		"stray_done": stray_done,
 		"stray_wait": _stray_wait,
@@ -2832,6 +3005,9 @@ func new_game() -> void:
 	journal = []
 	journal_unread = 0
 	quest_log = []
+	tally = {}
+	requests = []
+	requests_done = 0
 	pets = []
 	stray = ""
 	fame = 0.0
@@ -2941,6 +3117,7 @@ func load_game() -> void:
 		offline_spring = found["name"]
 	offline_away = away
 	fame *= pow(0.5, away / Ads.HALF_LIFE)
+	_tick_requests(away)
 	for p in pets:
 		p["pet_wait"] = maxf(0.0, float(p["pet_wait"]) - away)
 		p["feed_wait"] = maxf(0.0, float(p["feed_wait"]) - away)

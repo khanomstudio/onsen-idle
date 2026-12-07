@@ -158,6 +158,10 @@ var _profile_combat: Label
 var _journal_button: Button          # 宿の日誌（留守番日誌・土産話）
 var _ad_panel: Panel                 # 宣伝と知名度
 var _pet_panel: Panel                # ペット
+var _req_panel: Panel                # 頼みごと
+var _req_rows: Array = []            # 頼み1つごと {from, text, bar, count, claim, swap}
+var _req_button: Button
+var _req_summary: Label
 var _pet_summary: Label
 var _pet_rows: Array = []            # 飼っている子1匹ごと {box, label, bar, name, pet, feed, release}
 var _pet_adopt_row: HBoxContainer    # 迎えられる子のボタン
@@ -294,6 +298,12 @@ func _build_ui() -> void:
 	_ad_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_ad_button.pressed.connect(func(): _open_overlay(_ad_panel, not _ad_panel.visible))
 	coin_row.add_child(_ad_button)
+	_req_button = Button.new()
+	_req_button.add_theme_font_size_override("font_size", 12)
+	_req_button.tooltip_text = "頼みごと：女将や村の衆、お客さんからの頼み"
+	_req_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_req_button.pressed.connect(func(): _open_overlay(_req_panel, not _req_panel.visible))
+	coin_row.add_child(_req_button)
 
 	_rate_label = Label.new()
 	left.add_child(_rate_label)
@@ -422,10 +432,11 @@ func _build_ui() -> void:
 	_build_post_panel()
 	_build_ad_panel()
 	_build_pet_panel()
+	_build_req_panel()
 	_build_opening_panel()
 	_build_big_ui()
 	var theme := _make_theme()
-	for c in [_inn, _skill_panel, _equip_panel, _staff_skill_panel, _profile_panel, _office_panel, _rest_panel, _career_panel, _rating_panel, _era_panel, _quest_panel, _auto_panel, _journal_panel, _system_panel, _title_panel, _skin_panel, _spring_panel, _policy_panel, _post_panel, _ad_panel, _pet_panel, _open_panel, _bar, _big_ui, _event_panel]:
+	for c in [_inn, _skill_panel, _equip_panel, _staff_skill_panel, _profile_panel, _office_panel, _rest_panel, _career_panel, _rating_panel, _era_panel, _quest_panel, _auto_panel, _journal_panel, _system_panel, _title_panel, _skin_panel, _spring_panel, _policy_panel, _post_panel, _ad_panel, _pet_panel, _req_panel, _open_panel, _bar, _big_ui, _event_panel]:
 		c.theme = theme
 
 	_notice_label = Label.new()
@@ -1421,7 +1432,7 @@ func _set_skills_open(open: bool) -> void:
 
 ## 宿パネルの上に重ねる画面（スキル・装備・評価）を1つだけ開く。open=false で閉じる
 func _open_overlay(panel: Panel, open: bool) -> void:
-	for p in [_skill_panel, _equip_panel, _rating_panel, _staff_skill_panel, _profile_panel, _office_panel, _rest_panel, _career_panel, _era_panel, _quest_panel, _auto_panel, _journal_panel, _system_panel, _title_panel, _skin_panel, _spring_panel, _policy_panel, _post_panel, _ad_panel, _pet_panel, _open_panel]:
+	for p in [_skill_panel, _equip_panel, _rating_panel, _staff_skill_panel, _profile_panel, _office_panel, _rest_panel, _career_panel, _era_panel, _quest_panel, _auto_panel, _journal_panel, _system_panel, _title_panel, _skin_panel, _spring_panel, _policy_panel, _post_panel, _ad_panel, _pet_panel, _req_panel, _open_panel]:
 		p.visible = open and p == panel
 	# 画面を閉じたら、帳場を開いていたなら帳場へ、景色だったなら小さな帳場へ戻る
 	_inn.visible = not open and _desk_open
@@ -2379,6 +2390,7 @@ func _refresh() -> void:
 	_refresh_posts()
 	_refresh_ads()
 	_refresh_pets()
+	_refresh_requests()
 	_refresh_event()
 
 
@@ -2695,6 +2707,8 @@ func _do_step(action: String) -> void:
 			_open_overlay(_post_panel, true)
 		"ads":
 			_open_overlay(_ad_panel, true)
+		"requests":
+			_open_overlay(_req_panel, true)
 		"pets":
 			_open_overlay(_pet_panel, true)
 		"policy":
@@ -3223,6 +3237,124 @@ func _refresh_ads() -> void:
 		var tail := "あと%d秒" % ceili(wait) if wait > 0.0 else "%s 円" % _format(GameState.ad_cost(def))
 		b.text = "%s\n知名度 +%d\n%s" % [def["name"], int(def["fame"]), tail]
 		b.disabled = not GameState.can_advertise(i)
+
+
+# ---------------------------------------------------------------- 頼みごと
+
+func _build_req_panel() -> void:
+	_req_panel = Panel.new()
+	_req_panel.size = INN_SIZE
+	_req_panel.add_theme_stylebox_override("panel", _panel_style(Color(0.22, 0.2, 0.26, 0.97)))
+	_req_panel.visible = false
+	add_child(_req_panel)
+
+	var box := VBoxContainer.new()
+	box.position = Vector2(14, 6)
+	box.size = INN_SIZE - Vector2(28, 12)
+	box.add_theme_constant_override("separation", 3)
+	_req_panel.add_child(box)
+	var header := HBoxContainer.new()
+	box.add_child(header)
+	var title := Label.new()
+	title.text = "頼みごと"
+	title.add_theme_font_size_override("font_size", 18)
+	header.add_child(title)
+	_req_summary = Label.new()
+	_req_summary.add_theme_font_size_override("font_size", 12)
+	_req_summary.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	header.add_child(_req_summary)
+	var back := Button.new()
+	back.text = "戻る"
+	back.pressed.connect(func(): _open_overlay(_req_panel, false))
+	header.add_child(back)
+	for i in GameState.Requests.SLOTS:
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 6)
+		box.add_child(row)
+		var col := VBoxContainer.new()
+		col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		col.add_theme_constant_override("separation", 0)
+		row.add_child(col)
+		var text := Label.new()
+		text.add_theme_font_size_override("font_size", 12)
+		text.clip_text = true
+		text.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		col.add_child(text)
+		var line := HBoxContainer.new()
+		col.add_child(line)
+		var bar := ProgressBar.new()
+		bar.custom_minimum_size = Vector2(0, 8)
+		bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		bar.show_percentage = false
+		var fill := StyleBoxFlat.new()
+		fill.bg_color = Color(0.6, 0.8, 1.0)
+		fill.set_corner_radius_all(3)
+		bar.add_theme_stylebox_override("fill", fill)
+		line.add_child(bar)
+		var count := Label.new()
+		count.add_theme_font_size_override("font_size", 11)
+		count.custom_minimum_size = Vector2(150, 0)
+		line.add_child(count)
+		var claim := Button.new()
+		claim.custom_minimum_size = Vector2(96, 0)
+		claim.add_theme_font_size_override("font_size", 12)
+		claim.pressed.connect(func(): GameState.claim_request(i))
+		row.add_child(claim)
+		var swap := Button.new()
+		swap.add_theme_font_size_override("font_size", 11)
+		swap.tooltip_text = "ほかの頼みに取り替える（取り替えたら5分待ちます）"
+		swap.pressed.connect(func(): GameState.swap_request(i))
+		row.add_child(swap)
+		_req_rows.append({"text": text, "bar": bar, "count": count, "claim": claim, "swap": swap})
+	var hint := Label.new()
+	hint.text = "頼みごとに期限はありません。片づけたらお礼を受け取ると、少しして次の頼みが来ます"
+	hint.add_theme_font_size_override("font_size", 11)
+	hint.autowrap_mode = TextServer.AUTOWRAP_ARBITRARY
+	hint.modulate = Color(1, 1, 1, 0.75)
+	box.add_child(hint)
+
+
+func _refresh_requests() -> void:
+	var n_ready := 0
+	for i in GameState.requests.size():
+		if GameState.request_done(i):
+			n_ready += 1
+	_req_button.text = "頼み！%d" % n_ready if n_ready > 0 else "頼み"
+	_req_panel.position = _inn.position
+	if not _req_panel.visible:
+		return
+	_req_summary.text = "　これまでに %d 件" % GameState.requests_done
+	var sw := GameState.swap_wait()
+	for i in _req_rows.size():
+		var r: Dictionary = _req_rows[i]
+		var def := GameState.request_def(i)
+		r["claim"].visible = not def.is_empty()
+		r["swap"].visible = not def.is_empty()
+		r["bar"].visible = not def.is_empty()
+		if def.is_empty():
+			r["text"].text = "（次の頼みを待っています）"
+			r["count"].text = ""
+			continue
+		r["text"].text = "%s「%s」　%s" % [GameState.Requests.from_name(def), def["line"], GameState.request_text(i)]
+		var need := float(GameState.requests[i]["need"])
+		var got := GameState.request_progress(i)
+		r["bar"].max_value = need
+		r["bar"].value = got
+		var extra := ""
+		if def.has("fame"):
+			extra += "・知名度+%d" % int(def["fame"])
+		if def.has("bond"):
+			extra += "・なつき度+%d" % int(def["bond"])
+		if def.get("scale", "") == "rate":
+			r["count"].text = "%s / %s円" % [_format(got), _format(need)]
+		else:
+			r["count"].text = "%d / %d" % [int(got), int(need)]
+		var done := GameState.request_done(i)
+		r["claim"].text = "お礼 %s円%s" % [_format(GameState.request_reward(i)), extra] if done else "お礼 %s円" % _format(GameState.request_reward(i))
+		r["claim"].disabled = not done
+		r["swap"].text = "取替" if sw <= 0.0 else "取替 %d分" % ceili(sw / 60.0)
+		r["swap"].disabled = not GameState.can_swap_request(i)
 
 
 # ---------------------------------------------------------------- ペット
