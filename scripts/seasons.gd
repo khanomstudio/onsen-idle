@@ -3,10 +3,10 @@ extends RefCounted
 ## どれも、その日に遊べばちょっといいことがあるだけ。続けて遊ぶ必要はなく、逃して損をするものもない。
 
 const SEASONS := {
-	"spring": {"name": "春", "effect": "visit", "value": 0.05, "desc": "花見の客 +5%", "line": "桜がほころんで、花見の客がちらほら"},
-	"summer": {"name": "夏", "effect": "pay_shop", "value": 0.05, "desc": "お土産 +5%", "line": "冷やしたラムネがよく売れる"},
-	"autumn": {"name": "秋", "effect": "pay_food", "value": 0.05, "desc": "お食事 +5%", "line": "きのこに栗。食べ物がおいしい季節"},
-	"winter": {"name": "冬", "effect": "pay_bath", "value": 0.05, "desc": "入浴料 +5%", "line": "雪見の湯。湯がいちばんありがたい季節"},
+	"spring": {"name": "春", "effect": "visit", "value": 0.03, "desc": "花見の客 +3%", "line": "桜がほころんで、花見の客がちらほら"},
+	"summer": {"name": "夏", "effect": "pay_shop", "value": 0.03, "desc": "お土産 +3%", "line": "冷やしたラムネがよく売れる"},
+	"autumn": {"name": "秋", "effect": "pay_food", "value": 0.03, "desc": "お食事 +3%", "line": "きのこに栗。食べ物がおいしい季節"},
+	"winter": {"name": "冬", "effect": "pay_bath", "value": 0.03, "desc": "入浴料 +3%", "line": "雪見の湯。湯がいちばんありがたい季節"},
 }
 
 ## 今日の小さな出来事（日付で1つ決まる）。効き目はその日だけ
