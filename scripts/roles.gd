@@ -174,7 +174,7 @@ const DEFS := {
 	# ---- 上級職：職歴（その役割で働いた長さ）と資格がそろうと転職できる。雇用所には来ない
 	"女将": {
 		"art": "okami", "hat": "", "unlock": 1, "rating": "inn", "advanced": true,
-		"requires": {"career": {"受付": 2, "仲居": 2}, "license": "egao1"},
+		"requires": {"career": {"受付": 2, "仲居": 2}, "license": "egao2"},
 		"desc": "宿の顔。収入・客の報酬・宿の評価がまとめて上がる",
 		"weights": {"愛想": 0.6, "知恵": 0.2, "器用": 0.2},
 		"per_lv": {"flat": 1.0, "guest_reward": 0.04, "rating_inn": 5, "mult": 0.02},
@@ -196,7 +196,7 @@ const DEFS := {
 	},
 	"湯守": {
 		"art": "yumori", "hat": "band", "unlock": 1, "rating": "onsen", "advanced": true,
-		"requires": {"career": {"湯番": 3}, "license": "yukagen"},
+		"requires": {"career": {"湯番": 3}, "license": "yukagen2"},
 		"desc": "源泉を守る名人。湯船の収入と温泉の評価が大きく上がる",
 		"weights": {"体力": 0.4, "器用": 0.4, "知恵": 0.2},
 		"per_lv": {"bath": 0.18, "rating_onsen": 5},
@@ -207,7 +207,7 @@ const DEFS := {
 	},
 	"支配人": {
 		"art": "shihainin", "hat": "", "unlock": 1, "rating": "inn", "advanced": true,
-		"requires": {"career": {"番頭": 2, "広報": 1}, "license": "soroban"},
+		"requires": {"career": {"番頭": 2, "広報": 1}, "license": "soroban2"},
 		"desc": "宿の経営。収入全体・値引き・ほかの人の育ちが上がる",
 		"weights": {"知恵": 0.7, "愛想": 0.3},
 		"per_lv": {"mult": 0.05, "team_xp": 0.03, "cost_discount": 0.005},
@@ -218,7 +218,7 @@ const DEFS := {
 	},
 	"マタギ": {
 		"art": "matagi", "hat": "kasa", "unlock": 1, "rating": "food", "advanced": true,
-		"requires": {"career": {"猟師": 2, "山菜採り": 1}, "license": "yamaaruki"},
+		"requires": {"career": {"猟師": 2, "山菜採り": 1}, "license": "yamaaruki2"},
 		"desc": "山の達人。肉と山菜をとり、クマも追い払う",
 		"weights": {"胆力": 0.5, "体力": 0.3, "知恵": 0.2},
 		"per_lv": {"produce_meat": 0.03, "produce_sansai": 0.02, "chase_reward": 0.06},
@@ -229,7 +229,7 @@ const DEFS := {
 	},
 	"技師長": {
 		"art": "gishi", "hat": "goggles", "unlock": 1, "rating": "onsen", "advanced": true,
-		"requires": {"career": {"エンジニア": 2, "SE": 1}, "license": "karakuri"},
+		"requires": {"career": {"エンジニア": 2, "SE": 1}, "license": "karakuri2"},
 		"desc": "設備と仕組みの長。値引き・採掘・留守中の時間が上がる",
 		"weights": {"知恵": 0.6, "器用": 0.4},
 		"per_lv": {"cost_discount": 0.015, "drill_speed": 0.06, "offline_hours": 0.25, "rating_onsen": 2},
@@ -238,7 +238,138 @@ const DEFS := {
 			{"name": "最新設備", "desc": "採掘 +40%", "effect": {"drill_speed": 0.40}},
 		],
 	},
+	# ---- 最上級職：上級職の職歴とレア資格がそろうとなれる
+	"大女将": {
+		"art": "ookami", "hat": "", "unlock": 1, "rating": "inn", "advanced": true, "tier": 3,
+		"requires": {"career": {"女将": 2}, "license": "r_egao"},
+		"desc": "伝説の女将。宿のすべてが上がる",
+		"weights": {"愛想": 0.6, "知恵": 0.4},
+		"per_lv": {"flat": 2.0, "guest_reward": 0.06, "rating_inn": 8, "mult": 0.04, "team_xp": 0.02},
+		"specials": [
+			{"name": "百年の暖簾", "desc": "客の報酬 +40%", "effect": {"guest_reward": 0.40}},
+			{"name": "女将の背中", "desc": "ほかの従業員の経験値 +20%", "effect": {"team_xp": 0.20}},
+		],
+	},
+	"包丁の神": {
+		"art": "houchougami", "hat": "", "unlock": 1, "rating": "food", "advanced": true, "tier": 3,
+		"requires": {"career": {"板長": 2}, "license": "r_houchou"},
+		"desc": "神の域の料理人。収入全体と料理の評価がとても上がる",
+		"weights": {"器用": 0.8, "知恵": 0.2},
+		"per_lv": {"mult": 0.14, "rating_food": 8, "cook": 2.0},
+		"specials": [
+			{"name": "幻の一皿", "desc": "客の報酬 +40%", "effect": {"guest_reward": 0.40}},
+			{"name": "神の手", "desc": "本人の働き +60%", "effect": {"power": 0.60}},
+		],
+	},
+	"湯の神": {
+		"art": "yunokami", "hat": "", "unlock": 1, "rating": "onsen", "advanced": true, "tier": 3,
+		"requires": {"career": {"湯守": 2}, "license": "r_yugami"},
+		"desc": "湯と話せる人。湯船の収入・温泉の評価・採掘がとても上がる",
+		"weights": {"器用": 0.4, "体力": 0.3, "知恵": 0.3},
+		"per_lv": {"bath": 0.30, "rating_onsen": 8, "drill_speed": 0.05},
+		"specials": [
+			{"name": "湧き出る恵み", "desc": "採掘 +60%", "effect": {"drill_speed": 0.60}},
+			{"name": "湯の結界", "desc": "動物をすべて自動で追い払う", "effect": {"guard": ["monkey", "tanuki", "boar", "bear"]}},
+		],
+	},
+	"大旦那": {
+		"art": "oodanna", "hat": "", "unlock": 1, "rating": "inn", "advanced": true, "tier": 3,
+		"requires": {"career": {"支配人": 2}, "license": "soroban1"},
+		"desc": "宿の主。収入全体と値引きがとても上がる",
+		"weights": {"知恵": 0.6, "愛想": 0.4},
+		"per_lv": {"mult": 0.09, "cost_discount": 0.01, "team_xp": 0.03},
+		"specials": [
+			{"name": "鶴の一声", "desc": "湯船と改装の値段 −10%", "effect": {"cost_discount": 0.10}},
+			{"name": "顔が広い", "desc": "イベントが10%よく起きる", "effect": {"event_gap": 0.10}},
+		],
+	},
+	"山神": {
+		"art": "yamagami", "hat": "", "unlock": 1, "rating": "food", "advanced": true, "tier": 3,
+		"requires": {"career": {"マタギ": 2}, "license": "r_hyakujuu"},
+		"desc": "山そのものの人。食材と動物のご褒美がとても上がる",
+		"weights": {"胆力": 0.5, "体力": 0.5},
+		"per_lv": {"produce_meat": 0.05, "produce_sansai": 0.04, "produce_veg": 0.02, "chase_reward": 0.10},
+		"specials": [
+			{"name": "山の声", "desc": "動物のご褒美 +100%", "effect": {"chase_reward": 1.0}},
+			{"name": "獣の王", "desc": "動物をすべて自動で追い払う", "effect": {"guard": ["monkey", "tanuki", "boar", "bear"]}},
+		],
+	},
+	"時空技師": {
+		"art": "jikuu", "hat": "goggles", "unlock": 1, "rating": "onsen", "advanced": true, "tier": 3,
+		"requires": {"career": {"技師長": 2}, "license": "r_jikuu"},
+		"desc": "時をあやつる技術者。留守中の時間・値引き・採掘がとても上がる",
+		"weights": {"知恵": 0.8, "器用": 0.2},
+		"per_lv": {"offline_hours": 0.5, "cost_discount": 0.02, "drill_speed": 0.10, "event_gap": 0.01},
+		"specials": [
+			{"name": "時を止める", "desc": "留守中に進む時間 +6時間", "effect": {"offline_hours": 6.0}},
+			{"name": "未来の設備", "desc": "採掘 +80%", "effect": {"drill_speed": 0.80}},
+		],
+	},
+	# ---- レア役割：雇用所にまれに来る人だけが持つ。ほかの人はなれない
+	"座敷わらし": {
+		"art": "zashiki", "hat": "", "unlock": 1, "rating": "inn", "rare": true,
+		"desc": "いるだけで宿に福が来る。収入全体が上がり、アイテムが出やすい",
+		"weights": {"愛想": 0.5, "知恵": 0.5},
+		"per_lv": {"mult": 0.06, "item_luck": 0.03},
+		"specials": [
+			{"name": "福を呼ぶ", "desc": "客の報酬 +30%", "effect": {"guest_reward": 0.30}},
+			{"name": "いたずら", "desc": "イベントが10%よく起きる", "effect": {"event_gap": 0.10}},
+		],
+	},
+	"忍者": {
+		"art": "ninja", "hat": "", "unlock": 1, "rating": "inn", "rare": true,
+		"desc": "戦国から来た影の者。動物を追い払い、採掘も手伝う",
+		"weights": {"胆力": 0.4, "器用": 0.4, "体力": 0.2},
+		"per_lv": {"chase_reward": 0.08, "drill_speed": 0.04, "event_gap": 0.01},
+		"specials": [
+			{"name": "影分身", "desc": "本人の働き +60%", "effect": {"power": 0.60}},
+			{"name": "見張りの術", "desc": "動物をすべて自動で追い払う", "effect": {"guard": ["monkey", "tanuki", "boar", "bear"]}},
+		],
+	},
+	"陰陽師": {
+		"art": "onmyouji", "hat": "", "unlock": 1, "rating": "onsen", "rare": true,
+		"desc": "湯の流れを占う。温泉の評価と、珍しい出来事が増える",
+		"weights": {"知恵": 0.7, "愛想": 0.3},
+		"per_lv": {"rating_onsen": 4, "event_gap": 0.02},
+		"specials": [
+			{"name": "式神", "desc": "ほかの従業員の経験値 +15%", "effect": {"team_xp": 0.15}},
+			{"name": "厄払い", "desc": "クマを自動で追い払う", "effect": {"guard": ["bear"]}},
+		],
+	},
+	"吟遊詩人": {
+		"art": "bard", "hat": "", "unlock": 1, "rating": "inn", "rare": true,
+		"desc": "魔法の国から来た歌い手。客の報酬と宿の評価が上がる",
+		"weights": {"愛想": 0.7, "器用": 0.3},
+		"per_lv": {"guest_reward": 0.05, "rating_inn": 4},
+		"specials": [
+			{"name": "癒しの歌", "desc": "客の報酬 +30%", "effect": {"guest_reward": 0.30}},
+			{"name": "旅の噂", "desc": "イベントが10%よく起きる", "effect": {"event_gap": 0.10}},
+		],
+	},
+	"錬金術師": {
+		"art": "alchemist", "hat": "", "unlock": 1, "rating": "onsen", "rare": true,
+		"desc": "温泉の素を作る。湯船の収入が上がり、アイテムが出やすい",
+		"weights": {"知恵": 0.6, "器用": 0.4},
+		"per_lv": {"bath": 0.12, "item_luck": 0.02},
+		"specials": [
+			{"name": "賢者の湯", "desc": "本人の働き +60%", "effect": {"power": 0.60}},
+			{"name": "黄金錬成", "desc": "湯船と改装の値段 −8%", "effect": {"cost_discount": 0.08}},
+		],
+	},
+	"ロボット執事": {
+		"art": "robot", "hat": "", "unlock": 1, "rating": "inn", "rare": true,
+		"desc": "未来から来た執事。疲れ知らずで、毎秒の収入と留守中の時間が上がる",
+		"weights": {"体力": 0.6, "知恵": 0.4},
+		"per_lv": {"flat": 1.2, "offline_hours": 0.2},
+		"specials": [
+			{"name": "24時間営業", "desc": "留守中に進む時間 +3時間", "effect": {"offline_hours": 3.0}},
+			{"name": "おもてなし回路", "desc": "客の報酬 +25%", "effect": {"guest_reward": 0.25}},
+		],
+	},
 }
+
+## レア役割の人が雇用所に来る確率（候補1人ごと。雇用所のランク1つごとに足す）
+const RARE_CHANCE_PER_OFFICE := 0.01
 
 ## 職歴：その役割で働いた時間（秒）でランクが上がる。ランクが高いほどその役割での働き +
 const CAREER_RANKS := [
@@ -283,9 +414,17 @@ static func get_def(role: String) -> Dictionary:
 	return DEFS.get(role, {})
 
 
-## 雇用所のランクで解放される役割（上級職は入らない）
+## 雇用所のランクで解放される役割（上級職・レア役割は入らない）
 static func unlocked(office_level: int) -> Array:
-	return DEFS.keys().filter(func(r): return not DEFS[r].get("advanced", false) and int(DEFS[r]["unlock"]) <= office_level)
+	return DEFS.keys().filter(func(r): return not DEFS[r].get("advanced", false) and not DEFS[r].get("rare", false) and int(DEFS[r]["unlock"]) <= office_level)
+
+
+static func is_rare(role: String) -> bool:
+	return bool(get_def(role).get("rare", false))
+
+
+static func rare_roles() -> Array:
+	return DEFS.keys().filter(func(r): return DEFS[r].get("rare", false))
 
 
 ## 上級職の一覧

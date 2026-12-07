@@ -870,9 +870,10 @@ func _make_candidate_card(m: Dictionary, i: int) -> Button:
 	face.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	top.add_child(face)
 	var who := Label.new()
-	who.text = "%s\n%s %s" % [m["name"], m["role"], traits.rank(traits.aptitude(m, m["role"]))]
+	var rare: bool = m.get("rare_role", "") != ""
+	who.text = "%s\n%s%s %s" % [m["name"], "◆" if rare else "", m["role"], traits.rank(traits.aptitude(m, m["role"]))]
 	who.add_theme_font_size_override("font_size", 13)
-	who.add_theme_color_override("font_color", Color(0.25, 0.17, 0.12))
+	who.add_theme_color_override("font_color", Color(0.62, 0.38, 0.05) if rare else Color(0.25, 0.17, 0.12))
 	top.add_child(who)
 	# 能力は高い順に3つ
 	var order: Array = traits.STATS.duplicate()
@@ -910,15 +911,19 @@ func _fill_role_options(m: Dictionary) -> void:
 		var def: Dictionary = GameState.Roles.get_def(role)
 		if def.get("advanced", false) and not staff_member:
 			continue   # 上級職は雇う前には選べない
+		if def.get("rare", false) and m.get("rare_role", "") != role:
+			continue   # レア役割はその人だけ
 		var i := _profile_role_list.size()
 		_profile_role_list.append(role)
-		if def.get("advanced", false):
+		if def.get("rare", false):
+			_profile_role.add_item("◆%s（レア）適性%s（働き×%.2f）" % [role, traits.rank(traits.aptitude(m, role)), traits.aptitude_multiplier(m, role)])
+		elif def.get("advanced", false):
 			var missing: Array = GameState.missing_for_role(m, role)
 			if missing.is_empty():
 				var apt2: float = traits.aptitude(m, role)
-				_profile_role.add_item("★%s（上級職）適性%s（働き×%.2f）" % [role, traits.rank(apt2), traits.aptitude_multiplier(m, role)])
+				_profile_role.add_item("%s%s（%s）適性%s（働き×%.2f）" % [_tier_mark(def), role, _tier_name(def), traits.rank(apt2), traits.aptitude_multiplier(m, role)])
 			else:
-				_profile_role.add_item("★%s（上級職）要：%s" % [role, "・".join(missing)])
+				_profile_role.add_item("%s%s（%s）要：%s" % [_tier_mark(def), role, _tier_name(def), "・".join(missing)])
 				_profile_role.set_item_disabled(i, true)
 		elif unlocked.has(role):
 			var apt: float = traits.aptitude(m, role)
@@ -1022,6 +1027,14 @@ func _refresh_rest() -> void:
 	_rest_take.disabled = Rhythm.on_break
 
 
+func _tier_mark(def: Dictionary) -> String:
+	return "★★" if int(def.get("tier", 2)) >= 3 else "★"
+
+
+func _tier_name(def: Dictionary) -> String:
+	return "最上級職" if int(def.get("tier", 2)) >= 3 else "上級職"
+
+
 func _career_ranks_key(m: Dictionary) -> String:
 	var out := ""
 	for r in m.get("career", {}):
@@ -1088,7 +1101,7 @@ func _build_career_panel() -> void:
 	_license_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_license_list.add_theme_constant_override("separation", 2)
 	scroll.add_child(_license_list)
-	for id in GameState.Licenses.DEFS:
+	for id in GameState.Licenses.all():
 		var b := Button.new()
 		b.add_theme_font_size_override("font_size", 12)
 		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
@@ -1106,6 +1119,7 @@ func _build_career_panel() -> void:
 	box.add_child(_career_hint)
 
 	GameState.license_got.connect(func(m, def): _show_notice("%sが「%s」に合格しました！ %s" % [m["name"], def["name"], def["desc"]]))
+	GameState.license_failed.connect(func(m, def): _show_notice("%sは「%s」に落ちてしまいました……もう一度挑戦できます" % [m["name"], def["name"]]))
 	GameState.career_up.connect(func(m, role, rank): _show_notice("%sが%sとして「%s」になりました" % [m["name"], role, rank]))
 
 
@@ -1123,7 +1137,8 @@ func _refresh_career() -> void:
 		return
 	var m: Dictionary = GameState.staff[_career_target]
 	var L = GameState.Licenses
-	_career_header.text = "%s（%s・Lv%d）の経歴と資格" % [m["name"], m["role"], m["level"]]
+	var apt: Dictionary = m.get("study_apt", {})
+	_career_header.text = "%s（%s・Lv%d）　得意◎%s　苦手×%s" % [m["name"], m["role"], m["level"], L.FAMILIES.get(apt.get("good", ""), {}).get("name", "-"), L.FAMILIES.get(apt.get("bad", ""), {}).get("name", "-")]
 	# 職歴：長い順
 	var roles: Array = m["career"].keys()
 	roles.sort_custom(func(a, b): return m["career"][a] > m["career"][b])
@@ -1143,10 +1158,14 @@ func _refresh_career() -> void:
 			b.text = "勉強中 %s（あと%d分）" % [def["name"], ceili(m["study"]["left"] / 60.0)]
 			b.disabled = true
 		else:
-			var mins := int(L.study_sec(id, GameState.StaffTraits.stat(m, "知恵")) / 60.0)
-			b.text = "%s　%s円・%d分%s" % [def["name"], _format(def["cost"]), mins, "" if block == "" else "（%s）" % block]
+			var mins := int(L.study_sec(m, id) / 60.0)
+			var fit_mark: String = {1: "◎", -1: "×", 0: ""}[L.fit(m, id)]
+			b.text = "%s%s　%s円・%d分・合格%d%%%s" % [fit_mark, def["name"], _format(def["cost"]), mins, int(L.pass_chance(m, id) * 100), "" if block == "" else "（%s）" % block]
 			b.disabled = block != ""
 		b.tooltip_text = def["desc"]
+		if def.get("rare", false):
+			b.add_theme_color_override("font_color", Color(0.62, 0.38, 0.05))
+			b.text = "◆" + b.text
 	var cur: int = GameState.career_rank(m, m["role"])
 	var next_text := ""
 	if cur + 1 < GameState.Roles.CAREER_RANKS.size():
