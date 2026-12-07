@@ -5,6 +5,9 @@ extends Node
 signal changed
 signal staff_leveled(member: Dictionary)
 signal spring_found(spring: Dictionary)
+signal reputation_up(total: int)
+
+const Skills := preload("res://scripts/skills.gd")
 
 const SAVE_PATH := "user://save.json"
 const OFFLINE_CAP_SEC := 8 * 3600   # 留守中に進むのは最大8時間ぶん
@@ -38,6 +41,9 @@ var staff: Array = []               # [{name, role, trait, level, xp}, ...]
 var depth: float = 0.0              # いま掘れている深さ（m）
 var drilling: bool = false
 var springs: Array = []             # 見つけた源泉の id
+var skills: Array = []              # 覚えたスキルの id
+var total_earned: float = 0.0       # これまでに稼いだ合計（評判ポイントのもと）
+var _last_rep := 0
 
 # 起動時に計算した「留守中の出来事」
 var offline_earned: float = 0.0
@@ -56,7 +62,11 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
-	coins += rate() * delta
+	earn(rate() * delta)
+	var rep := reputation_total()
+	if rep > _last_rep:
+		_last_rep = rep
+		reputation_up.emit(rep)
 	for member in staff:
 		_gain_xp(member, delta)
 	_drill(delta)
@@ -89,14 +99,14 @@ func rate() -> float:
 			"料理人":
 				cook += 0.05 * lv
 	var base := (baths * 1.0 * (1.0 + bath_bonus) + desk) * (1.0 + cook)
-	return base * spring_multiplier() * Events.income_multiplier()
+	return base * (1.0 + skill_sum("income")) * spring_multiplier() * Events.income_multiplier()
 
 
 # ---------------------------------------------------------------- 湯船
 
 ## 次の湯船の値段（放置ゲームでよく使う、1.15倍ずつ上がる曲線）
 func bath_cost() -> int:
-	return int(10.0 * pow(1.15, baths - 1))
+	return int(10.0 * pow(1.15, baths - 1) * (1.0 - skill_sum("bath_discount")))
 
 
 func buy_bath() -> bool:
@@ -114,7 +124,7 @@ func buy_bath() -> bool:
 
 ## 雇える人数の上限：湯船3つごとに1人増える
 func max_staff() -> int:
-	return 1 + int(baths / 3.0)
+	return 1 + int(baths / 3.0) + int(skill_sum("staff_slots"))
 
 
 func hire_cost() -> int:
@@ -207,7 +217,7 @@ func next_spring() -> Dictionary:
 
 
 func drill_speed() -> float:
-	return DRILL_SPEED * (1.0 + 0.1 * staff.size())
+	return DRILL_SPEED * (1.0 + 0.1 * staff.size()) * (1.0 + skill_sum("drill_speed"))
 
 
 func can_start_drill() -> bool:
@@ -243,6 +253,66 @@ func _drill(seconds: float) -> Dictionary:
 	return {}
 
 
+# ---------------------------------------------------------------- お金の出入り
+
+## お金が入るときは必ずここを通す（評判ポイントの計算に使う）
+func earn(amount: float) -> void:
+	coins += amount
+	total_earned += amount
+
+
+# ---------------------------------------------------------------- スキルツリー
+
+func has_skill(id: String) -> bool:
+	return skills.has(id)
+
+
+## 覚えたスキルの効果を合計する
+func skill_sum(key: String) -> float:
+	var total := 0.0
+	for id in skills:
+		total += float(Skills.get_def(id).get("effect", {}).get(key, 0.0))
+	return total
+
+
+func reputation_total() -> int:
+	return Skills.reputation_for(total_earned)
+
+
+func reputation_spent() -> int:
+	var n := 0
+	for id in skills:
+		n += int(Skills.get_def(id)["cost"])
+	return n
+
+
+func reputation_free() -> int:
+	return reputation_total() - reputation_spent()
+
+
+func can_learn(id: String) -> bool:
+	var def := Skills.get_def(id)
+	if def.is_empty() or has_skill(id):
+		return false
+	var pre := Skills.prerequisite(id)
+	if pre != "" and not has_skill(pre):
+		return false
+	return reputation_free() >= int(def["cost"])
+
+
+func learn(id: String) -> bool:
+	if not can_learn(id):
+		return false
+	skills.append(id)
+	save_game()
+	changed.emit()
+	return true
+
+
+func offline_cap_sec() -> float:
+	return OFFLINE_CAP_SEC + skill_sum("offline_hours") * 3600.0
+
+
 # ---------------------------------------------------------------- セーブ／ロード
 
 func save_game() -> void:
@@ -254,6 +324,8 @@ func save_game() -> void:
 		"depth": depth,
 		"drilling": drilling,
 		"springs": springs,
+		"skills": skills,
+		"total_earned": total_earned,
 		"saved_at": Time.get_unix_time_from_system(),
 	}
 	var f := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
@@ -292,6 +364,12 @@ func load_game() -> void:
 	for id in data.get("springs", []):
 		springs.append(str(id))
 
+	skills = []
+	for id in data.get("skills", []):
+		if not Skills.get_def(str(id)).is_empty():
+			skills.append(str(id))
+	total_earned = float(data.get("total_earned", coins))
+
 	Events.tame = {}
 	var tame_data = data.get("tame", {})
 	if typeof(tame_data) == TYPE_DICTIONARY:
@@ -300,11 +378,12 @@ func load_game() -> void:
 
 	# 留守中の進行：お金、イベント、従業員の経験値
 	var now := Time.get_unix_time_from_system()
-	var away: float = clampf(now - float(data.get("saved_at", now)), 0.0, OFFLINE_CAP_SEC)
+	var away: float = clampf(now - float(data.get("saved_at", now)), 0.0, offline_cap_sec())
 	offline_earned = rate() * away
 	offline_events = Events.simulate_offline(away, offline_earned)
 	offline_earned += float(offline_events["bonus"]) - float(offline_events["loss"])
-	coins += offline_earned
+	earn(offline_earned)
+	_last_rep = reputation_total()
 	offline_levelups = 0
 	for member in staff:
 		offline_levelups += _gain_xp(member, away)
