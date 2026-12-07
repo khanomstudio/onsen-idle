@@ -4,7 +4,7 @@
     python3 tools/prepare_chibi.py 元の絵.webp yuzu
     python3 tools/prepare_chibi.py 元の絵.webp gen --check   # 確認用に暗い地に置いた絵も出す
 
-- 名前は scripts/game_state.gd の NAME_ART（yuzu, gen, kohaku …）。
+- 名前は scripts/game_state.gd の NAME_ART（yuzu, gen, kohaku …）。横向きは yuzu_left / yuzu_right。
 - 紙の白と、まわりの水彩のにじみ・飛び散りを消す：
   1. 明るくて色みの少ない画素を「紙」とし、外周からつながる紙を背景にする
   2. 残った部分のうち、絵の真ん中（体）とつながる一番大きなかたまりだけを残す（離れた飛び散りは消える）
