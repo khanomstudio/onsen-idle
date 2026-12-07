@@ -2,8 +2,8 @@ extends Node2D
 ## 画面の下に横長の透明ウィンドウを出し、その右側に小さな温泉宿（仮の四角）を置く。
 ## 宿の部分だけクリックでき、それ以外の透明な部分はクリックが後ろのアプリに抜ける。
 
-const BAR_HEIGHT := 240      # 画面下の帯の高さ（px）
-const INN_SIZE := Vector2(660, 160)
+const BAR_HEIGHT := 280      # 画面下の帯の高さ（px）
+const INN_SIZE := Vector2(660, 196)
 const INN_MARGIN := 24       # 画面右端からの余白
 const LEFT_WIDTH := 300      # 宿パネル左側（お金・湯船）の幅
 const EVENT_HEIGHT := 44     # 宿の上に出るイベント帯の高さ
@@ -16,6 +16,8 @@ var _notice_label: Label
 var _notice_tween: Tween
 var _upgrade_button: Button
 var _hire_button: Button
+var _drill_label: Label
+var _drill_button: Button
 var _baths_row: HBoxContainer
 var _staff_title: Label
 var _staff_list: VBoxContainer
@@ -34,6 +36,7 @@ func _ready() -> void:
 	get_window().size_changed.connect(_update_click_area)
 	GameState.changed.connect(_refresh)
 	GameState.staff_leveled.connect(_on_staff_leveled)
+	GameState.spring_found.connect(func(sp): _show_notice("%sを掘り当てました！ 収入が×%.2fになります" % [sp["name"], sp["mult"]]))
 	Events.started.connect(func(_ev): _refresh(); _update_click_area())
 	Events.ended.connect(_on_event_ended)
 	_refresh()
@@ -96,6 +99,16 @@ func _build_ui() -> void:
 	_hire_button = Button.new()
 	_hire_button.pressed.connect(func(): GameState.hire())
 	left.add_child(_hire_button)
+
+	var drill_row := HBoxContainer.new()
+	left.add_child(drill_row)
+	_drill_label = Label.new()
+	_drill_label.add_theme_font_size_override("font_size", 13)
+	_drill_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	drill_row.add_child(_drill_label)
+	_drill_button = Button.new()
+	_drill_button.pressed.connect(func(): GameState.start_drill())
+	drill_row.add_child(_drill_button)
 
 	# --- 右：従業員 ---
 	var right := VBoxContainer.new()
@@ -189,6 +202,10 @@ func _update_click_area() -> void:
 func _refresh() -> void:
 	_coin_label.text = "%s 円" % _format(GameState.coins)
 	_rate_label.text = "毎秒 %.1f 円　・　湯船 %d" % [GameState.rate(), GameState.baths]
+	var best := GameState.best_spring_name()
+	if best != "":
+		_rate_label.text += "　・　%s" % best
+	_refresh_drill()
 
 	var cost := GameState.bath_cost()
 	_upgrade_button.text = "湯船を増やす（%s 円）" % _format(cost)
@@ -204,6 +221,24 @@ func _refresh() -> void:
 	_refresh_baths()
 	_refresh_staff()
 	_refresh_event()
+
+
+func _refresh_drill() -> void:
+	var target := GameState.next_spring()
+	if target.is_empty():
+		_drill_label.text = "採掘：すべての源泉を掘り当てた"
+		_drill_button.visible = false
+		return
+	var left := int(target["depth"] - GameState.depth)
+	if GameState.drilling:
+		var sec := int(left / GameState.drill_speed())
+		_drill_label.text = "採掘中：%sまであと%dm（約%d分）" % [target["name"], left, ceili(sec / 60.0)]
+		_drill_button.visible = false
+	else:
+		_drill_label.text = "次の源泉：%s（%dm）" % [target["name"], int(target["depth"])]
+		_drill_button.visible = true
+		_drill_button.text = "掘る（%s 円）" % _format(target["cost"])
+		_drill_button.disabled = not GameState.can_start_drill()
 
 
 func _refresh_event() -> void:
@@ -297,6 +332,8 @@ func _show_offline_notice() -> void:
 	var text := "留守中に %s 円たまりました" % _format(GameState.offline_earned)
 	if GameState.offline_levelups > 0:
 		text += "　従業員のレベルが %d 上がりました" % GameState.offline_levelups
+	if GameState.offline_spring != "":
+		text += "　%sを掘り当てました" % GameState.offline_spring
 	var ev := GameState.offline_events
 	if int(ev.get("guests", 0)) > 0:
 		text += "　受付がお客さん%d組をもてなしました" % int(ev["guests"])

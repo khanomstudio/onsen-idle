@@ -21,6 +21,7 @@ var _steams: Array[Sprite2D] = []
 var _staff_sprites: Array[Sprite2D] = []
 var _guests: Array[Sprite2D] = []
 var _event_animal: Sprite2D
+var _drill: Sprite2D
 var _tamed: Dictionary = {}   # 動物id → Sprite2D
 var _guest_timer := 3.0
 var _steam_timer := 0.0
@@ -31,6 +32,9 @@ func _ready() -> void:
 	_rng.randomize()
 	_inn = _sprite("inn")
 	add_child(_inn)
+	_drill = _sprite("drill")
+	_drill.visible = false
+	add_child(_drill)
 	GameState.changed.connect(_sync)
 	Events.started.connect(func(_ev): _sync_event())
 	Events.ended.connect(func(_ev, _r): _sync_event(); _sync_tamed())
@@ -41,6 +45,7 @@ func place(bottom_right: Vector2) -> void:
 	_ground = bottom_right.y
 	_left = bottom_right.x - WIDTH
 	_inn.position = Vector2(_left, _ground) + Vector2(0, -_inn.texture.get_height() * SCALE)
+	_drill.position = Vector2(_left + WIDTH - 16 * SCALE, _ground - _drill.texture.get_height() * SCALE)
 	for i in _tubs.size():
 		_tubs[i].position = _tub_pos(i)
 		_steams[i].position = _tub_pos(i) + Vector2(20, -30)
@@ -65,6 +70,9 @@ func _process(delta: float) -> void:
 			_spawn_guest()
 
 	# 事件中の動物はぴょこぴょこ動かす
+	if _drill.visible and GameState.drilling:
+		_drill.offset.y = sin(Time.get_ticks_msec() / 90.0) * 0.6
+
 	if _event_animal:
 		_event_animal.offset.y = -absf(sin(Time.get_ticks_msec() / 150.0)) * 2.0
 
@@ -74,6 +82,7 @@ func _process(delta: float) -> void:
 func _sync() -> void:
 	_sync_tubs()
 	_sync_staff()
+	_drill.visible = GameState.drilling or not GameState.springs.is_empty()
 
 
 func _sync_tubs() -> void:
