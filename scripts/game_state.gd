@@ -9,6 +9,7 @@ signal blend_made(def: Dictionary, first: bool)   # 湯を混ぜた（first は�
 signal married(a: Dictionary, b: Dictionary)
 signal raid_changed(phase: String)               # 襲撃："warn" / "wave" / "won" / "lost" / "clear"
 signal stray_arrived(species: String)            # 時代の珍しい子が軒下に来た（迎えるまで待っている）
+signal book_milestone(level: int)                  # 宿の図鑑が10件ふえた（level = 10件ごとの段）
 signal bustle_changed(on: bool)                   # 大繁盛が始まった／終わった
 signal festival_started(def: Dictionary)          # 湯の勢いが戻って復活祭が始まった
 signal reputation_up(total: int)
@@ -106,6 +107,12 @@ var pets: Array = []                # 飼っている子 {species, name, bond, p
 var stray: String = ""              # 軒下で待っている迷い子（species）。迎えるか見送るまで残る
 var stray_done: bool = false        # この代の迷い子はもう来た
 var _stray_wait: float = -1.0       # 迷い子が来るまでの秒数
+var pet_book: Dictionary = {}       # 図鑑（代を越えて残る）：飼ったことのある子の species → 1
+var dish_book: Dictionary = {}      # 図鑑：名物にしたことのある料理の id → 回数
+var festival_book: Dictionary = {}  # 図鑑：見たことのある復活祭の id → 回数
+var era_book: Dictionary = {}       # 図鑑：営んだことのある時代の名前 → 1
+var book_level: int = 0             # 図鑑の段（10件ごと）。段ごとに収入が少し上がる
+var _book_tick: float = 0.0
 var tally: Dictionary = {}          # 頼みごとのために数えるもの（ずっと増える）：key → 数
 var requests: Array = []            # 来ている頼みごと Requests.SLOTS 個。{id, need, base} か、次が来るまでの {wait}
 var requests_done: int = 0          # 片づけた頼みごとの数（ずっと）
@@ -187,6 +194,7 @@ func _process(delta: float) -> void:
 	_tick_raid(delta)
 	_tick_fame(delta)
 	_tick_pets(delta)
+	_tick_book(delta)
 	_tick_requests(delta)
 	_tick_ingredients(delta)
 	_tick_expeditions()
@@ -218,7 +226,7 @@ func rate() -> float:
 	for member in staff:
 		item_income += Items.effect(member.get("item", ""), "income")
 	var base := (baths * 1.0 * (1.0 + role_sum("bath")) + role_sum("flat")) * (1.0 + role_sum("mult"))
-	return base * (1.0 + skill_sum("income") + item_income + kakun_sum("income")) * onsen_multiplier() * star_multiplier() * spring_multiplier() * Events.income_multiplier() * totonoi_multiplier() * (1.0 + blend_effect("income")) * festival_multiplier("matsuri", 1.5)
+	return base * (1.0 + skill_sum("income") + item_income + kakun_sum("income")) * onsen_multiplier() * star_multiplier() * spring_multiplier() * Events.income_multiplier() * totonoi_multiplier() * (1.0 + blend_effect("income")) * festival_multiplier("matsuri", 1.5) * book_multiplier()
 
 
 ## ととのいの倍率（家訓「湯治の極意」で上がる）
@@ -473,6 +481,93 @@ func _tick_fame(delta: float) -> void:
 			_ad_ready.erase(k)
 
 
+# ---------------------------------------------------------------- 宿の図鑑
+# 泉質・湯のブレンド・名物客・ペット・名物料理・復活祭・時代を1つの図鑑にまとめる（代を越えて残る）。
+# 10件そろうごとに、収入がずっと少し上がる。
+
+const BOOK_STEP := 10
+const BOOK_BONUS := 0.02   # 10件ごとに収入 +2%
+
+
+func _load_counts(d) -> Dictionary:
+	var out := {}
+	if typeof(d) == TYPE_DICTIONARY:
+		for k in d:
+			out[str(k)] = int(d[k])
+	return out
+
+
+func book_multiplier() -> float:
+	return 1.0 + BOOK_BONUS * book_level
+
+
+## 図鑑の章：[{name, entries: [{name, got}]}]
+func book_sections() -> Array:
+	var out := []
+	var e := []
+	for sp in SPRINGS:
+		e.append({"name": sp["name"], "got": spring_book.has(sp["id"])})
+	out.append({"name": "泉質", "entries": e})
+	e = []
+	for k in Blends.RECIPES:
+		e.append({"name": Blends.RECIPES[k]["name"], "got": blend_book.has(k)})
+	out.append({"name": "湯のブレンド", "entries": e})
+	e = []
+	for g in Famous.GUESTS:
+		e.append({"name": g["name"], "got": guestbook.has(g["id"])})
+	out.append({"name": "名物客", "entries": e})
+	e = []
+	for id in Pets.SPECIES:
+		e.append({"name": Pets.SPECIES[id]["name"], "got": pet_book.has(id)})
+	out.append({"name": "ペット", "entries": e})
+	e = []
+	for d in Policies.DISHES:
+		e.append({"name": d["name"], "got": dish_book.has(d["id"])})
+	out.append({"name": "名物料理", "entries": e})
+	e = []
+	for f in Blends.FESTIVALS:
+		e.append({"name": f["name"], "got": festival_book.has(f["id"])})
+	out.append({"name": "復活祭", "entries": e})
+	e = []
+	for er in Eras.ERAS:
+		e.append({"name": er["name"], "got": era_book.has(er["name"])})
+	out.append({"name": "時代", "entries": e})
+	return out
+
+
+func book_count() -> Vector2i:
+	var got := 0
+	var all := 0
+	for sec in book_sections():
+		for en in sec["entries"]:
+			all += 1
+			if en["got"]:
+				got += 1
+	return Vector2i(got, all)
+
+
+func _tick_book(delta: float) -> void:
+	_book_tick -= delta
+	if _book_tick > 0.0:
+		return
+	_book_tick = 2.0
+	if opening == "" and not era_book.has(era()["name"]):
+		era_book[era()["name"]] = 1
+	for p in pets:
+		pet_book[p["species"]] = 1
+	for h in history:   # 前からのセーブにも、通ってきた時代を載せる
+		if str(h.get("era", "")) != "":
+			era_book[str(h["era"])] = 1
+	if dish != "" and not dish_book.has(dish):
+		dish_book[dish] = 1
+	var lv := book_count().x / BOOK_STEP
+	if lv > book_level:
+		book_level = lv
+		jot("宿の図鑑が%d件になった。収入がずっと +%d%%" % [lv * BOOK_STEP, int(round(BOOK_BONUS * 100.0 * lv))], true)
+		book_milestone.emit(lv)
+		changed.emit()
+
+
 # ---------------------------------------------------------------- 頼みごと
 
 func tally_add(key: String, n: float = 1.0) -> void:
@@ -661,6 +756,7 @@ func adopt(species: String) -> bool:
 	var def := Pets.get_def(species)
 	var names: Array = def["names"]
 	pets.append({"species": species, "name": names[randi() % names.size()], "bond": 0.0, "pet_wait": 0.0, "feed_wait": 0.0})
+	pet_book[species] = 1
 	if species == stray:
 		stray = ""
 	jot("%sを宿で飼うことにした" % def["name"])
@@ -1298,6 +1394,7 @@ func _start_festival() -> void:
 		earn(rate() * 120.0)
 	else:
 		festival = {"id": def["id"], "left": Blends.FESTIVAL_SEC}
+		festival_book[def["id"]] = int(festival_book.get(def["id"], 0)) + 1
 	jot("湯の勢いが戻った！ 復活祭「%s」：%s" % [def["name"], def["line"]], true)
 	festival_started.emit(def)
 	changed.emit()
@@ -1978,6 +2075,7 @@ func choose_dish(i: int) -> bool:
 		return false
 	dish = dish_choices[i]
 	dish_choices = []
+	dish_book[dish] = int(dish_book.get(dish, 0)) + 1
 	var def := Policies.dish_def(dish)
 	jot("名物料理を「%s」に決めた。%s" % [def["name"], def["line"]], true)
 	save_game()
@@ -2109,6 +2207,11 @@ func _load_generations(data: Dictionary) -> void:
 		if typeof(p) == TYPE_DICTIONARY and not Pets.get_def(str(p.get("species", ""))).is_empty() and pets.size() < Pets.MAX:
 			pets.append({"species": str(p["species"]), "name": str(p.get("name", "")), "bond": clampf(float(p.get("bond", 0.0)), 0.0, Pets.BOND_MAX),
 				"pet_wait": maxf(0.0, float(p.get("pet_wait", 0.0))), "feed_wait": maxf(0.0, float(p.get("feed_wait", 0.0)))})
+	pet_book = _load_counts(data.get("pet_book", {}))
+	dish_book = _load_counts(data.get("dish_book", {}))
+	festival_book = _load_counts(data.get("festival_book", {}))
+	era_book = _load_counts(data.get("era_book", {}))
+	book_level = int(data.get("book_level", 0))
 	tally = {}
 	var td = data.get("tally", {})
 	if typeof(td) == TYPE_DICTIONARY:
@@ -2942,6 +3045,11 @@ func save_game() -> void:
 		"fame": fame,
 		"pets": pets,
 		"tally": tally,
+		"pet_book": pet_book,
+		"dish_book": dish_book,
+		"festival_book": festival_book,
+		"era_book": era_book,
+		"book_level": book_level,
 		"requests": requests,
 		"requests_done": requests_done,
 		"swap_wait": _swap_wait,
@@ -3005,6 +3113,11 @@ func new_game() -> void:
 	journal = []
 	journal_unread = 0
 	quest_log = []
+	pet_book = {}
+	dish_book = {}
+	festival_book = {}
+	era_book = {}
+	book_level = 0
 	tally = {}
 	requests = []
 	requests_done = 0
