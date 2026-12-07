@@ -36,6 +36,17 @@ var _open_name: LineEdit
 var _open_noren := "shu"
 var _skin_panel: Panel               # お土産屋：見た目（のれん・浴衣・湯船）
 var _skin_buttons: Dictionary = {}   # "slot|id" → Button
+var _spring_panel: Panel             # 湯の帳面：湯の勢い・復活祭・ブレンド
+var _vigor_label: Label
+var _vigor_bar: ProgressBar
+var _rest_spring_button: Button
+var _redig_button: Button
+var _spring_status: Label
+var _blend_buttons: Dictionary = {}  # 源泉の id → Button（押すと選ぶ）
+var _blend_pick: Array = []          # 混ぜるために選んだ源泉の id
+var _blend_button: Button
+var _blend_preview: Label
+var _blend_book_label: Label
 var _coin_label: Label
 var _rate_label: Label
 var _notice_label: Label
@@ -168,6 +179,7 @@ func _ready() -> void:
 	GameState.changed.connect(_refresh)
 	# レベルアップ・アイテム・資格・遠征の結果などは日誌にまとめる。珍しいものだけ知らせる
 	GameState.journal_added.connect(_on_journal_added)
+	GameState.festival_started.connect(func(def): _show_notice("湯の勢いが戻った！ 復活祭「%s」：%s" % [def["name"], def["desc"]]))
 	GameState.reputation_up.connect(func(_n): _show_notice("評判が上がった！ 評判ポイント +1（「宿スキル」から使えます）"))
 	Events.started.connect(func(_ev): _refresh(); _update_click_area())
 	Events.ended.connect(_on_event_ended)
@@ -290,6 +302,11 @@ func _build_ui() -> void:
 	_drill_button = Button.new()
 	_drill_button.pressed.connect(func(): GameState.start_drill())
 	drill_row.add_child(_drill_button)
+	var spring_button := Button.new()
+	spring_button.text = "湯"
+	spring_button.tooltip_text = "湯の帳面：湯の勢い・復活祭・湯のブレンド"
+	spring_button.pressed.connect(func(): _open_overlay(_spring_panel, not _spring_panel.visible))
+	drill_row.add_child(spring_button)
 
 	# --- 右：従業員 ---
 	var right := VBoxContainer.new()
@@ -360,10 +377,11 @@ func _build_ui() -> void:
 	_build_system_panel()
 	_build_title_panel()
 	_build_skin_panel()
+	_build_spring_panel()
 	_build_opening_panel()
 	_build_big_ui()
 	var theme := _make_theme()
-	for c in [_inn, _skill_panel, _equip_panel, _staff_skill_panel, _profile_panel, _office_panel, _rest_panel, _career_panel, _rating_panel, _era_panel, _quest_panel, _auto_panel, _journal_panel, _system_panel, _title_panel, _skin_panel, _open_panel, _bar, _big_ui, _event_panel]:
+	for c in [_inn, _skill_panel, _equip_panel, _staff_skill_panel, _profile_panel, _office_panel, _rest_panel, _career_panel, _rating_panel, _era_panel, _quest_panel, _auto_panel, _journal_panel, _system_panel, _title_panel, _skin_panel, _spring_panel, _open_panel, _bar, _big_ui, _event_panel]:
 		c.theme = theme
 
 	_notice_label = Label.new()
@@ -1348,7 +1366,7 @@ func _set_skills_open(open: bool) -> void:
 
 ## 宿パネルの上に重ねる画面（スキル・装備・評価）を1つだけ開く。open=false で閉じる
 func _open_overlay(panel: Panel, open: bool) -> void:
-	for p in [_skill_panel, _equip_panel, _rating_panel, _staff_skill_panel, _profile_panel, _office_panel, _rest_panel, _career_panel, _era_panel, _quest_panel, _auto_panel, _journal_panel, _system_panel, _title_panel, _skin_panel, _open_panel]:
+	for p in [_skill_panel, _equip_panel, _rating_panel, _staff_skill_panel, _profile_panel, _office_panel, _rest_panel, _career_panel, _era_panel, _quest_panel, _auto_panel, _journal_panel, _system_panel, _title_panel, _skin_panel, _spring_panel, _open_panel]:
 		p.visible = open and p == panel
 	# 画面を閉じたら、帳場を開いていたなら帳場へ、景色だったなら小さな帳場へ戻る
 	_inn.visible = not open and _desk_open
@@ -1750,6 +1768,7 @@ func _history_text() -> String:
 	for sp in GameState.SPRINGS:
 		sps.append(sp["name"] if GameState.spring_book.has(sp["id"]) else "？？？")
 	lines.append("泉質図鑑（%d/%d）：%s" % [GameState.spring_book.size(), GameState.SPRINGS.size(), "、".join(sps)])
+	lines.append("湯のブレンド（%d/%d）：%s" % [GameState.blend_book_count(), GameState.Blends.RECIPES.size(), _blend_book_names()])
 	# 宿帳と蔵（代を越えて残る）
 	var names := []
 	for g in GameState.Famous.GUESTS:
@@ -2293,6 +2312,7 @@ func _refresh() -> void:
 	_refresh_bar()
 	_refresh_big()
 	_refresh_skins()
+	_refresh_spring()
 	_refresh_event()
 
 
@@ -2599,6 +2619,10 @@ func _do_step(action: String) -> void:
 			_open_overlay(_quest_panel, true)
 		"era":
 			_open_overlay(_era_panel, true)
+		"rest":
+			GameState.rest_spring()
+		"spring":
+			_open_overlay(_spring_panel, true)
 
 
 ## 景色の建物をクリックしたとき
@@ -2615,7 +2639,7 @@ func _on_scene_clicked(what: String) -> void:
 		"shop":
 			_open_overlay(_skin_panel, true)
 		"pool":
-			_open_overlay(_rating_panel, true)
+			_open_overlay(_spring_panel, true)
 
 
 # ---------------------------------------------------------------- 大きな画面（帳場）
@@ -3035,6 +3059,176 @@ func _refresh_skins() -> void:
 	for key in _skin_buttons:
 		var parts: PackedStringArray = key.split("|")
 		_skin_buttons[key].set_pressed_no_signal(GameState.skin(parts[0]) == parts[1])
+
+
+# ---------------------------------------------------------------- 湯の帳面（湯の勢い・復活祭・ブレンド）
+
+func _build_spring_panel() -> void:
+	_spring_panel = Panel.new()
+	_spring_panel.size = INN_SIZE
+	_spring_panel.add_theme_stylebox_override("panel", _panel_style(Color(0.16, 0.24, 0.26, 0.97)))
+	_spring_panel.visible = false
+	add_child(_spring_panel)
+
+	var box := VBoxContainer.new()
+	box.position = Vector2(14, 6)
+	box.size = INN_SIZE - Vector2(28, 12)
+	box.add_theme_constant_override("separation", 3)
+	_spring_panel.add_child(box)
+	var header := HBoxContainer.new()
+	box.add_child(header)
+	var title := Label.new()
+	title.text = "湯の帳面"
+	title.add_theme_font_size_override("font_size", 18)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	header.add_child(title)
+	var back := Button.new()
+	back.text = "戻る"
+	back.pressed.connect(func(): _open_overlay(_spring_panel, false))
+	header.add_child(back)
+
+	# 湯の勢い
+	var vrow := HBoxContainer.new()
+	vrow.add_theme_constant_override("separation", 6)
+	box.add_child(vrow)
+	_vigor_label = Label.new()
+	_vigor_label.custom_minimum_size = Vector2(150, 0)
+	vrow.add_child(_vigor_label)
+	_vigor_bar = ProgressBar.new()
+	_vigor_bar.custom_minimum_size = Vector2(0, 14)
+	_vigor_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_vigor_bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_vigor_bar.show_percentage = false
+	_vigor_bar.min_value = GameState.Blends.VIGOR_MIN * 100.0
+	_vigor_bar.max_value = 100.0
+	var fill := StyleBoxFlat.new()
+	fill.bg_color = Color(0.45, 0.75, 0.9)
+	fill.set_corner_radius_all(3)
+	_vigor_bar.add_theme_stylebox_override("fill", fill)
+	vrow.add_child(_vigor_bar)
+	_rest_spring_button = Button.new()
+	_rest_spring_button.text = "休ませる"
+	_rest_spring_button.tooltip_text = "勢いが戻るまで、入浴料は入りません（7割から1分ほど）"
+	_rest_spring_button.pressed.connect(func(): GameState.rest_spring())
+	vrow.add_child(_rest_spring_button)
+	_redig_button = Button.new()
+	_redig_button.tooltip_text = "お金を払って、すぐに勢いを戻す"
+	_redig_button.pressed.connect(func(): GameState.redig_spring())
+	vrow.add_child(_redig_button)
+	_spring_status = Label.new()
+	_spring_status.add_theme_font_size_override("font_size", 12)
+	_spring_status.clip_text = true
+	_spring_status.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	box.add_child(_spring_status)
+
+	# ブレンド
+	var brow := HBoxContainer.new()
+	brow.add_theme_constant_override("separation", 4)
+	box.add_child(brow)
+	var bl := Label.new()
+	bl.text = "混ぜる："
+	brow.add_child(bl)
+	for sp in GameState.SPRINGS:
+		var b := Button.new()
+		b.text = sp["name"]
+		b.toggle_mode = true
+		b.add_theme_font_size_override("font_size", 12)
+		var id: String = sp["id"]
+		b.toggled.connect(func(on): _toggle_blend_pick(id, on))
+		brow.add_child(b)
+		_blend_buttons[id] = b
+	var spacer := Control.new()
+	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	brow.add_child(spacer)
+	_blend_button = Button.new()
+	_blend_button.pressed.connect(_on_blend_pressed)
+	brow.add_child(_blend_button)
+	_blend_preview = Label.new()
+	_blend_preview.add_theme_font_size_override("font_size", 12)
+	_blend_preview.clip_text = true
+	_blend_preview.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	box.add_child(_blend_preview)
+	_blend_book_label = Label.new()
+	_blend_book_label.add_theme_font_size_override("font_size", 11)
+	_blend_book_label.autowrap_mode = TextServer.AUTOWRAP_ARBITRARY
+	_blend_book_label.modulate = Color(1, 1, 1, 0.8)
+	box.add_child(_blend_book_label)
+
+
+func _toggle_blend_pick(id: String, on: bool) -> void:
+	_blend_pick.erase(id)
+	if on:
+		_blend_pick.append(id)
+		if _blend_pick.size() > 3:
+			var oldest: String = _blend_pick.pop_front()
+			_blend_buttons[oldest].set_pressed_no_signal(false)
+	_refresh_spring()
+
+
+func _on_blend_pressed() -> void:
+	var def := GameState.make_blend(_blend_pick)
+	if def.is_empty():
+		return
+	for id in _blend_pick:
+		_blend_buttons[id].set_pressed_no_signal(false)
+	_blend_pick = []
+	_show_notice("「%s」ができました：%s" % [def["name"], GameState.Blends.effect_text(def)])
+	_refresh_spring()
+
+
+## ブレンド図鑑の名前（まだのものは ？？？）
+func _blend_book_names() -> String:
+	var names := []
+	for k in GameState.Blends.RECIPES:
+		names.append(GameState.Blends.RECIPES[k]["name"] if GameState.blend_book.has(k) else "？？？")
+	return "、".join(names)
+
+
+func _refresh_spring() -> void:
+	_spring_panel.position = _inn.position
+	if not _spring_panel.visible:
+		return
+	var B := GameState.Blends
+	var v := GameState.vigor
+	_vigor_label.text = "湯の勢い %d%%" % int(round(v * 100.0))
+	_vigor_bar.value = v * 100.0
+	_rest_spring_button.disabled = GameState.resting or v >= 1.0
+	_rest_spring_button.text = "休ませ中" if GameState.resting else "休ませる"
+	_redig_button.text = "掘り直す（%s 円）" % _format(GameState.redig_cost())
+	_redig_button.disabled = not GameState.can_redig()
+	var fest := GameState.festival_def()
+	if not fest.is_empty():
+		_spring_status.text = "復活祭「%s」の最中：%s（あと%d秒）" % [fest["name"], fest["desc"], int(GameState.festival.get("left", 0.0))]
+	elif GameState.resting:
+		_spring_status.text = "湯を休ませています。入浴料は入りません。全快すると復活祭が起きます"
+	else:
+		_spring_status.text = "入浴料 ×%.2f。客が湯を使うほど下がります（7割より下がりません）" % v
+
+	for id in _blend_buttons:
+		var b: Button = _blend_buttons[id]
+		b.disabled = not GameState.springs.has(id)
+		if b.disabled and _blend_pick.has(id):
+			_blend_pick.erase(id)
+			b.set_pressed_no_signal(false)
+	var cur := ""
+	if GameState.blend != "":
+		var d := B.get_def(GameState.blend)
+		cur = "いまの湯：%s（%s）　" % [d["name"], B.effect_text(d)]
+	if _blend_pick.size() < 2:
+		_blend_preview.text = cur + ("掘り当てた源泉を2つか3つ選んでください" if GameState.springs.size() >= 2 else "源泉を2つ掘り当てると、混ぜられます")
+		_blend_button.text = "混ぜる"
+		_blend_button.disabled = true
+	else:
+		var key := B.key_of(_blend_pick, GameState.spring_order())
+		var known := GameState.blend_book.has(key)
+		var what := "？？？（混ぜてみるまでわからない）"
+		if known:
+			var d := B.get_def(key)
+			what = "%s：%s。%s" % [d["name"], B.effect_text(d), d["line"]]
+		_blend_preview.text = cur + "できる湯：" + what
+		_blend_button.text = "混ぜる（%s 円）" % _format(GameState.blend_cost(_blend_pick))
+		_blend_button.disabled = not GameState.can_blend(_blend_pick)
+	_blend_book_label.text = "湯のブレンド図鑑（%d/%d）：%s" % [GameState.blend_book_count(), B.RECIPES.size(), _blend_book_names()]
 
 
 # ---------------------------------------------------------------- システム画面とTOP画面
