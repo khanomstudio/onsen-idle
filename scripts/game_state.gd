@@ -34,6 +34,7 @@ const Skins := preload("res://scripts/skins.gd")
 const Blends := preload("res://scripts/blends.gd")
 const Policies := preload("res://scripts/policies.gd")
 const Raids := preload("res://scripts/raids.gd")
+const Ads := preload("res://scripts/ads.gd")
 
 const SAVE_PATH := "user://save.json"
 const OFFLINE_CAP_SEC := 8 * 3600   # 留守中に進むのは最大8時間ぶん
@@ -97,6 +98,8 @@ var dish_choices: Array = []        # 名物料理の候補（台所をはじめ
 var bonds: Dictionary = {}          # 従業員どうしの縁（その代だけ）："名前|名前" → 0〜BOND_MAX
 var spouses: Dictionary = {}        # 夫婦（その代だけ）：名前 → 相手の名前
 var _bond_tick := 0.0
+var fame: float = 0.0               # 知名度（0〜Ads.MAX）。宣伝で上がり、少しずつ下がる。代を越えて半分残る
+var _ad_ready: Dictionary = {}      # 宣伝の名前 → また打てるまでの秒数（セーブしない）
 var bustle_left: float = 0.0        # 大繁盛の残り秒数（0 ならふだん）
 var _bustle_wait: float = 0.0       # 次の大繁盛までの秒数（起動のたびに決め直す。セーブしない）
 var guestbook: Dictionary = {}      # 宿帳（代を越えて残る）：名物客の id → もてなした回数
@@ -171,6 +174,7 @@ func _process(delta: float) -> void:
 	_tick_bonds(delta)
 	_tick_bustle(delta)
 	_tick_raid(delta)
+	_tick_fame(delta)
 	_tick_ingredients(delta)
 	_tick_expeditions()
 	_auto_tick += delta
@@ -239,7 +243,7 @@ var _payments: Array = []   # これから払われる [{left: 秒, facility, am
 ## 客が来る間隔（秒）。宿の★が高いほどよく来る
 func visit_gap() -> float:
 	var gap := clampf(4.0 / (1.0 + 0.15 * (stars() - 1)), 1.2, 4.0)
-	return gap / ((1.0 + blend_effect("visit")) * festival_multiplier("odori", 2.0) * (BUSTLE_MULT if bustle_left > 0.0 else 1.0))
+	return gap / ((1.0 + blend_effect("visit")) * festival_multiplier("odori", 2.0) * (BUSTLE_MULT if bustle_left > 0.0 else 1.0) * (1.0 + fame_visit()))
 
 
 ## いま客が使える施設（湯といつでもあるお土産屋のほか、台所や改装があれば食事・宿泊）
@@ -440,6 +444,59 @@ func start_raid() -> void:
 	else:
 		jot("%sが襲ってきた！（見張りがいなかった）" % enemy["name"])
 	raid_changed.emit("warn")
+
+
+# ---------------------------------------------------------------- 宣伝と知名度（決まりは ads.gd）
+
+func _tick_fame(delta: float) -> void:
+	fame *= pow(0.5, delta / Ads.HALF_LIFE)
+	for k in _ad_ready.keys():
+		_ad_ready[k] = float(_ad_ready[k]) - delta
+		if _ad_ready[k] <= 0.0:
+			_ad_ready.erase(k)
+
+
+## 知名度で客がよく来る割合（0.25 なら +25%）
+func fame_visit() -> float:
+	return Ads.VISIT_MAX * fame / Ads.MAX
+
+
+## 知名度で名物客が来やすくなる倍率
+func fame_famous() -> float:
+	return 1.0 + Ads.FAMOUS_MAX * fame / Ads.MAX
+
+
+func ad_methods() -> Array:
+	return Ads.methods(era()["name"])
+
+
+func ad_cost(def: Dictionary) -> int:
+	return maxi(10, int(rate() * float(def["sec"])))
+
+
+func ad_wait(def: Dictionary) -> float:
+	return float(_ad_ready.get(def["name"], 0.0))
+
+
+func can_advertise(i: int) -> bool:
+	var list := ad_methods()
+	if i < 0 or i >= list.size():
+		return false
+	return ad_wait(list[i]) <= 0.0 and coins >= ad_cost(list[i])
+
+
+## 宣伝を打つ（i は ad_methods() の番号）
+func advertise(i: int) -> bool:
+	if not can_advertise(i):
+		return false
+	var def: Dictionary = ad_methods()[i]
+	coins -= ad_cost(def)
+	fame = minf(Ads.MAX, fame + float(def["fame"]))
+	_ad_ready[def["name"]] = Ads.COOLDOWN
+	jot("%s。知名度が %d になった" % [def["line"], int(fame)])
+	save_game()
+	changed.emit()
+	return true
 
 
 # ---------------------------------------------------------------- 大繁盛
@@ -1519,6 +1576,7 @@ func _reset_generation() -> void:
 	gen_famous = []
 	bonds = {}
 	spouses = {}
+	fame *= 0.5   # 新しい代にも、宿の名前は半分くらい覚えられている
 	policy = ""
 	policy_changes = 0
 	dish = ""
@@ -1752,6 +1810,7 @@ func _load_generations(data: Dictionary) -> void:
 	if typeof(bd) == TYPE_DICTIONARY:
 		for k in bd:
 			bonds[str(k)] = clampf(float(bd[k]), 0.0, BOND_MAX)
+	fame = clampf(float(data.get("fame", 0.0)), 0.0, Ads.MAX)
 	policy = str(data.get("policy", ""))
 	if Policies.policy_def(policy).is_empty():
 		policy = ""
@@ -1992,6 +2051,8 @@ func next_step() -> Dictionary:
 		return {"text": "名物料理を決めましょう", "sub": "台所が広がりました。看板メニューを1つ選べます", "action": "policy", "button": "名物を選ぶ"}
 	if springs.size() >= 2 and blend == "" and coins >= blend_cost(springs.slice(0, 2)):
 		return {"text": "湯を混ぜてみましょう", "sub": "源泉を2つか3つ混ぜると、名前のついた湯ができるかも", "action": "spring", "button": "湯の帳面へ"}
+	if fame < 5.0 and staff.size() >= 3 and coins >= ad_cost(ad_methods()[0]) * 4:
+		return {"text": "宿を宣伝してみましょう", "sub": "%sで知名度を上げると、客がよく来ます" % ad_methods()[0]["name"], "action": "ads", "button": "宣伝へ"}
 	if expeditions.is_empty() and staff.size() >= 2:
 		for d in Quests.LIST:
 			if quest_unlocked(d):
@@ -2247,6 +2308,7 @@ const AUTO_KINDS := {
 	"bath": {"name": "湯船を増やす", "desc": "", "default": true},
 	"hire": {"name": "雇用所で雇う", "desc": "空きがあれば一番向いている人", "default": true},
 	"drill": {"name": "温泉を掘る", "desc": "", "default": true},
+	"ads": {"name": "宣伝する", "desc": "知名度が30より下がったら、安い宣伝を", "default": false},
 	"rest": {"name": "湯を休ませる", "desc": "勢いが7割5分まで落ちたら", "default": true},
 	"upgrade": {"name": "宿の改装・台所を広げる", "desc": "", "default": false},
 	"office": {"name": "雇用所のランクを上げる", "desc": "", "default": false},
@@ -2285,6 +2347,8 @@ func _run_auto() -> void:
 		hire(best)
 	if auto_on("drill") and can_start_drill():
 		start_drill()
+	if auto_on("ads") and fame < 30.0 and can_advertise(0) and ad_cost(ad_methods()[0]) <= coins * 0.25:
+		advertise(0)
 	if auto_on("rest") and not resting and vigor <= Blends.AUTO_REST_AT:
 		rest_spring()
 	if auto_on("upgrade"):
@@ -2551,6 +2615,7 @@ func save_game() -> void:
 		"rule_choices": _rule_choices,
 		"legends": legends,
 		"bonds": bonds,
+		"fame": fame,
 		"policy": policy,
 		"policy_changes": policy_changes,
 		"dish": dish,
@@ -2713,6 +2778,7 @@ func load_game() -> void:
 	if not found.is_empty():
 		offline_spring = found["name"]
 	offline_away = away
+	fame *= pow(0.5, away / Ads.HALF_LIFE)
 	if away >= 60.0:   # 留守の間に湯はひと休みする（損はしない。復活祭は起きない）
 		vigor = 1.0
 		_vigor_low = 1.0

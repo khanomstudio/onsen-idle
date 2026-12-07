@@ -156,6 +156,11 @@ var _quest_go: Button
 var _quest_log: Label
 var _profile_combat: Label
 var _journal_button: Button          # 宿の日誌（留守番日誌・土産話）
+var _ad_panel: Panel                 # 宣伝と知名度
+var _ad_button: Button
+var _ad_fame: Label
+var _ad_bar: ProgressBar
+var _ad_buttons: Array = []
 var _post_panel: Panel               # 施設への配置
 var _post_summary: Label
 var _post_rows: VBoxContainer
@@ -277,6 +282,12 @@ func _build_ui() -> void:
 	_auto_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_auto_button.pressed.connect(func(): _open_overlay(_auto_panel, not _auto_panel.visible))
 	coin_row.add_child(_auto_button)
+	_ad_button = Button.new()
+	_ad_button.add_theme_font_size_override("font_size", 12)
+	_ad_button.tooltip_text = "宣伝：時代に合わせた宣伝で知名度を上げる"
+	_ad_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_ad_button.pressed.connect(func(): _open_overlay(_ad_panel, not _ad_panel.visible))
+	coin_row.add_child(_ad_button)
 
 	_rate_label = Label.new()
 	left.add_child(_rate_label)
@@ -398,10 +409,11 @@ func _build_ui() -> void:
 	_build_spring_panel()
 	_build_policy_panel()
 	_build_post_panel()
+	_build_ad_panel()
 	_build_opening_panel()
 	_build_big_ui()
 	var theme := _make_theme()
-	for c in [_inn, _skill_panel, _equip_panel, _staff_skill_panel, _profile_panel, _office_panel, _rest_panel, _career_panel, _rating_panel, _era_panel, _quest_panel, _auto_panel, _journal_panel, _system_panel, _title_panel, _skin_panel, _spring_panel, _policy_panel, _post_panel, _open_panel, _bar, _big_ui, _event_panel]:
+	for c in [_inn, _skill_panel, _equip_panel, _staff_skill_panel, _profile_panel, _office_panel, _rest_panel, _career_panel, _rating_panel, _era_panel, _quest_panel, _auto_panel, _journal_panel, _system_panel, _title_panel, _skin_panel, _spring_panel, _policy_panel, _post_panel, _ad_panel, _open_panel, _bar, _big_ui, _event_panel]:
 		c.theme = theme
 
 	_notice_label = Label.new()
@@ -1397,7 +1409,7 @@ func _set_skills_open(open: bool) -> void:
 
 ## 宿パネルの上に重ねる画面（スキル・装備・評価）を1つだけ開く。open=false で閉じる
 func _open_overlay(panel: Panel, open: bool) -> void:
-	for p in [_skill_panel, _equip_panel, _rating_panel, _staff_skill_panel, _profile_panel, _office_panel, _rest_panel, _career_panel, _era_panel, _quest_panel, _auto_panel, _journal_panel, _system_panel, _title_panel, _skin_panel, _spring_panel, _policy_panel, _post_panel, _open_panel]:
+	for p in [_skill_panel, _equip_panel, _rating_panel, _staff_skill_panel, _profile_panel, _office_panel, _rest_panel, _career_panel, _era_panel, _quest_panel, _auto_panel, _journal_panel, _system_panel, _title_panel, _skin_panel, _spring_panel, _policy_panel, _post_panel, _ad_panel, _open_panel]:
 		p.visible = open and p == panel
 	# 画面を閉じたら、帳場を開いていたなら帳場へ、景色だったなら小さな帳場へ戻る
 	_inn.visible = not open and _desk_open
@@ -2353,6 +2365,7 @@ func _refresh() -> void:
 	_refresh_spring()
 	_refresh_policy()
 	_refresh_posts()
+	_refresh_ads()
 	_refresh_event()
 
 
@@ -2634,6 +2647,8 @@ func _refresh_bar() -> void:
 	var rumor := GameState.rumor_text()
 	if rumor != "":
 		info += "・噂「%s」" % rumor
+	if GameState.fame >= 1.0:
+		info += "・知名度%d" % int(GameState.fame)
 	_bar_info.text = info
 	var st := GameState.next_step()
 	_bar_step.text = st["text"]
@@ -2665,6 +2680,8 @@ func _do_step(action: String) -> void:
 			_open_overlay(_spring_panel, true)
 		"posts":
 			_open_overlay(_post_panel, true)
+		"ads":
+			_open_overlay(_ad_panel, true)
 		"policy":
 			_open_overlay(_policy_panel, true)
 
@@ -3113,6 +3130,82 @@ func _refresh_skins() -> void:
 	for key in _skin_buttons:
 		var parts: PackedStringArray = key.split("|")
 		_skin_buttons[key].set_pressed_no_signal(GameState.skin(parts[0]) == parts[1])
+
+
+# ---------------------------------------------------------------- 宣伝と知名度
+
+func _build_ad_panel() -> void:
+	_ad_panel = Panel.new()
+	_ad_panel.size = INN_SIZE
+	_ad_panel.add_theme_stylebox_override("panel", _panel_style(Color(0.27, 0.2, 0.22, 0.97)))
+	_ad_panel.visible = false
+	add_child(_ad_panel)
+
+	var box := VBoxContainer.new()
+	box.position = Vector2(14, 6)
+	box.size = INN_SIZE - Vector2(28, 12)
+	box.add_theme_constant_override("separation", 4)
+	_ad_panel.add_child(box)
+	var header := HBoxContainer.new()
+	box.add_child(header)
+	var title := Label.new()
+	title.text = "宣伝"
+	title.add_theme_font_size_override("font_size", 18)
+	header.add_child(title)
+	_ad_fame = Label.new()
+	_ad_fame.add_theme_font_size_override("font_size", 12)
+	_ad_fame.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	header.add_child(_ad_fame)
+	var back := Button.new()
+	back.text = "戻る"
+	back.pressed.connect(func(): _open_overlay(_ad_panel, false))
+	header.add_child(back)
+	_ad_bar = ProgressBar.new()
+	_ad_bar.custom_minimum_size = Vector2(0, 12)
+	_ad_bar.show_percentage = false
+	_ad_bar.max_value = GameState.Ads.MAX
+	var fill := StyleBoxFlat.new()
+	fill.bg_color = Color(0.95, 0.65, 0.4)
+	fill.set_corner_radius_all(3)
+	_ad_bar.add_theme_stylebox_override("fill", fill)
+	box.add_child(_ad_bar)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 6)
+	box.add_child(row)
+	for i in 3:
+		var b := Button.new()
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.custom_minimum_size = Vector2(0, 52)
+		b.add_theme_font_size_override("font_size", 12)
+		b.pressed.connect(func(): GameState.advertise(i))
+		row.add_child(b)
+		_ad_buttons.append(b)
+	var hint := Label.new()
+	hint.text = "知名度が高いほど客がよく来て（最大+50%）、名物客も来やすくなります。放っておくと30分で半分に下がり、代を譲ると半分残ります。宣伝のしかたは時代で変わります"
+	hint.add_theme_font_size_override("font_size", 11)
+	hint.autowrap_mode = TextServer.AUTOWRAP_ARBITRARY
+	hint.modulate = Color(1, 1, 1, 0.75)
+	box.add_child(hint)
+
+
+func _refresh_ads() -> void:
+	_ad_button.text = "宣伝 %d" % int(GameState.fame)
+	_ad_panel.position = _inn.position
+	if not _ad_panel.visible:
+		return
+	_ad_fame.text = "　知名度 %d / %d（客 +%d%%・名物客 ×%.2f）" % [int(GameState.fame), int(GameState.Ads.MAX), int(round(GameState.fame_visit() * 100.0)), GameState.fame_famous()]
+	_ad_bar.value = GameState.fame
+	var list := GameState.ad_methods()
+	for i in _ad_buttons.size():
+		var b: Button = _ad_buttons[i]
+		b.visible = i < list.size()
+		if not b.visible:
+			continue
+		var def: Dictionary = list[i]
+		var wait := GameState.ad_wait(def)
+		var tail := "あと%d秒" % ceili(wait) if wait > 0.0 else "%s 円" % _format(GameState.ad_cost(def))
+		b.text = "%s\n知名度 +%d\n%s" % [def["name"], int(def["fame"]), tail]
+		b.disabled = not GameState.can_advertise(i)
 
 
 # ---------------------------------------------------------------- 施設への配置
