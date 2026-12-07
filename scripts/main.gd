@@ -44,6 +44,25 @@ var _equip_list: VBoxContainer
 var _equip_target := -1                # 装備させる従業員の番号
 var _equip_portrait: TextureRect
 var _staff_skill_portrait: TextureRect
+var _profile_panel: Panel             # 能力・適性・特技の画面（従業員と、雇う前の候補）
+var _profile_portrait: TextureRect
+var _profile_header: Label
+var _profile_target := 0              # 0以上は従業員の番号。負なら雇用所の候補（-1 が1人目）
+var _profile_stat_fill: Dictionary = {}   # 能力名 → ColorRect（棒）
+var _profile_stat_text: Dictionary = {}   # 能力名 → Label（数値とランク）
+var _profile_role_buttons: Dictionary = {}   # 役割 → Button
+var _profile_talents: VBoxContainer
+var _profile_hint: Label
+var _profile_hire: Button
+var _profile_reroll: Button
+var _profile_skill: Button
+var _office_panel: Panel             # 雇用所
+var _office_header: Label
+var _office_cards: HBoxContainer
+var _office_hint: Label
+var _office_upgrade: Button
+var _office_reroll: Button
+var _office_shown := ""               # いま並べている候補（変わったら作り直す）
 var _event_panel: Panel
 var _event_label: Label
 var _event_picture: TextureRect
@@ -121,7 +140,7 @@ func _build_ui() -> void:
 	left.add_child(_upgrade_button)
 
 	_hire_button = Button.new()
-	_hire_button.pressed.connect(func(): GameState.hire())
+	_hire_button.pressed.connect(func(): _open_overlay(_office_panel, true))
 	left.add_child(_hire_button)
 
 	var drill_row := HBoxContainer.new()
@@ -174,9 +193,11 @@ func _build_ui() -> void:
 	_build_skill_panel()
 	_build_equip_panel()
 	_build_staff_skill_panel()
+	_build_profile_panel()
+	_build_office_panel()
 	_build_rating_panel()
 	var theme := _make_theme()
-	for c in [_inn, _skill_panel, _equip_panel, _staff_skill_panel, _rating_panel, _event_panel]:
+	for c in [_inn, _skill_panel, _equip_panel, _staff_skill_panel, _profile_panel, _office_panel, _rating_panel, _event_panel]:
 		c.theme = theme
 
 	_notice_label = Label.new()
@@ -345,6 +366,10 @@ func _build_staff_skill_panel() -> void:
 	_staff_skill_header.clip_text = true
 	_staff_skill_header.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	header.add_child(_staff_skill_header)
+	var stats := Button.new()
+	stats.text = "能力"
+	stats.pressed.connect(func(): _open_profile(_staff_skill_target))
+	header.add_child(stats)
 	var back := Button.new()
 	back.text = "戻る"
 	back.pressed.connect(func(): _open_staff_skills(-1))
@@ -403,7 +428,7 @@ func _refresh_staff_skills() -> void:
 	if _staff_skill_hover != "":
 		_staff_skill_header.text = _staff_skill_hover
 	else:
-		_staff_skill_header.text = "%s（%s・Lv%d）のスキル　技ポイント 残り %d" % [m["name"], m["role"], m["level"], GameState.StaffSkills.points_free(m)]
+		_staff_skill_header.text = "%s（%s・Lv%d）の技　残り %dポイント" % [m["name"], m["role"], m["level"], GameState.StaffSkills.points_free(m)]
 	for id in _staff_skill_buttons:
 		var def := GameState.StaffSkills.get_def(id)
 		var b: Button = _staff_skill_buttons[id]
@@ -415,13 +440,361 @@ func _refresh_staff_skills() -> void:
 			b.disabled = not GameState.staff_can_learn(_staff_skill_target, id)
 
 
+## 能力・適性・特技の画面。従業員の詳細と、雇う前の候補の両方で使う
+func _build_profile_panel() -> void:
+	_profile_panel = Panel.new()
+	_profile_panel.size = INN_SIZE
+	_profile_panel.add_theme_stylebox_override("panel", _panel_style(Color(0.24, 0.17, 0.14, 0.97)))
+	_profile_panel.visible = false
+	add_child(_profile_panel)
+
+	_profile_portrait = _make_portrait_frame(_profile_panel)
+	var box := VBoxContainer.new()
+	box.position = Vector2(164, 8)
+	box.size = INN_SIZE - Vector2(176, 16)
+	box.add_theme_constant_override("separation", 4)
+	_profile_panel.add_child(box)
+
+	var header := HBoxContainer.new()
+	box.add_child(header)
+	_profile_header = Label.new()
+	_profile_header.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_profile_header.clip_text = true
+	_profile_header.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	header.add_child(_profile_header)
+	_profile_hire = Button.new()
+	_profile_hire.pressed.connect(_on_profile_hire)
+	header.add_child(_profile_hire)
+	_profile_skill = Button.new()
+	_profile_skill.pressed.connect(func(): _open_staff_skills(_profile_target))
+	header.add_child(_profile_skill)
+	var back := Button.new()
+	back.text = "戻る"
+	back.pressed.connect(_profile_back)
+	header.add_child(back)
+
+	var body := HBoxContainer.new()
+	body.add_theme_constant_override("separation", 14)
+	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	box.add_child(body)
+
+	# 左：5つの能力
+	var stats := VBoxContainer.new()
+	stats.custom_minimum_size = Vector2(196, 0)
+	stats.add_theme_constant_override("separation", 2)
+	body.add_child(stats)
+	for s in GameState.StaffTraits.STATS:
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 6)
+		stats.add_child(row)
+		var name_label := Label.new()
+		name_label.text = s
+		name_label.custom_minimum_size = Vector2(34, 0)
+		name_label.add_theme_font_size_override("font_size", 13)
+		row.add_child(name_label)
+		var bar := ColorRect.new()
+		bar.color = Color(0, 0, 0, 0.35)
+		bar.custom_minimum_size = Vector2(100, 10)
+		bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		row.add_child(bar)
+		var fill := ColorRect.new()
+		fill.size = Vector2(0, 10)
+		bar.add_child(fill)
+		var value := Label.new()
+		value.add_theme_font_size_override("font_size", 13)
+		row.add_child(value)
+		_profile_stat_fill[s] = fill
+		_profile_stat_text[s] = value
+
+	# 右：適性と特技
+	var right := VBoxContainer.new()
+	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	right.add_theme_constant_override("separation", 3)
+	body.add_child(right)
+	var apt_title := Label.new()
+	apt_title.text = "役割の適性（押すと付け替え）"
+	apt_title.add_theme_font_size_override("font_size", 12)
+	apt_title.modulate = Color(1, 1, 1, 0.75)
+	right.add_child(apt_title)
+	var roles := HBoxContainer.new()
+	right.add_child(roles)
+	for role in GameState.ROLES:
+		var b := Button.new()
+		b.add_theme_font_size_override("font_size", 12)
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.pressed.connect(func(): _on_profile_role(role))
+		roles.add_child(b)
+		_profile_role_buttons[role] = b
+	var talent_title := Label.new()
+	talent_title.text = "特技"
+	talent_title.add_theme_font_size_override("font_size", 12)
+	talent_title.modulate = Color(1, 1, 1, 0.75)
+	right.add_child(talent_title)
+	_profile_talents = VBoxContainer.new()
+	_profile_talents.add_theme_constant_override("separation", 0)
+	right.add_child(_profile_talents)
+
+	_profile_hint = Label.new()
+	_profile_hint.add_theme_font_size_override("font_size", 12)
+	_profile_hint.modulate = Color(1, 1, 1, 0.7)
+	_profile_hint.clip_text = true
+	_profile_hint.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	box.add_child(_profile_hint)
+
+
+## 能力の画面を開く。index は従業員の番号、負なら雇用所の候補（-1 が1人目）
+func _open_profile(index: int) -> void:
+	_profile_target = index
+	var m := _profile_member()
+	if m.is_empty():
+		return
+	_profile_portrait.texture = load(_portrait_path(m))
+	for c in _profile_talents.get_children():
+		c.queue_free()
+	for id in m.get("talents", []):
+		var def := GameState.StaffTraits.talent_def(id)
+		var t := Label.new()
+		t.text = "%s：%s" % [def["name"], def["desc"]]
+		t.add_theme_font_size_override("font_size", 12)
+		t.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		t.custom_minimum_size = Vector2(250, 0)
+		_profile_talents.add_child(t)
+	_open_overlay(_profile_panel, true)
+
+
+## 戻る：候補なら雇用所へ、従業員なら宿の画面へ
+func _profile_back() -> void:
+	if _profile_target < 0:
+		_open_overlay(_office_panel, true)
+	else:
+		_open_overlay(_profile_panel, false)
+
+
+func _profile_member() -> Dictionary:
+	if _profile_target < 0:
+		var c := -_profile_target - 1
+		return GameState.candidates[c] if c < GameState.candidates.size() else {}
+	if _profile_target < GameState.staff.size():
+		return GameState.staff[_profile_target]
+	return {}
+
+
+func _on_profile_role(role: String) -> void:
+	if _profile_target < 0:
+		_profile_member()["role"] = role   # 雇う前なら、どの役割で雇うか選べる
+		_open_profile(_profile_target)
+	else:
+		GameState.staff_set_role(_profile_target, role)
+		_open_profile(_profile_target)
+
+
+func _on_profile_hire() -> void:
+	if GameState.hire(-_profile_target - 1):
+		_show_notice("%sを雇いました" % GameState.staff[GameState.staff.size() - 1]["name"])
+		_open_overlay(_office_panel, true)
+
+
+func _refresh_profile() -> void:
+	_profile_panel.position = _inn.position
+	if not _profile_panel.visible:
+		return
+	var m := _profile_member()
+	if m.is_empty():
+		_profile_back()
+		return
+	var traits = GameState.StaffTraits
+	var candidate := _profile_target < 0
+	if candidate:
+		_profile_header.text = "雇える人：%s（%s）" % [m["name"], m["trait"]]
+	else:
+		_profile_header.text = "%s（%s・Lv%d）" % [m["name"], m["trait"], m["level"]]
+	_profile_hire.visible = candidate
+	_profile_skill.visible = not candidate
+	if candidate:
+		var full := GameState.staff.size() >= GameState.max_staff()
+		_profile_hire.text = "満員" if full else "雇う %s円" % _format(GameState.hire_cost())
+		_profile_hire.disabled = not GameState.can_hire(-_profile_target - 1)
+	else:
+		var pts: int = GameState.StaffSkills.points_free(m)
+		_profile_skill.text = "技（%d）" % pts if pts > 0 else "技"
+	for s in traits.STATS:
+		var v: int = traits.stat(m, s)
+		var r: String = traits.rank(v)
+		var fill: ColorRect = _profile_stat_fill[s]
+		fill.size = Vector2(100.0 * v / traits.STAT_MAX, 10)
+		fill.color = _rank_color(r)
+		var label: Label = _profile_stat_text[s]
+		label.text = "%3d %s" % [v, r]
+		label.add_theme_color_override("font_color", _rank_color(r))
+	for role in _profile_role_buttons:
+		var b: Button = _profile_role_buttons[role]
+		var apt: float = traits.aptitude(m, role)
+		var mark := "● " if m["role"] == role else ""
+		b.text = "%s%s %s" % [mark, role, traits.rank(apt)]
+		b.tooltip_text = "適性 %d　働き ×%.2f" % [int(apt), traits.aptitude_multiplier(m, role)]
+		b.disabled = m["role"] == role
+	if candidate:
+		_profile_hint.text = "能力は名前ごとに得意なものがあり、レベルが上がると伸びます。役割は雇う前に選べます"
+	else:
+		_profile_hint.text = "役割を変えると技は覚え直し（使ったポイントは戻ります）。働き ×%.2f" % traits.aptitude_multiplier(m)
+
+
+## 雇用所：候補が並び、押すと能力の画面。ランクを上げると良い人が来る
+func _build_office_panel() -> void:
+	_office_panel = Panel.new()
+	_office_panel.size = INN_SIZE
+	_office_panel.add_theme_stylebox_override("panel", _panel_style(Color(0.2, 0.24, 0.2, 0.97)))
+	_office_panel.visible = false
+	add_child(_office_panel)
+
+	var box := VBoxContainer.new()
+	box.position = Vector2(12, 8)
+	box.size = INN_SIZE - Vector2(24, 16)
+	box.add_theme_constant_override("separation", 6)
+	_office_panel.add_child(box)
+
+	var header := HBoxContainer.new()
+	box.add_child(header)
+	_office_header = Label.new()
+	_office_header.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_office_header.clip_text = true
+	_office_header.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	header.add_child(_office_header)
+	_office_upgrade = Button.new()
+	_office_upgrade.pressed.connect(func(): GameState.upgrade_office())
+	header.add_child(_office_upgrade)
+	_office_reroll = Button.new()
+	_office_reroll.tooltip_text = "今いる人を帰して、新しい人を呼ぶ"
+	_office_reroll.pressed.connect(func(): GameState.reroll_candidates())
+	header.add_child(_office_reroll)
+	var back := Button.new()
+	back.text = "戻る"
+	back.pressed.connect(func(): _open_overlay(_office_panel, false))
+	header.add_child(back)
+
+	_office_cards = HBoxContainer.new()
+	_office_cards.add_theme_constant_override("separation", 8)
+	_office_cards.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	box.add_child(_office_cards)
+
+	_office_hint = Label.new()
+	_office_hint.add_theme_font_size_override("font_size", 12)
+	_office_hint.modulate = Color(1, 1, 1, 0.7)
+	_office_hint.clip_text = true
+	_office_hint.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	box.add_child(_office_hint)
+
+
+func _refresh_office() -> void:
+	_office_panel.position = _inn.position
+	if not _office_panel.visible:
+		return
+	var lv := GameState.office_level
+	var mins := ceili(GameState.office_refresh_left / 60.0)
+	_office_header.text = "雇用所 %s" % _star_text(lv)
+	if lv >= GameState.OFFICE_MAX:
+		_office_upgrade.text = "最高ランク"
+		_office_upgrade.disabled = true
+	else:
+		_office_upgrade.text = "ランクを上げる %s円" % _format(GameState.office_upgrade_cost())
+		_office_upgrade.disabled = not GameState.can_upgrade_office()
+	_office_reroll.text = "入れ替え %s円" % _format(GameState.reroll_cost())
+	_office_reroll.disabled = not GameState.can_reroll()
+	var o := GameState.office()
+	var hint := "%d分後に入れ替わり　並ぶ人数 %d人・能力 +%d・特技2つ %d%%" % [mins, o["slots"], o["stat_bonus"], int(o["two_talents"] * 100)]
+	if lv < GameState.OFFICE_MAX:
+		var n: Dictionary = GameState.OFFICE[lv]
+		hint += "　→ 次：%d人・+%d・%d%%" % [n["slots"], n["stat_bonus"], int(n["two_talents"] * 100)]
+	if GameState.staff.size() >= GameState.max_staff():
+		hint = "満員です（湯船を増やすと雇える）　" + hint
+	_office_hint.text = hint
+
+	# 候補が変わったときだけカードを作り直す
+	var key := ""
+	for c in GameState.candidates:
+		key += "%s/%s/%s;" % [c["name"], c["role"], c["talents"]]
+	if key == _office_shown:
+		return
+	_office_shown = key
+	for c in _office_cards.get_children():
+		c.queue_free()
+	if GameState.candidates.is_empty():
+		var none := Label.new()
+		none.text = "いまは誰も来ていません。入れ替わりを待つか、新しい人を呼んでください"
+		_office_cards.add_child(none)
+	for i in GameState.candidates.size():
+		_office_cards.add_child(_make_candidate_card(GameState.candidates[i], i))
+
+
+## 雇用所に並ぶ1人ぶんのカード
+func _make_candidate_card(m: Dictionary, i: int) -> Button:
+	var traits = GameState.StaffTraits
+	var card := Button.new()
+	card.custom_minimum_size = Vector2(148, 0)
+	card.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	card.tooltip_text = "押すと詳しい能力"
+	card.pressed.connect(func(): _open_profile(-i - 1))
+	var col := VBoxContainer.new()
+	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	col.position = Vector2(6, 4)
+	col.size = Vector2(136, 130)
+	col.add_theme_constant_override("separation", 0)
+	card.add_child(col)
+	var top := HBoxContainer.new()
+	top.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	col.add_child(top)
+	var face := TextureRect.new()
+	face.texture = _face_texture(m)
+	face.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	face.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	face.custom_minimum_size = Vector2(44, 44)
+	face.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	top.add_child(face)
+	var who := Label.new()
+	who.text = "%s\n%s %s" % [m["name"], m["role"], traits.rank(traits.aptitude(m, m["role"]))]
+	who.add_theme_font_size_override("font_size", 13)
+	who.add_theme_color_override("font_color", Color(0.25, 0.17, 0.12))
+	top.add_child(who)
+	# 能力は高い順に3つ
+	var order: Array = traits.STATS.duplicate()
+	order.sort_custom(func(a, b): return traits.stat(m, a) > traits.stat(m, b))
+	var line := ""
+	for k in 3:
+		line += "%s%s " % [order[k], traits.rank(traits.stat(m, order[k]))]
+	var stats := Label.new()
+	stats.text = line
+	stats.add_theme_font_size_override("font_size", 12)
+	stats.add_theme_color_override("font_color", Color(0.25, 0.17, 0.12))
+	col.add_child(stats)
+	for name_ in traits.talent_names(m):
+		var t := Label.new()
+		t.text = "★" + name_
+		t.add_theme_font_size_override("font_size", 12)
+		t.add_theme_color_override("font_color", Color(0.62, 0.3, 0.12))
+		col.add_child(t)
+	return card
+
+
+func _rank_color(r: String) -> Color:
+	match r:
+		"S":
+			return Color(1.0, 0.82, 0.3)
+		"A":
+			return Color(0.6, 0.9, 0.55)
+		"B":
+			return Color(0.95, 0.9, 0.8)
+		"C":
+			return Color(0.75, 0.72, 0.68)
+	return Color(0.6, 0.55, 0.52)
+
+
 func _set_skills_open(open: bool) -> void:
 	_open_overlay(_skill_panel, open)
 
 
 ## 宿パネルの上に重ねる画面（スキル・装備・評価）を1つだけ開く。open=false で閉じる
 func _open_overlay(panel: Panel, open: bool) -> void:
-	for p in [_skill_panel, _equip_panel, _rating_panel, _staff_skill_panel]:
+	for p in [_skill_panel, _equip_panel, _rating_panel, _staff_skill_panel, _profile_panel, _office_panel]:
 		p.visible = open and p == panel
 	_inn.visible = not open
 	_refresh()
@@ -628,17 +1001,19 @@ func _refresh() -> void:
 	_upgrade_button.disabled = GameState.coins < cost
 
 	if GameState.staff.size() >= GameState.max_staff():
-		_hire_button.text = "満員（湯船を増やすと雇える）"
-		_hire_button.disabled = true
+		_hire_button.text = "雇用所（満員）"
+		_hire_button.disabled = false
 	else:
-		_hire_button.text = "従業員を雇う（%s 円）" % _format(GameState.hire_cost())
-		_hire_button.disabled = not GameState.can_hire()
+		_hire_button.text = "雇用所（%d人来ています）" % GameState.candidates.size()
+		_hire_button.disabled = false
 
 	_refresh_baths()
 	_refresh_staff()
 	_refresh_skills()
 	_refresh_rating()
 	_refresh_staff_skills()
+	_refresh_profile()
+	_refresh_office()
 	_refresh_event()
 
 
@@ -683,9 +1058,9 @@ func _refresh_event() -> void:
 	if kind == "animal":
 		var need := int(def.get("need_staff", 0))
 		_chase_button.disabled = not Events.can_chase()
-		_chase_button.tooltip_text = "従業員が%d人以上いると追い払える" % need if need > 0 else ""
+		_chase_button.tooltip_text = "従業員が%d人以上（「怪力」の人なら1人）いると追い払える" % need if need > 0 else ""
 		var id: String = Events.active["id"]
-		_feed_button.text = "餌をあげる %d/%d（%s 円）" % [int(Events.tame.get(id, 0)), Events.TAME_GOAL, _format(Events.feed_cost())]
+		_feed_button.text = "餌をあげる %d/%d（%s 円）" % [int(Events.tame.get(id, 0)), Events.tame_goal(), _format(Events.feed_cost())]
 		_feed_button.disabled = not Events.can_feed()
 
 
@@ -741,13 +1116,20 @@ func _refresh_staff() -> void:
 		face.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 		face.custom_minimum_size = Vector2(22, 22)
 		row.add_child(face)
-		var text := Label.new()
+		var index := _staff_list.get_child_count()
+		var text := Button.new()   # 押すと能力の画面
+		text.flat = true
+		text.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		text.add_theme_font_size_override("font_size", 13)
+		text.add_theme_color_override("font_color", Color(0.97, 0.93, 0.85))
+		text.add_theme_color_override("font_hover_color", Color(1.0, 0.85, 0.5))
+		text.add_theme_color_override("font_pressed_color", Color(1.0, 0.85, 0.5))
 		text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		text.clip_text = true
 		text.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		text.tooltip_text = "能力・適性・特技を見る"
+		text.pressed.connect(func(): _open_profile(index))
 		row.add_child(text)
-		var index := _staff_list.get_child_count()
 		var skill := Button.new()
 		skill.add_theme_font_size_override("font_size", 11)
 		skill.tooltip_text = "この従業員のスキル"
@@ -773,8 +1155,14 @@ func _refresh_staff() -> void:
 		var it: String = m.get("item", "")
 		gear.text = GameState.Items.get_def(it)["name"] if it != "" else "装備"
 		gear.tooltip_text = GameState.Items.get_def(it)["desc"] if it != "" else "アイテムを装備する"
-		var row: Label = _staff_list.get_child(i).get_child(1)
-		row.text = "%s　%s・%s　Lv%d（%d%%）" % [m["name"], m["role"], m["trait"], m["level"], progress]
+		var face: TextureRect = _staff_list.get_child(i).get_child(0)
+		var look := "%s/%s" % [m["name"], m["role"]]
+		if face.get_meta("look", "") != look:   # 役割が変わると服が変わる
+			face.set_meta("look", look)
+			face.texture = _face_texture(m)
+		var row: Button = _staff_list.get_child(i).get_child(1)
+		var apt: String = GameState.StaffTraits.rank(GameState.StaffTraits.aptitude(m, m["role"]))
+		row.text = "%s　%s%s　Lv%d（%d%%）" % [m["name"], m["role"], apt, m["level"], progress]
 
 
 func _on_staff_leveled(member: Dictionary) -> void:
