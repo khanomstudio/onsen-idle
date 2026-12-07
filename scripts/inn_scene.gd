@@ -4,7 +4,7 @@ extends Node2D
 ## 景色の客をクリックすると「あいさつ」：1人1回、少しお金がもらえる。
 ## main.gd が位置（右下の角）を決めて place() を呼ぶ。
 
-signal clicked(what: String)   # "office" / "inn" / "shop" / "pool"
+signal clicked(what: String)   # "office" / "inn" / "shop" / "pool" / "pets"
 
 const SCALE := 3.0
 const WIDTH := 620.0          # この景色の横幅（拡大後のpx）
@@ -49,6 +49,8 @@ var _guests: Array[Sprite2D] = []
 var _event_animal: Sprite2D
 var _drill: Sprite2D
 var _tamed: Dictionary = {}   # 動物id → Sprite2D
+var _pets: Dictionary = {}    # 飼っている子の species → Sprite2D（宿の前をうろうろする）
+var _stray: Sprite2D          # 軒下で待っている迷い子
 var _paid_wait: Dictionary = {}     # 施設 → 次に「+○円」を出せるまでの秒数（たくさん出すぎないように）
 var _paid_sum: Dictionary = {}      # 施設 → まだ出していない支払いの合計
 const PAID_EVERY := 0.8
@@ -183,6 +185,21 @@ func _unhandled_input(event: InputEvent) -> void:
 			_float_text("+%s円" % _short(amount), g.position + Vector2(0, -40), Color(1.0, 0.8, 0.25), 14)
 			get_viewport().set_input_as_handled()
 			return
+	# ペットをなでる（なでられないときは名前を呼ぶだけ）
+	for i in GameState.pets.size():
+		var sp: Sprite2D = _pets.get(GameState.pets[i]["species"])
+		if sp and _rect(sp).has_point(p):
+			if GameState.pet_pet(i):
+				Sfx.play("pop", -6.0)
+				_float_text("♥", sp.position + Vector2(4, -18), Color(1.0, 0.55, 0.65), 16)
+			else:
+				_say(sp, GameState.pets[i]["name"])
+			get_viewport().set_input_as_handled()
+			return
+	if _stray and _stray.visible and _rect(_stray).has_point(p):
+		clicked.emit("pets")
+		get_viewport().set_input_as_handled()
+		return
 	for pair in [[_office, "office"], [_inn, "inn"], [_shop, "shop"], [_pool, "pool"]]:
 		if _rect(pair[0]).has_point(p):
 			clicked.emit(pair[1])
@@ -200,6 +217,16 @@ func _update_hover() -> void:
 			text = "あいさつ"
 			at = g.position + Vector2(-10, -20)
 			break
+	if text == "":
+		for pet in GameState.pets:
+			var sp: Sprite2D = _pets.get(pet["species"])
+			if sp and _rect(sp).has_point(p):
+				text = "%s（なでる）" % pet["name"] if float(pet["pet_wait"]) <= 0.0 else str(pet["name"])
+				at = sp.position + Vector2(-10, -20)
+				break
+	if text == "" and _stray and _stray.visible and _rect(_stray).has_point(p):
+		text = "迷い子（迎える？）"
+		at = _stray.position + Vector2(-10, -20)
 	if text == "":
 		for pair in [[_office, "office"], [_inn, "inn"], [_shop, "shop"], [_pool, "pool"]]:
 			if _rect(pair[0]).has_point(p):
@@ -270,6 +297,7 @@ func _sync() -> void:
 	_sync_staff()
 	_sync_equipment()
 	_drill.visible = GameState.drilling or not GameState.springs.is_empty()
+	_sync_pets()
 
 
 ## のれんと湯船の見た目（お土産屋で選ぶ）
@@ -390,7 +418,10 @@ func _sync_event() -> void:
 
 func _sync_tamed() -> void:
 	for id in ["monkey", "boar", "tanuki"]:
-		if Events.is_tamed(id) and not _tamed.has(id):
+		if _tamed.has(id) and GameState.has_pet(id):   # 飼うことにした子は、ペットとして歩く
+			_tamed[id].queue_free()
+			_tamed.erase(id)
+		if Events.is_tamed(id) and not _tamed.has(id) and not GameState.has_pet(id):
 			var sp := _sprite(id)
 			var h := sp.texture.get_height() * SCALE
 			if id == "monkey":
@@ -399,6 +430,68 @@ func _sync_tamed() -> void:
 				sp.position = Vector2(_left + 4 + 40 * _tamed.size(), _ground - h)
 			add_child(sp)
 			_tamed[id] = sp
+
+
+## 飼っている子を出す・しまう。軒下の迷い子は宿の入口に座らせる
+func _sync_pets() -> void:
+	_sync_tamed()
+	for id in _pets.keys():
+		if not GameState.has_pet(id):
+			var tw = _pets[id].get_meta("tween", null)
+			if tw is Tween:
+				tw.kill()
+			_pets[id].queue_free()
+			_pets.erase(id)
+	for pet in GameState.pets:
+		var id: String = pet["species"]
+		if _pets.has(id):
+			_pets[id].position.y = _ground - _size(_pets[id]).y   # 景色の位置が変わったとき
+			continue
+		var sp := _sprite(GameState.Pets.get_def(id)["sprite"])
+		sp.position = Vector2(_pet_x(), _ground - _size(sp).y)
+		add_child(sp)
+		_pets[id] = sp
+		_pet_wander(sp)
+	var want := GameState.stray
+	if want == "":
+		if _stray:
+			_stray.visible = false
+		return
+	var tex: String = GameState.Pets.get_def(want)["sprite"]
+	if _stray == null or _stray.get_meta("species", "") != want:
+		if _stray:
+			_stray.queue_free()
+		_stray = _sprite(tex)
+		_stray.set_meta("species", want)
+		add_child(_stray)
+	_stray.visible = true
+	_stray.position = Vector2(_inn.position.x + _size(_inn).x * 0.45, _ground - _size(_stray).y)
+
+
+## ペットがうろうろする横位置：雇用所から宿の前まで
+func _pet_x() -> float:
+	return lerpf(_left + 10.0, _inn.position.x + _size(_inn).x * 0.9, _rng.randf())
+
+
+func _pet_wander(sp: Sprite2D) -> void:
+	if not is_instance_valid(sp):
+		return
+	var from := sp.position.x
+	var to := _pet_x()
+	var tw := create_tween()
+	sp.set_meta("tween", tw)
+	tw.tween_callback(func(): sp.flip_h = to > from)   # 絵は左向き
+	tw.tween_method(func(x): _pet_step(sp, x), from, to, maxf(0.1, absf(to - from) / 28.0))
+	tw.tween_callback(func(): sp.offset.y = 0.0)
+	tw.tween_interval(_rng.randf_range(2.0, 7.0))
+	tw.tween_callback(func(): _pet_wander(sp))
+
+
+func _pet_step(sp: Sprite2D, x: float) -> void:
+	if not is_instance_valid(sp):
+		return
+	sp.position.x = x
+	sp.offset.y = -1.0 if posmod(int(x / 6.0), 2) == 0 else 0.0
 
 
 # ---------------------------------------------------------------- 動き
