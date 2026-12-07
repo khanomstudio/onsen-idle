@@ -9,6 +9,7 @@
   1. 明るくて色みの少ない画素を「紙」とし、外周からつながる紙を背景にする
   2. 残った部分のうち、絵の真ん中（体）とつながる一番大きなかたまりだけを残す（離れた飛び散りは消える）
 - 余白を切り、高さ HEIGHT px に縮めて PNG で保存する。元の大きな絵はリポジトリに入れない。
+- 背景透過の PNG（透明の部分がある絵）は切り抜かず、余白を切って縮めるだけ。--white などは効かない。
 """
 import argparse
 from pathlib import Path
@@ -26,7 +27,10 @@ STRICT_MIN = 236      # 白に近い紙だけ（白髪・白い前掛けを消�
 STRICT_SAT = 22
 REACH = 7            # 体からこの距離（px、元の絵で）までは、白に近くない所を体に戻す
 CUT_R = 3             # 体と飛び散りの細いつながりを切る太さ（px、元の絵で）
+PURE_CUT = False      # --white --gaps のとき True
 EDGE = 4              # 境目を半透明にする幅（px、元の絵で）
+ALPHA_DUST = 8        # 背景透過の絵：これより薄い所は消す（切り抜きの残りのちり）
+ALPHA_SOLID = 250     # 背景透過の絵：これより濃い所は不透明にする（切り抜き道具が 254 にしていることがある）
 IMPORT = """[remap]
 
 importer="texture"
@@ -81,6 +85,9 @@ def cut(im: Image.Image) -> Image.Image:
     opad = np.ones((h + 2, w + 2), bool)
     opad[1:-1, 1:-1] = ~closed
     inside = ~_flood(opad, (0, 0))[1:-1, 1:-1]
+    if PURE_CUT:   # まっ白な背景の絵：腕と体のすきまなど、ふさいで入った「まっ白な紙」は抜き直す
+        pure = (lo >= 254) & (sat <= 2)
+        inside = inside & ~(pure & ~body)
     body = body | inside
     a = body.astype(np.float32)
     # 境目：少しだけ内側をぼかして、白っぽい画素ほど透かす
@@ -97,6 +104,17 @@ def cut(im: Image.Image) -> Image.Image:
     return res.crop(box) if box else res
 
 
+def from_alpha(im: Image.Image) -> Image.Image:
+    """背景透過で作った絵：切り抜きはせず、ほぼ透明のちりを消し、ほぼ不透明を不透明にして余白を切る"""
+    rgba = np.asarray(im.convert("RGBA")).copy()
+    a = rgba[..., 3]
+    a[a < ALPHA_DUST] = 0
+    a[a >= ALPHA_SOLID] = 255
+    res = Image.fromarray(rgba, "RGBA")
+    box = res.getchannel("A").point(lambda v: 255 if v > 8 else 0).getbbox()
+    return res.crop(box) if box else res
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("src")
@@ -104,11 +122,18 @@ def main():
     ap.add_argument("--check", action="store_true", help="暗い地に置いた確認用の絵も /tmp に出す")
     ap.add_argument("--white", action="store_true",
                     help="背景がまっ白な絵用：紙とみなす白をきびしくする（白髪や色白の顔が消えるとき）")
+    ap.add_argument("--gaps", action="store_true",
+                    help="--white といっしょに：腕と体のすきまに残った白い紙を抜く（白髪のてっぺんが欠けるときは付けない）")
     args = ap.parse_args()
     if args.white:
-        global PAPER_MIN, PAPER_SAT, STRICT_MIN, STRICT_SAT, CLOSE_R
+        global PAPER_MIN, PAPER_SAT, STRICT_MIN, STRICT_SAT, CLOSE_R, PURE_CUT
         PAPER_MIN, PAPER_SAT, STRICT_MIN, STRICT_SAT, CLOSE_R = 253, 4, 254, 3, 16
-    im = cut(Image.open(args.src))
+        PURE_CUT = args.gaps
+    src = Image.open(args.src)
+    if src.mode in ("RGBA", "LA") or "transparency" in src.info:
+        im = from_alpha(src)   # 背景透過の絵は切り抜かない
+    else:
+        im = cut(src)
     s = HEIGHT / im.height
     im = im.resize((max(1, round(im.width * s)), HEIGHT), Image.LANCZOS)
     OUT.mkdir(parents=True, exist_ok=True)
