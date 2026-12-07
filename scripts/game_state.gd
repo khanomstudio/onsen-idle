@@ -165,6 +165,9 @@ var _quiet_items := false
 var _quest_time := 0.0              # いま片づけている遠征が帰ってきた時刻           # 遠征のおみやげは土産話に書くので、アイテムの行は書かない       # 前回からの留守の秒数（起動時）
 var quest_log: Array = []           # 最近の遠征の結果（新しい順、最大 QUEST_LOG_MAX）
 var history: Array = []
+var gen_log: Array = []             # この代の主な出来事（日誌の珍しい出来事、古い順、最大 GEN_LOG_MAX）。代を譲ると年表に残る
+var gen_started: float = 0.0        # この代が始まった時刻（unix秒）
+const GEN_LOG_MAX := 40
 var auto_mode: bool = false         # オート（おまかせ）全体のオン／オフ
 var auto: Dictionary = {}           # オートで任せること → オンか（AUTO_KINDS）
 var _auto_tick := 0.0
@@ -2298,6 +2301,52 @@ func rule_count(id: String) -> int:
 	return house_rules.filter(func(r): return r.get("id", "") == id).size()
 
 
+## この代の主な出来事（日誌の珍しい出来事から、手紙をのぞいて最大 n 個。1行は短く）
+func gen_highlights(n: int) -> Array:
+	var out := []
+	for t in gen_log:
+		var s := str(t)
+		if s.begins_with("✉"):
+			continue
+		out.append(s.split("。")[0].left(48))
+	# 多すぎるときは、はじめ・なか・おわりから均等に拾う
+	if out.size() <= n:
+		return out
+	var pick := []
+	for i in n:
+		pick.append(out[int(round(float(i) * float(out.size() - 1) / float(n - 1)))])
+	return pick
+
+
+## 代を譲るときに見せる「この代の歴史」の行
+func generation_story() -> Array:
+	var f := all_feats()
+	var lines := []
+	var mins := int((Time.get_unix_time_from_system() - gen_started) / 60.0) if gen_started > 0.0 else 0
+	lines.append("%s「%s」　%s" % [era()["name"], era()["title"], ("%d時間%d分つづいた" % [mins / 60, mins % 60]) if mins >= 60 else ("%d分つづいた" % mins) if mins > 0 else ""])
+	lines.append("宿は★%d、源泉%dつ、湯船%dつ。この代で%s円を稼いだ" % [stars(), springs.size(), baths, _short_yen(total_earned)])
+	lines.append("客を%d組もてなし、動物を%d回追い払い、%d人を雇った" % [int(f.get("welcomed", 0)), int(f.get("chased", 0)), int(f.get("hires", 0))])
+	var met := []
+	for id in gen_famous:
+		var g := Famous.get_def(str(id))
+		if not g.is_empty() and not met.has(g["name"]):
+			met.append(g["name"])
+	if not met.is_empty():
+		lines.append("名物客：" + "、".join(met))
+	var sh := []
+	for d in Maboroshi.SHARDS:
+		if int(shards.get(d["id"], 0)) == generation:
+			sh.append(d["name"])
+	if not sh.is_empty():
+		lines.append("幻の湯のかけら：" + "、".join(sh))
+	var hl := gen_highlights(6)
+	if not hl.is_empty():
+		lines.append("おもな出来事：")
+		for t in hl:
+			lines.append("　・" + t)
+	return lines
+
+
 ## 時代の目標の進み具合 [{label, have, need, done}]
 func era_progress() -> Array:
 	var g: Dictionary = era()["goal"]
@@ -2423,6 +2472,7 @@ func succeed(rule_id: String, legend_indices: Array = []) -> bool:
 	history.append({
 		"generation": generation, "era": era()["name"], "earned": total_earned,
 		"stars": stars(), "springs": springs.size(), "legends": names, "rule": rule_id,
+		"events": gen_highlights(4),
 	})
 	var letters := _make_letters()
 	generation = mini(generation + 1, Eras.ERAS.size())
@@ -2438,6 +2488,8 @@ func succeed(rule_id: String, legend_indices: Array = []) -> bool:
 
 ## 新しい代の始まり。代を越えて残るもの（家訓・伝説・記録）以外は最初から
 func _reset_generation() -> void:
+	gen_log = []
+	gen_started = Time.get_unix_time_from_system()
 	coins = 0.0
 	total_earned = 0.0
 	_last_rep = 0
@@ -2807,6 +2859,10 @@ func _load_generations(data: Dictionary) -> void:
 	gen_famous = []
 	for id in data.get("gen_famous", []):
 		gen_famous.append(str(id))
+	gen_log = []
+	for t in data.get("gen_log", []):
+		gen_log.append(str(t))
+	gen_started = float(data.get("gen_started", Time.get_unix_time_from_system()))
 	history = []
 	for h in data.get("history", []):
 		if typeof(h) == TYPE_DICTIONARY:
@@ -3139,6 +3195,10 @@ func _jot_level(m: Dictionary) -> void:
 func jot(text: String, rare: bool = false, when: float = -1.0) -> void:
 	var e := {"t": when if when > 0.0 else Time.get_unix_time_from_system(), "text": text, "rare": rare}
 	journal.push_front(e)
+	if rare:   # 珍しい出来事は、この代の歴史にもなる
+		gen_log.append(text)
+		if gen_log.size() > GEN_LOG_MAX:
+			gen_log.pop_front()
 	if journal.size() > JOURNAL_MAX:
 		journal.resize(JOURNAL_MAX)
 	journal_unread += 1
@@ -3606,6 +3666,8 @@ func save_game() -> void:
 		"keepsakes": keepsakes,
 		"gen_famous": gen_famous,
 		"history": history,
+		"gen_log": gen_log,
+		"gen_started": gen_started,
 		"expeditions": expeditions,
 		"auto_mode": auto_mode,
 		"auto": auto,
@@ -3633,6 +3695,8 @@ func new_game() -> void:
 	house_rules = []
 	legends = []
 	history = []
+	gen_log = []
+	gen_started = Time.get_unix_time_from_system()
 	guestbook = {}
 	keepsakes = []
 	skins = Skins.defaults()

@@ -154,6 +154,8 @@ var _era_tab_hist: Button
 var _era_page_era: VBoxContainer     # 時代の目標と、伝説・代を譲る
 var _era_page_rule: VBoxContainer    # 家訓を選ぶ（代を譲るとき）
 var _era_page_hist: VBoxContainer    # 年表（代々の家訓と記録）
+var _era_page_story: VBoxContainer   # この代の歴史（代を譲る前に見せる）
+var _story_label: Label
 var _era_desc: Label
 var _era_rows: Array = []            # [{bar, label}]（★・源泉・稼いだ額）
 var _era_legend_row: HBoxContainer   # 伝説にする従業員を選ぶ
@@ -1717,8 +1719,39 @@ func _build_era_panel() -> void:
 	_era_note.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	bottom.add_child(_era_note)
 	_era_succeed = Button.new()
-	_era_succeed.pressed.connect(func(): _set_era_page(_era_page_rule))
+	_era_succeed.pressed.connect(func(): _set_era_page(_era_page_story))
 	bottom.add_child(_era_succeed)
+
+	# --- この代の歴史のページ（代を譲るとき、家訓を選ぶ前に） ---
+	_era_page_story = VBoxContainer.new()
+	_era_page_story.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_era_page_story.add_theme_constant_override("separation", 4)
+	box.add_child(_era_page_story)
+	var ss := ScrollContainer.new()
+	ss.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	ss.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_era_page_story.add_child(ss)
+	_story_label = Label.new()
+	_story_label.add_theme_font_size_override("font_size", 12)
+	_story_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_story_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	ss.add_child(_story_label)
+	var sb := HBoxContainer.new()
+	_era_page_story.add_child(sb)
+	var snote := Label.new()
+	snote.text = "この代の歴史は年表に残ります。次の代に何を残しますか"
+	snote.add_theme_font_size_override("font_size", 12)
+	snote.modulate = Color(1, 1, 1, 0.7)
+	snote.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sb.add_child(snote)
+	var sback := Button.new()
+	sback.text = "やめる"
+	sback.pressed.connect(func(): _set_era_page(_era_page_era))
+	sb.add_child(sback)
+	var snext := Button.new()
+	snext.text = "残す家訓を選ぶ"
+	snext.pressed.connect(func(): _set_era_page(_era_page_rule))
+	sb.add_child(snext)
 
 	# --- 家訓を選ぶページ（代を譲るとき） ---
 	_era_page_rule = VBoxContainer.new()
@@ -1767,9 +1800,9 @@ func _build_era_panel() -> void:
 
 
 func _set_era_page(page: VBoxContainer) -> void:
-	if page == _era_page_rule and not GameState.era_goal_met():
+	if (page == _era_page_rule or page == _era_page_story) and not GameState.era_goal_met():
 		page = _era_page_era
-	for p in [_era_page_era, _era_page_rule, _era_page_hist]:
+	for p in [_era_page_era, _era_page_story, _era_page_rule, _era_page_hist]:
 		p.visible = p == page
 	_era_tab_era.button_pressed = page != _era_page_hist
 	_era_tab_hist.button_pressed = page == _era_page_hist
@@ -1883,9 +1916,12 @@ func _refresh_era() -> void:
 		if GameState.is_last_era():
 			next_name = "もう一度「%s」" % era["name"]
 		_era_succeed.disabled = not met
-		_era_succeed.text = "代を譲る → %s（家訓を選ぶ）" % next_name
+		_era_succeed.text = "代を譲る → %s（この代の歴史を見る）" % next_name
 		var legends: Array = GameState.legends.map(func(l): return l["name"])
 		_era_note.text = "伝説：%s　（伝説は弟子を残す。♥夫婦なら2人の子）" % ("、".join(legends) if not legends.is_empty() else "まだいない")
+	elif _era_page_story.visible:
+		var title := "%s「%s」の歴史" % [_gen_name(GameState.generation), GameState.display_inn_name()]
+		_story_label.text = title + "\n" + "\n".join(GameState.generation_story())
 	elif _era_page_rule.visible:
 		var choices := GameState.rule_choices()
 		var key := str(choices) + str(GameState.house_rules.size())
@@ -1921,6 +1957,8 @@ func _history_text() -> String:
 			_gen_name(int(h["generation"])), h.get("era", ""), _format(float(h.get("earned", 0))),
 			int(h.get("stars", 0)), int(h.get("springs", 0)), rule.get("name", "―"),
 			"　伝説：" + "、".join(legends) if not legends.is_empty() else ""])
+		for ev in h.get("events", []):
+			lines.append("　・" + str(ev))
 	lines.append("%s・%s（いま）" % [_gen_name(GameState.generation), GameState.era()["name"]])
 	# 泉質図鑑（代を越えて残る）
 	var sps := []
