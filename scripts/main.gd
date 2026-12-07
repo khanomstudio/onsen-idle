@@ -2675,6 +2675,9 @@ func _on_scene_clicked(what: String) -> void:
 # 帯の「帳場 ▲」か、景色の宿（のれん）を押すと、窓が右下に広がる。
 # 上に景色を拡大して出し、下に従業員カード・帳場のパネル・女将の「次にやること」を並べる。
 
+const WC_BACKGROUND := "res://art/scene_wc/background.png"
+
+
 func _build_big_bg() -> void:
 	_big_bg = Control.new()
 	_big_bg.visible = false
@@ -2700,6 +2703,11 @@ func _build_big_bg() -> void:
 	sky.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	sky.stretch_mode = TextureRect.STRETCH_SCALE
 	_big_bg.add_child(sky)
+	# 水彩の背景（tools/prepare_scene.py background）があれば、空の代わりに敷く
+	if ResourceLoader.exists(WC_BACKGROUND):
+		sky.texture = load(WC_BACKGROUND)
+		sky.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+		sky.set_meta("wc", true)
 	var hills := ColorRect.new()
 	hills.name = "Ground"
 	hills.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -2775,8 +2783,10 @@ func _layout_big() -> void:
 	var ground: ColorRect = _big_bg.get_node("Ground")
 	ground.position = Vector2(scene_rect.position.x, scene_rect.end.y - 18)
 	ground.size = Vector2(scene_rect.size.x, 18)
+	ground.visible = not sky.has_meta("wc")   # 水彩の背景には地面が描いてある
+	sky.clip_contents = true
 	# 景色：帯のときの座標のまま、拡大して真ん中に置く
-	var s := minf((scene_rect.size.x - 20) / _scene.WIDTH, (scene_rect.size.y - 30) / 130.0)
+	var s := minf((scene_rect.size.x - 20) / _scene.WIDTH, (scene_rect.size.y - 30) / (175.0 if sky.has_meta("wc") else 130.0))
 	_scene.scale = Vector2(s, s)
 	var left: float = _scene._left
 	var ground_y: float = _scene._ground

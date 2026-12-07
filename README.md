@@ -48,6 +48,17 @@
 `art/placeholder/` の絵は、本番の絵ができるまでのつなぎ。`python tools/make_placeholder_sprites.py` で作り直せる。
 宿パネルの左に、宿・湯船・湯気・従業員・客・動物が並ぶ。歩くときは横向き、立ち止まると正面を向く。客は湯船の数と宿の★に合わせてどんどん来て（最大10人）、湯船につかって肩から上だけ見えたり、ぶらぶら景色を眺めたり、2〜3人連れで来たりする。客や従業員はときどき「いい湯〜」などとひと言しゃべる。
 
+## 水彩の景色
+
+`art/scene_wc/` に絵があると、景色の建物・湯船・のれんと、大きな画面の背景が水彩に替わる（ないものは仮のドット絵のまま）。
+白い紙の背景の絵は `tools/prepare_scene.py` で透過PNGにする（外周につながる白だけを消すので、障子や提灯の明かりは残る）。
+- `python3 tools/prepare_scene.py building 建物2棟.webp inn shop`：1枚に並んだ建物を左から切り分ける
+- `python3 tools/prepare_scene.py single 露天風呂.webp pool_iwa`：湯船（見た目ごとに pool_iwa / pool_hinoki / pool_ishi）
+- `python3 tools/prepare_scene.py noren 藍ののれん.webp`：藍ののれんから4色（ai・shu・wakaba・fuji）を作る
+- `python3 tools/prepare_scene.py background 背景.webp`：大きな画面の景色の形（3:1）に切る
+- まだ水彩がないもの：雇用所、採掘のやぐら、湯船の hinoki / ishi、景色を歩く人（二頭身）
+- 景色の中の大きさは `scripts/inn_scene.gd` の `WC_WIDTH`、のれんを掛ける位置は `NOREN_AT`
+
 ## 水彩の立ち絵
 
 本番の立ち絵は水彩。`art/portraits_wc/<名前>_<服>.png`（480x600、4:5）に置くと、仮の立ち絵（`art/portraits/`）の代わりに使われる。
