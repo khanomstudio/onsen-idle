@@ -9,6 +9,7 @@
   1. 明るくて色みの少ない画素を「紙」とし、外周からつながる紙を背景にする
   2. 残った部分のうち、絵の真ん中（体）とつながる一番大きなかたまりだけを残す（離れた飛び散りは消える）
 - 余白を切り、高さ HEIGHT px に縮めて PNG で保存する。元の大きな絵はリポジトリに入れない。
+- 背景透過の PNG（透明の部分がある絵）は切り抜かず、余白を切って縮めるだけ。--white などは効かない。
 """
 import argparse
 from pathlib import Path
@@ -28,6 +29,8 @@ REACH = 7            # 体からこの距離（px、元の絵で）までは、�
 CUT_R = 3             # 体と飛び散りの細いつながりを切る太さ（px、元の絵で）
 PURE_CUT = False      # --white --gaps のとき True
 EDGE = 4              # 境目を半透明にする幅（px、元の絵で）
+ALPHA_DUST = 8        # 背景透過の絵：これより薄い所は消す（切り抜きの残りのちり）
+ALPHA_SOLID = 250     # 背景透過の絵：これより濃い所は不透明にする（切り抜き道具が 254 にしていることがある）
 IMPORT = """[remap]
 
 importer="texture"
@@ -101,6 +104,17 @@ def cut(im: Image.Image) -> Image.Image:
     return res.crop(box) if box else res
 
 
+def from_alpha(im: Image.Image) -> Image.Image:
+    """背景透過で作った絵：切り抜きはせず、ほぼ透明のちりを消し、ほぼ不透明を不透明にして余白を切る"""
+    rgba = np.asarray(im.convert("RGBA")).copy()
+    a = rgba[..., 3]
+    a[a < ALPHA_DUST] = 0
+    a[a >= ALPHA_SOLID] = 255
+    res = Image.fromarray(rgba, "RGBA")
+    box = res.getchannel("A").point(lambda v: 255 if v > 8 else 0).getbbox()
+    return res.crop(box) if box else res
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("src")
@@ -115,7 +129,11 @@ def main():
         global PAPER_MIN, PAPER_SAT, STRICT_MIN, STRICT_SAT, CLOSE_R, PURE_CUT
         PAPER_MIN, PAPER_SAT, STRICT_MIN, STRICT_SAT, CLOSE_R = 253, 4, 254, 3, 16
         PURE_CUT = args.gaps
-    im = cut(Image.open(args.src))
+    src = Image.open(args.src)
+    if src.mode in ("RGBA", "LA") or "transparency" in src.info:
+        im = from_alpha(src)   # 背景透過の絵は切り抜かない
+    else:
+        im = cut(src)
     s = HEIGHT / im.height
     im = im.resize((max(1, round(im.width * s)), HEIGHT), Image.LANCZOS)
     OUT.mkdir(parents=True, exist_ok=True)
