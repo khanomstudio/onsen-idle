@@ -214,6 +214,11 @@ func _ready() -> void:
 	# レベルアップ・アイテム・資格・遠征の結果などは日誌にまとめる。珍しいものだけ知らせる
 	GameState.journal_added.connect(_on_journal_added)
 	GameState.bustle_changed.connect(_on_bustle_changed)
+	GameState.day_started.connect(func(dl, names):
+		var t := "今日は「%s」：%s" % [dl["name"], dl["line"]]
+		if not names.is_empty():
+			t = "今日は%sの誕生日！　" % "と".join(names) + t
+		_show_notice(t))
 	GameState.story_page.connect(func(c, _p): _show_notice("女将の日記に新しいページ（第%d章「%s」）" % [c + 1, GameState.Story.CHAPTERS[c]["title"]]))
 	GameState.book_milestone.connect(func(lv): _show_notice("宿の図鑑が%d件に！ 収入がずっと +%d%%" % [lv * GameState.BOOK_STEP, int(round(GameState.BOOK_BONUS * 100.0 * lv))]))
 	GameState.stray_arrived.connect(func(id): _show_notice("%s。ペットの画面で迎えられます" % GameState.Pets.STRAY_LINES.get(id, "迷い子が来た")))
@@ -980,7 +985,7 @@ func _refresh_profile() -> void:
 	if candidate:
 		_profile_header.text = "雇える人：%s（%s）" % [m["name"], m["trait"]]
 	else:
-		_profile_header.text = "%s（%s・Lv%d）" % [m["name"], m["trait"], m["level"]]
+		_profile_header.text = "%s（%s・Lv%d・誕生日 %s%s）" % [m["name"], m["trait"], m["level"], GameState.birthday_text(m), "🎂" if GameState.is_birthday(m) else ""]
 	_profile_hire.visible = candidate
 	_profile_skill.visible = not candidate
 	_profile_career.visible = not candidate
@@ -2912,7 +2917,7 @@ func _layout_big() -> void:
 func _refresh_big() -> void:
 	if not _desk_open:
 		return
-	_big_title.text = "♨ %s　%s・%s　★%d" % [GameState.display_inn_name(), _gen_name(GameState.generation), GameState.era()["name"], GameState.stars()]
+	_big_title.text = "♨ %s　%s・%s　★%d　　%s・今日は「%s」" % [GameState.display_inn_name(), _gen_name(GameState.generation), GameState.era()["name"], GameState.stars(), GameState.season()["name"], GameState.daily()["name"]]
 	var st := GameState.next_step()
 	_big_step.text = st["text"] + ("　" + st["sub"] if st["sub"] != "" else "")
 	_big_step_button.visible = st["button"] != ""
