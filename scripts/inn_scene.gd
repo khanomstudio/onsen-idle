@@ -7,10 +7,15 @@ const SCALE := 3.0
 const WIDTH := 620.0          # この景色の横幅（拡大後のpx）
 const MAX_TUBS := 5
 const MAX_STAFF_SHOWN := 6
-const MAX_GUESTS := 3
+const MAX_GUESTS := 10         # 一度に景色に出る客の上限（湯船の数で増える）
 const ART := "res://art/placeholder/"
+const PERSON_FRAMES := 3      # 従業員の絵のコマ：0 = 正面、1・2 = 横向きで歩く
+const GUEST_FRAMES := 4       # 客の絵のコマ：従業員と同じ3つ ＋ 3 = 湯につかる（肩から上）
+const SOAK_FRAME := 3
 
-const GUEST_TEX := ["guest_yukata", "guest_yukata2"]
+const GUEST_TEX := ["guest_yukata", "guest_yukata2", "guest_yukata3", "guest_yukata4", "guest_yukata5", "guest_elder"]
+const GUEST_LINES := ["いい湯〜", "ふぅ〜", "極楽", "♪", "♨", "また来よう", "あったまる", "最高！", "ぽかぽか"]
+const STAFF_LINES := ["いらっしゃいませ", "お湯加減どうですか", "♪", "よいしょ", "ごゆっくり"]
 
 var _ground := 0.0            # 地面の y
 var _left := 0.0              # 景色の左端の x
@@ -72,12 +77,17 @@ func _process(delta: float) -> void:
 		var tub: Sprite2D = _tubs[_rng.randi_range(0, _tubs.size() - 1)]
 		_float_text("+%s円" % _short(GameState.rate() * COIN_EVERY), tub.position + Vector2(6, -44), Color(1.0, 0.86, 0.35), 14)
 
-	# 客をときどき入口から送り出す
+	# 客をどんどん入口から送り出す（湯船が多いほど、宿の★が高いほどにぎやか）
 	_guest_timer -= delta
 	if _guest_timer <= 0.0:
-		_guest_timer = _rng.randf_range(6.0, 12.0)
-		if _guests.size() < MAX_GUESTS and not _tubs.is_empty():
-			_spawn_guest()
+		_guest_timer = _rng.randf_range(1.5, 4.0) / (1.0 + 0.15 * (GameState.stars() - 1))
+		if _guests.size() < _max_guests() and not _tubs.is_empty():
+			if _rng.randf() < 0.3:   # 2〜3人連れ
+				var tex: String = GUEST_TEX[_rng.randi_range(0, GUEST_TEX.size() - 1)]
+				for i in _rng.randi_range(2, 3):
+					_spawn_guest(tex if i == 0 else "", 0.5 * i)
+			else:
+				_spawn_guest()
 
 	# 事件中の動物はぴょこぴょこ動かす
 	if _drill.visible and GameState.drilling:
@@ -93,7 +103,7 @@ func outline_points() -> PackedVector2Array:
 	var bottom := _ground + 8
 	var inn_w := _inn.texture.get_width() * SCALE
 	var inn_h := _inn.texture.get_height() * SCALE + 4
-	var strip := 84.0                                   # 人・湯船・湯気・浮かぶ文字が収まる高さ
+	var strip := 96.0                                   # 人・湯船・湯気・浮かぶ文字が収まる高さ
 	var drill_w := _drill.texture.get_width() * SCALE
 	var drill_h := _drill.texture.get_height() * SCALE + 4
 	var right := _left + WIDTH
@@ -159,7 +169,9 @@ func _sync_equipment() -> void:
 			equip.centered = false
 			sp.add_child(equip)
 		equip.texture = load(ART + "equip_" + item + ".png") if item != "" else null
+		equip.hframes = PERSON_FRAMES
 		equip.flip_h = sp.flip_h
+		_pose(sp, sp.frame)
 
 
 func _sync_event() -> void:
@@ -182,7 +194,7 @@ func _sync_event() -> void:
 		tex = "guest_regular"
 	if tex == "":
 		return
-	_event_animal = _sprite(tex, 2 if tex.begins_with("guest_") else 1)
+	_event_animal = _sprite(tex, GUEST_FRAMES if tex.begins_with("guest_") else 1)
 	_pop_in(_event_animal)
 	var h := _event_animal.texture.get_height() * SCALE
 	if id == "monkey" and not _tubs.is_empty():
@@ -207,43 +219,78 @@ func _sync_tamed() -> void:
 
 # ---------------------------------------------------------------- 動き
 
-## 従業員を湯船のあたりで行ったり来たりさせる
+func _max_guests() -> int:
+	return mini(MAX_GUESTS, 3 + GameState.baths / 2 + GameState.stars())
+
+
+## 従業員を湯船のあたりで行ったり来たりさせる。立ち止まると正面を向き、ときどきひと言
 func _wander(sp: Sprite2D) -> void:
 	if not is_instance_valid(sp):
 		return
 	var target := _area_x(_rng.randf())
-	var dist := absf(target - sp.position.x)
-	_set_flip(sp, target < sp.position.x)
 	var tw := create_tween()
-	tw.tween_method(func(x): _step(sp, x), sp.position.x, target, dist / 40.0)
-	tw.tween_callback(func(): sp.frame = 0)
+	_walk(tw, sp, sp.position.x, target, 40.0)
+	tw.tween_callback(func():
+		if _rng.randf() < 0.25:
+			_say(sp, STAFF_LINES[_rng.randi_range(0, STAFF_LINES.size() - 1)]))
 	tw.tween_interval(_rng.randf_range(1.5, 4.0))
 	tw.tween_callback(func(): _wander(sp))
 
 
-## 入口から湯船まで歩き、しばらく入って、入口に戻って消える客
+## 入口から出てくる客。湯船につかる客と、ぶらぶら歩いて景色を眺める客がいる
 func _spawn_guest(tex := "", delay := 0.0) -> void:
 	if tex == "":
 		tex = GUEST_TEX[_rng.randi_range(0, GUEST_TEX.size() - 1)]
-	var sp := _sprite(tex, 2)
+	var sp := _sprite(tex, GUEST_FRAMES)
 	sp.visible = delay <= 0.0
 	var door := _inn.position.x + 28 * SCALE - 15
 	var y := _ground - sp.texture.get_height() * SCALE
-	sp.position = Vector2(door, y)
+	sp.position = Vector2(door + _rng.randf_range(-6, 6), y)
 	add_child(sp)
 	_guests.append(sp)
-	var tub: Sprite2D = _tubs[_rng.randi_range(0, _tubs.size() - 1)]
-	var spot := tub.position.x + 20
+	var speed := _rng.randf_range(40.0, 60.0)
 	var tw := create_tween()
 	if delay > 0.0:
 		tw.tween_interval(delay)
 		tw.tween_callback(func(): sp.visible = true)
-	tw.tween_method(func(x): _step(sp, x), door, spot, absf(spot - door) / 50.0)
-	tw.tween_callback(func(): sp.frame = 0)
-	tw.tween_interval(_rng.randf_range(4.0, 8.0))
-	tw.tween_callback(func(): _set_flip(sp, true))
-	tw.tween_method(func(x): _step(sp, x), spot, door, absf(spot - door) / 50.0)
+	if _rng.randf() < 0.65:
+		# 湯船につかる：湯船の後ろに沈んで、肩から上だけ見える
+		var tub: Sprite2D = _tubs[_rng.randi_range(0, _tubs.size() - 1)]
+		var spot := tub.position.x + _rng.randf_range(4.0, 40.0)
+		_walk(tw, sp, sp.position.x, spot, speed)
+		tw.tween_callback(func(): sp.z_index = -1; _pose(sp, SOAK_FRAME))
+		tw.tween_property(sp, "position:y", y + 3 * SCALE, 0.4).set_ease(Tween.EASE_OUT)
+		tw.tween_callback(func(): _say(sp, GUEST_LINES[_rng.randi_range(0, GUEST_LINES.size() - 1)]))
+		tw.tween_interval(_rng.randf_range(5.0, 10.0))
+		tw.tween_property(sp, "position:y", y, 0.4).set_ease(Tween.EASE_IN)
+		tw.tween_callback(func(): sp.z_index = 0; _pose(sp, 0))
+		_walk(tw, sp, spot, door, speed)
+	else:
+		# ぶらぶら：2か所くらい寄り道して、立ち止まって眺める
+		var x := sp.position.x
+		for _i in _rng.randi_range(1, 2):
+			var stop := _area_x(_rng.randf())
+			_walk(tw, sp, x, stop, speed * 0.8)
+			if _rng.randf() < 0.5:
+				tw.tween_callback(func(): _say(sp, GUEST_LINES[_rng.randi_range(0, GUEST_LINES.size() - 1)]))
+			tw.tween_interval(_rng.randf_range(1.0, 3.0))
+			x = stop
+		_walk(tw, sp, x, door, speed)
 	tw.tween_callback(_remove_guest.bind(sp))
+
+
+## from から to まで横向きで歩き、着いたら正面を向く（tween に足す）
+func _walk(tw: Tween, sp: Sprite2D, from: float, to: float, speed: float) -> void:
+	tw.tween_callback(func(): _set_flip(sp, to < from))
+	tw.tween_method(func(x): _step(sp, x), from, to, maxf(0.1, absf(to - from) / speed))
+	tw.tween_callback(func(): _pose(sp, 0))
+
+
+## 頭の上に、ひと言の吹き出し
+func _say(sp: Sprite2D, text: String) -> void:
+	if not is_instance_valid(sp):
+		return
+	_float_text(text, sp.position + Vector2(-8, -22), Color(1, 1, 1), 12)
 
 
 ## 団体客：旗を持った添乗員のあとに、浴衣の客がぞろぞろ続く
@@ -251,8 +298,8 @@ func _spawn_group() -> void:
 	if _tubs.is_empty():
 		return
 	_spawn_guest("guest_guide")
-	for i in 3:
-		_spawn_guest("", 0.7 * (i + 1))
+	for i in 5:
+		_spawn_guest("", 0.6 * (i + 1))
 
 
 func _remove_guest(sp: Sprite2D) -> void:
@@ -260,12 +307,22 @@ func _remove_guest(sp: Sprite2D) -> void:
 	sp.queue_free()
 
 
-## 歩く1コマ：位置を動かし、足のコマを交互に切り替える
+## 歩く1コマ：位置を動かし、横向きの足のコマを交互に切り替える
 func _step(sp: Sprite2D, x: float) -> void:
 	if not is_instance_valid(sp):
 		return
 	sp.position.x = x
-	sp.frame = posmod(int(x / 8.0), 2)
+	_pose(sp, 1 + posmod(int(x / 8.0), 2))
+
+
+## 体のコマを決め、重ねた絵（頭・帽子は 0 = 正面 / 1 = 横、装備は体と同じ）も合わせる
+func _pose(sp: Sprite2D, frame: int) -> void:
+	if not is_instance_valid(sp):
+		return
+	sp.frame = frame
+	for c in sp.get_children():
+		if c is Sprite2D and c.texture != null:
+			c.frame = mini(frame, c.hframes - 1) if c.name == "Equip" else (0 if frame == 0 else 1)
 
 
 # ---------------------------------------------------------------- 演出
@@ -327,14 +384,16 @@ func _short(v: float) -> String:
 ## 従業員の絵：役割の体の上に、その人の頭と、役割の帽子を重ねる
 func _staff_sprite(member: Dictionary) -> Sprite2D:
 	var art: Array = GameState.ROLE_ART.get(member["role"], ["desk", ""])
-	var body := _sprite("body_" + art[0], 2)
+	var body := _sprite("body_" + art[0], PERSON_FRAMES)
 	var head := Sprite2D.new()
 	head.texture = load(ART + "head_" + GameState.NAME_ART.get(member["name"], "taro") + ".png")
+	head.hframes = 2
 	head.centered = false
 	body.add_child(head)
 	if art[1] != "":
 		var hat := Sprite2D.new()
 		hat.texture = load(ART + "hat_" + art[1] + ".png")
+		hat.hframes = 2
 		hat.centered = false
 		body.add_child(hat)
 	return body
