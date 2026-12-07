@@ -1,0 +1,245 @@
+"""従業員の立ち絵（バストアップ）を作るスクリプト。
+
+本番のイラストができるまでのつなぎだが、ドット絵ではなく、なめらかな線のイラスト調。
+SVG を組み立てて PNG に書き出す。従業員ひとりにつき、役割（受付・湯番・料理人）ごとに3枚。
+一覧の顔アイコンはゲーム側で立ち絵から切り抜く。
+
+使い方:  pip install cairosvg
+         python tools/make_portraits.py
+出力先:  art/portraits/<名前>_<役割>.png（240x300）
+
+本物のイラストに差し替えるときは、同じ名前の PNG（縦横比 4:5、例 480x600）で上書きすればよい。
+役割の絵がないときは <名前>_desk.png が使われる。
+"""
+from pathlib import Path
+
+import cairosvg
+
+OUT = Path(__file__).resolve().parent.parent / "art" / "portraits"
+
+W, H = 240, 300
+LINE = "#3a2a22"
+
+HAIR = {
+    "chestnut": ("#9a6440", "#6e4129"),
+    "gold": ("#e6c170", "#b98d3e"),
+    "black": ("#3a3644", "#1f1c26"),
+    "white": ("#e2ded8", "#a9a39b"),
+    "auburn": ("#b0502f", "#7a3119"),
+    "pink": ("#e891a6", "#b85f78"),
+    "navy": ("#46598e", "#2a3864"),
+}
+SKIN = {"light": ("#fbe0c8", "#e9b99a"), "tan": ("#e0ac80", "#c08660")}
+
+# 名前（ローマ字）→ 見た目
+#   hair: 髪型 / color: 髪の色 / skin: 肌 / eyes: 目の形 / iris: 瞳の色 / mouth: 口 / extra: 小物
+PEOPLE = {
+    "yuzu": dict(hair="long", color="chestnut", skin="light", eyes="round", iris="#7a4a2a", mouth="open", extra=[]),
+    "kohaku": dict(hair="short", color="gold", skin="light", eyes="sharp", iris="#c08a2a", mouth="small", extra=[]),
+    "suzu": dict(hair="bun", color="black", skin="light", eyes="sleepy", iris="#4a3a5a", mouth="small", extra=["bell"]),
+    "hana": dict(hair="long", color="auburn", skin="light", eyes="smile", iris="#6a3a2a", mouth="open", extra=["flower"]),
+    "sora": dict(hair="spiky", color="black", skin="tan", eyes="round", iris="#3a5a8a", mouth="grin", extra=[]),
+    "momo": dict(hair="bun", color="pink", skin="light", eyes="round", iris="#b0506a", mouth="open", extra=["flower"]),
+    "rin": dict(hair="long", color="black", skin="light", eyes="sharp", iris="#5a3a6a", mouth="small", extra=["mole"]),
+    "taro": dict(hair="short", color="chestnut", skin="light", eyes="round", iris="#5a3a22", mouth="small", extra=[]),
+    "gen": dict(hair="elder", color="white", skin="tan", eyes="sleepy", iris="#3a2a22", mouth="flat", extra=["beard", "wrinkle"]),
+    "ume": dict(hair="bun", color="white", skin="light", eyes="smile", iris="#3a2a22", mouth="small", extra=["wrinkle"]),
+    "kiku": dict(hair="bob", color="navy", skin="light", eyes="round", iris="#2a3a6a", mouth="small", extra=["glasses"]),
+    "pon": dict(hair="spiky", color="chestnut", skin="tan", eyes="round", iris="#5a3a22", mouth="grin", extra=["freckles"]),
+    "nagi": dict(hair="bob", color="black", skin="light", eyes="sleepy", iris="#2a4a4a", mouth="flat", extra=[]),
+    "chiyo": dict(hair="bun", color="auburn", skin="light", eyes="round", iris="#6a2a2a", mouth="open", extra=["ribbon"]),
+}
+
+ROLES = {"desk": "受付", "bath": "湯番", "cook": "料理人"}
+
+
+# ---------------------------------------------------------------- 部品
+
+def defs(p):
+    hair, hair_dark = HAIR[p["color"]]
+    skin, skin_dark = SKIN[p["skin"]]
+    return f"""
+<defs>
+  <linearGradient id="hair" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="{hair}"/><stop offset="1" stop-color="{hair_dark}"/>
+  </linearGradient>
+  <linearGradient id="skin" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0.6" stop-color="{skin}"/><stop offset="1" stop-color="{skin_dark}"/>
+  </linearGradient>
+  <radialGradient id="iris" cx="0.5" cy="0.35" r="0.7">
+    <stop offset="0" stop-color="{p['iris']}" stop-opacity="0.55"/><stop offset="1" stop-color="{p['iris']}"/>
+  </radialGradient>
+</defs>"""
+
+
+def back_hair(p):
+    s = p["hair"]
+    st = f'fill="url(#hair)" stroke="{LINE}" stroke-width="3" stroke-linejoin="round"'
+    if s == "long":
+        return f'<path d="M50 112 Q36 220 56 292 L184 292 Q204 220 190 112 Q190 30 120 30 Q50 30 50 112 Z" {st}/>'
+    if s == "bob":
+        return f'<path d="M48 110 Q44 170 60 192 L180 192 Q196 170 192 110 Q192 30 120 30 Q48 30 48 110 Z" {st}/>'
+    if s == "bun":
+        return (f'<circle cx="120" cy="34" r="27" {st}/>'
+                f'<path d="M54 120 Q50 34 120 34 Q190 34 186 120 Z" {st}/>')
+    return f'<path d="M56 122 Q50 36 120 36 Q190 36 184 122 Z" {st}/>'
+
+
+def outfit(role):
+    body = "M24 300 Q28 226 88 208 L152 208 Q212 226 216 300 Z"
+    st = f'stroke="{LINE}" stroke-width="3" stroke-linejoin="round"'
+    if role == "desk":       # 受付：朱色の着物と黄色の帯
+        return f"""
+<path d="{body}" fill="#c9483e" {st}/>
+<g fill="#e8a29a" opacity="0.7"><circle cx="58" cy="262" r="5"/><circle cx="186" cy="250" r="5"/><circle cx="72" cy="290" r="4"/><circle cx="172" cy="286" r="4"/></g>
+<path d="M92 208 L120 268 L148 208" fill="none" stroke="#f6f0e4" stroke-width="12" stroke-linejoin="round"/>
+<path d="M86 206 L120 276 L154 206" fill="none" stroke="{LINE}" stroke-width="3" stroke-linejoin="round"/>
+<rect x="40" y="280" width="160" height="22" fill="#e9c35c" {st}/>
+<path d="M104 280 L136 280 L130 300 L110 300 Z" fill="#c9483e" opacity="0.6"/>"""
+    if role == "bath":       # 湯番：紺の法被
+        return f"""
+<path d="{body}" fill="#4f7fb8" {st}/>
+<path d="M82 210 L112 300 M158 210 L128 300" stroke="#f6f0e4" stroke-width="14"/>
+<path d="M98 210 L120 262 L142 210 Z" fill="#f6f0e4" {st}/>
+<g stroke="#9cc0e6" stroke-width="3" opacity="0.8"><path d="M40 262 L74 262"/><path d="M166 262 L200 262"/></g>"""
+    # 料理人：白い調理着と赤いスカーフ
+    return f"""
+<path d="{body}" fill="#f7f3ea" {st}/>
+<path d="M120 214 L120 300" stroke="#d9d2c4" stroke-width="3"/>
+<g fill="#c9b9a0"><circle cx="104" cy="248" r="4"/><circle cx="104" cy="276" r="4"/><circle cx="136" cy="248" r="4"/><circle cx="136" cy="276" r="4"/></g>
+<path d="M92 208 Q120 236 148 208 L136 230 Q120 240 104 230 Z" fill="#d0473e" {st}/>"""
+
+
+def face(p):
+    st = f'stroke="{LINE}" stroke-width="3" stroke-linejoin="round"'
+    out = [
+        f'<rect x="104" y="176" width="32" height="38" rx="8" fill="url(#skin)" {st}/>',      # 首
+        f'<ellipse cx="62" cy="128" rx="10" ry="14" fill="url(#skin)" {st}/>',                # 耳
+        f'<ellipse cx="178" cy="128" rx="10" ry="14" fill="url(#skin)" {st}/>',
+        f'<path d="M62 108 Q62 172 120 194 Q178 172 178 108 Q178 52 120 52 Q62 52 62 108 Z" fill="url(#skin)" {st}/>',
+    ]
+    out.append(eyes(p))
+    out.append(f'<path d="M118 150 Q121 153 124 150" fill="none" stroke="{SKIN[p["skin"]][1]}" stroke-width="3" stroke-linecap="round"/>')
+    out.append(mouth(p["mouth"]))
+    out.append('<g fill="#f08a8a" opacity="0.35"><ellipse cx="88" cy="156" rx="12" ry="7"/><ellipse cx="152" cy="156" rx="12" ry="7"/></g>')
+    return "\n".join(out)
+
+
+def eyes(p):
+    kind = p["eyes"]
+    parts = []
+    for cx, side in ((96, -1), (144, 1)):
+        brow_y = 104 if kind != "sharp" else 106
+        tilt = 4 * side if kind == "sharp" else 0
+        parts.append(f'<path d="M{cx-14} {brow_y+tilt} Q{cx} {brow_y-6} {cx+14} {brow_y-tilt}" fill="none" stroke="{LINE}" stroke-width="3" stroke-linecap="round"/>')
+        if kind == "smile":
+            parts.append(f'<path d="M{cx-12} 132 Q{cx} 118 {cx+12} 132" fill="none" stroke="{LINE}" stroke-width="4" stroke-linecap="round"/>')
+            continue
+        ry = {"round": 16, "sharp": 12, "sleepy": 13}[kind]
+        cy = 130
+        parts.append(f'<ellipse cx="{cx}" cy="{cy}" rx="12" ry="{ry}" fill="#ffffff"/>')
+        parts.append(f'<ellipse cx="{cx}" cy="{cy+2}" rx="9" ry="{ry-3}" fill="url(#iris)"/>')
+        parts.append(f'<ellipse cx="{cx}" cy="{cy+3}" rx="4" ry="{max(ry-8, 3)}" fill="{LINE}"/>')
+        parts.append(f'<circle cx="{cx-3}" cy="{cy-4}" r="3.5" fill="#ffffff"/>')
+        if kind == "sleepy":     # 半分閉じたまぶた
+            parts.append(f'<path d="M{cx-13} {cy-ry} L{cx+13} {cy-ry} L{cx+13} {cy-3} Q{cx} {cy-7} {cx-13} {cy-3} Z" fill="url(#skin)"/>')
+            parts.append(f'<path d="M{cx-14} {cy-3} Q{cx} {cy-8} {cx+14} {cy-3}" fill="none" stroke="{LINE}" stroke-width="4" stroke-linecap="round"/>')
+        else:
+            lash = cy - ry + 1
+            outer = cx + 15 * side
+            parts.append(f'<path d="M{cx-14*side} {lash+4} Q{cx} {lash-5} {outer} {lash+2 + (3 if kind == "sharp" else 0)}" fill="none" stroke="{LINE}" stroke-width="4" stroke-linecap="round"/>')
+    return "\n".join(parts)
+
+
+def mouth(kind):
+    if kind == "open":
+        return (f'<path d="M110 166 Q120 180 130 166 Z" fill="#b8504a" stroke="{LINE}" stroke-width="2.5" stroke-linejoin="round"/>'
+                '<path d="M114 172 Q120 177 126 172" fill="#f09090"/>')
+    if kind == "grin":
+        return (f'<path d="M106 164 Q120 184 134 164 Z" fill="#ffffff" stroke="{LINE}" stroke-width="2.5" stroke-linejoin="round"/>')
+    if kind == "flat":
+        return f'<path d="M112 168 L128 168" stroke="{LINE}" stroke-width="3" stroke-linecap="round"/>'
+    return f'<path d="M112 166 Q120 172 128 166" fill="none" stroke="{LINE}" stroke-width="3" stroke-linecap="round"/>'
+
+
+def front_hair(p):
+    s = p["hair"]
+    st = f'fill="url(#hair)" stroke="{LINE}" stroke-width="3" stroke-linejoin="round"'
+    hl = '<path d="M84 62 Q120 48 156 62" fill="none" stroke="#ffffff" stroke-opacity="0.35" stroke-width="6" stroke-linecap="round"/>'
+    if s == "elder":
+        # 頭頂ははげていて、横だけ髪がある
+        return (f'<path d="M56 130 Q52 92 66 80 L74 120 Z" {st}/>'
+                f'<path d="M184 130 Q188 92 174 80 L166 120 Z" {st}/>'
+                '<path d="M80 66 Q120 50 160 66" fill="none" stroke="#ffffff" stroke-opacity="0.5" stroke-width="5" stroke-linecap="round"/>')
+    if s == "bob":
+        return (f'<path d="M54 170 Q46 40 120 40 Q194 40 186 170 L176 170 L172 100 Q120 90 68 100 L64 170 Z" {st}/>' + hl)
+    if s == "spiky":
+        return (f'<path d="M56 124 L44 70 L72 72 L70 36 L100 54 L112 22 L132 50 L160 28 L160 62 L192 60 L184 124 '
+                f'L172 98 L158 112 L146 90 L132 106 L120 86 L106 106 L92 90 L80 112 L68 98 Z" {st}/>' + hl)
+    if s == "short":
+        return (f'<path d="M56 126 Q48 40 120 38 Q192 40 184 126 L174 100 L160 112 L148 88 L132 104 L120 84 '
+                f'L106 104 L92 88 L80 112 L66 100 Z" {st}/>' + hl)
+    # long / bun：前髪を左右に分ける
+    return (f'<path d="M56 140 Q46 40 120 38 Q194 40 184 140 L174 112 Q168 86 150 78 Q138 96 126 104 '
+            f'Q124 86 120 74 Q100 96 80 100 Q70 110 66 112 Z" {st}/>' + hl)
+
+
+def hat(role):
+    st = f'stroke="{LINE}" stroke-width="3" stroke-linejoin="round"'
+    if role == "bath":       # はちまき
+        return (f'<path d="M58 84 Q120 62 182 84 L182 98 Q120 76 58 98 Z" fill="#f6f0e4" {st}/>'
+                f'<path d="M182 88 L204 76 L200 98 Z" fill="#f6f0e4" {st}/>')
+    if role == "cook":       # コック帽
+        return (f'<path d="M70 70 Q50 20 92 18 Q104 0 128 6 Q152 -2 160 22 Q196 26 172 70 Z" fill="#ffffff" {st}/>'
+                f'<rect x="70" y="58" width="102" height="20" rx="4" fill="#f4efe6" {st}/>')
+    return ""
+
+
+def extras(p, role):
+    st = f'stroke="{LINE}" stroke-width="3" stroke-linejoin="round"'
+    out = []
+    for e in p["extra"]:
+        if e == "glasses":
+            out.append(f'<g fill="#ffffff" fill-opacity="0.2" {st}><circle cx="96" cy="130" r="18"/><circle cx="144" cy="130" r="18"/></g>'
+                       f'<path d="M114 128 Q120 124 126 128" fill="none" {st}/>')
+        elif e == "beard":
+            out.append(f'<path d="M84 160 Q84 204 120 210 Q156 204 156 160 Q140 176 120 170 Q100 176 84 160 Z" fill="#ece8e2" {st}/>'
+                       f'<path d="M98 162 Q120 150 142 162 Q120 168 98 162 Z" fill="#ffffff" {st}/>')
+        elif e == "wrinkle":
+            out.append(f'<g fill="none" stroke="{SKIN[p["skin"]][1]}" stroke-width="2.5" stroke-linecap="round">'
+                       '<path d="M70 132 L76 136"/><path d="M170 132 L164 136"/><path d="M106 90 L134 90"/></g>')
+        elif e == "freckles":
+            out.append('<g fill="#b07050" opacity="0.6"><circle cx="84" cy="150" r="2"/><circle cx="92" cy="154" r="2"/>'
+                       '<circle cx="148" cy="154" r="2"/><circle cx="156" cy="150" r="2"/></g>')
+        elif e == "mole":
+            out.append(f'<circle cx="152" cy="148" r="2.5" fill="{LINE}"/>')
+        elif e == "flower" and role != "cook":
+            out.append(f'<g transform="translate(168 70)"><g fill="#f4a6b8" {st}>'
+                       '<circle cx="0" cy="-9" r="7"/><circle cx="9" cy="-2" r="7"/><circle cx="5" cy="8" r="7"/>'
+                       '<circle cx="-5" cy="8" r="7"/><circle cx="-9" cy="-2" r="7"/></g><circle r="4" fill="#f2cf5a"/></g>')
+        elif e == "ribbon" and role != "cook":
+            out.append(f'<g transform="translate(120 14)" fill="#d0473e" {st}><path d="M0 0 L-26 -14 L-24 14 Z"/>'
+                       '<path d="M0 0 L26 -14 L24 14 Z"/><circle r="6"/></g>')
+        elif e == "bell" and role != "cook":
+            out.append(f'<g transform="translate(146 18)"><path d="M0 0 L10 22" stroke="#c9483e" stroke-width="3"/>'
+                       f'<circle cx="12" cy="28" r="8" fill="#e9c35c" {st}/></g>')
+    return "\n".join(out)
+
+
+def portrait_svg(name, role):
+    p = PEOPLE[name]
+    layers = [defs(p), back_hair(p), outfit(role), face(p), front_hair(p), hat(role), extras(p, role)]
+    return f'<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" viewBox="0 0 {W} {H}">' + "\n".join(layers) + "</svg>"
+
+
+def main():
+    OUT.mkdir(parents=True, exist_ok=True)
+    for name in PEOPLE:
+        for role in ROLES:
+            svg = portrait_svg(name, role)
+            cairosvg.svg2png(bytestring=svg.encode(), write_to=str(OUT / f"{name}_{role}.png"))
+    print("書き出し先:", OUT)
+
+
+if __name__ == "__main__":
+    main()

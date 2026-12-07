@@ -42,6 +42,8 @@ var _staff_skill_buttons: Dictionary = {}   # スキルid → Button
 var _equip_header: Label
 var _equip_list: VBoxContainer
 var _equip_target := -1                # 装備させる従業員の番号
+var _equip_portrait: TextureRect
+var _staff_skill_portrait: TextureRect
 var _event_panel: Panel
 var _event_label: Label
 var _event_picture: TextureRect
@@ -249,9 +251,10 @@ func _build_equip_panel() -> void:
 	_equip_panel.visible = false
 	add_child(_equip_panel)
 
+	_equip_portrait = _make_portrait_frame(_equip_panel)
 	var box := VBoxContainer.new()
-	box.position = Vector2(12, 8)
-	box.size = INN_SIZE - Vector2(24, 16)
+	box.position = Vector2(164, 8)
+	box.size = INN_SIZE - Vector2(176, 16)
 	_equip_panel.add_child(box)
 
 	var header := HBoxContainer.new()
@@ -286,6 +289,7 @@ func _rebuild_equip_list() -> void:
 	if _equip_target < 0 or _equip_target >= GameState.staff.size():
 		return
 	var m: Dictionary = GameState.staff[_equip_target]
+	_equip_portrait.texture = load(_portrait_path(m))
 	var current: String = m.get("item", "")
 	var now_name := "なし"
 	if current != "":
@@ -331,9 +335,10 @@ func _build_staff_skill_panel() -> void:
 	_staff_skill_panel.visible = false
 	add_child(_staff_skill_panel)
 
+	_staff_skill_portrait = _make_portrait_frame(_staff_skill_panel)
 	var box := VBoxContainer.new()
-	box.position = Vector2(12, 8)
-	box.size = INN_SIZE - Vector2(24, 16)
+	box.position = Vector2(164, 8)
+	box.size = INN_SIZE - Vector2(176, 16)
 	box.add_theme_constant_override("separation", 4)
 	_staff_skill_panel.add_child(box)
 
@@ -368,6 +373,7 @@ func _open_staff_skills(index: int) -> void:
 		c.queue_free()
 	_staff_skill_buttons.clear()
 	if index >= 0 and index < GameState.staff.size():
+		_staff_skill_portrait.texture = load(_portrait_path(GameState.staff[index]))
 		var role: String = GameState.staff[index]["role"]
 		for branch in GameState.StaffSkills.branches(role):
 			var col := VBoxContainer.new()
@@ -734,10 +740,11 @@ func _refresh_staff() -> void:
 		var m: Dictionary = staff[_staff_list.get_child_count()]
 		var row := HBoxContainer.new()
 		var face := TextureRect.new()
-		face.texture = load("res://art/placeholder/head_%s.png" % GameState.NAME_ART.get(m["name"], "taro"))
+		face.texture = _face_texture(m)
 		face.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		face.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		face.custom_minimum_size = Vector2(20, 14)
+		face.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+		face.custom_minimum_size = Vector2(22, 22)
 		row.add_child(face)
 		var text := Label.new()
 		text.add_theme_font_size_override("font_size", 13)
@@ -819,6 +826,48 @@ func _on_quit_pressed() -> void:
 
 
 ## 1234567 → "1,234,567"
+## 従業員の立ち絵（役割で服が変わる）
+func _portrait_path(member: Dictionary) -> String:
+	var art: Array = GameState.ROLE_ART.get(member["role"], ["desk", ""])
+	var art_name: String = GameState.NAME_ART.get(member["name"], "taro")
+	var path := "res://art/portraits/%s_%s.png" % [art_name, art[0]]
+	if not ResourceLoader.exists(path):
+		path = "res://art/portraits/%s_desk.png" % art_name   # その役割の絵がなければ受付の絵を使う
+	return path
+
+
+## 一覧用の顔アイコン：立ち絵の顔のまわりを切り抜く（絵の大きさに合わせて割合で）
+func _face_texture(member: Dictionary) -> Texture2D:
+	var src: Texture2D = load(_portrait_path(member))
+	var w := float(src.get_width())
+	var h := float(src.get_height())
+	var face := AtlasTexture.new()
+	face.atlas = src
+	face.region = Rect2(w * 40.0 / 240.0, h * 20.0 / 300.0, w * 160.0 / 240.0, w * 160.0 / 240.0)
+	return face
+
+
+## 立ち絵を出す枠（重ねる画面の左側）
+func _make_portrait_frame(parent: Control) -> TextureRect:
+	var frame := Panel.new()
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(0.93, 0.89, 0.82)
+	style.set_corner_radius_all(8)
+	frame.add_theme_stylebox_override("panel", style)
+	frame.position = Vector2(8, 8)
+	frame.size = Vector2(144, INN_SIZE.y - 16)
+	frame.clip_contents = true
+	parent.add_child(frame)
+	var pic := TextureRect.new()
+	pic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	pic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	pic.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	pic.position = Vector2(-8, 0)
+	pic.size = Vector2(160, 200)
+	frame.add_child(pic)
+	return pic
+
+
 func _format(value: float) -> String:
 	var s := str(int(value))
 	var out := ""

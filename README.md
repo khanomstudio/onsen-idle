@@ -43,6 +43,8 @@
 | `scripts/game_state.gd` | お金・湯船・従業員、セーブ／ロード、留守中の進行 |
 | `scripts/events.gd` | 突発イベントと野生動物、留守中のイベント |
 | `scripts/skills.gd` | 宿のスキルツリーの定義と評判ポイントの計算 |
+| `art/portraits/` | 従業員の立ち絵（<名前>_<desk/bath/cook>.png、縦横比4:5）。同じ名前で上書きすれば差し替わる |
+| `tools/make_portraits.py` | 仮の立ち絵を作るスクリプト（cairosvg が必要） |
 | `scripts/staff_skills.gd` | 従業員のスキル（役割ごと）と技ポイントの計算 |
 | `scripts/items.gd` | アイテムの定義と抽選 |
 | `scripts/inn_scene.gd` | 宿の景色（仮のドット絵）の表示と動き |
