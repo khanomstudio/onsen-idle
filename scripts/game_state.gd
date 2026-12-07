@@ -8,6 +8,7 @@ signal spring_found(spring: Dictionary)
 signal reputation_up(total: int)
 signal item_found(item: Dictionary)
 signal license_got(member: Dictionary, license: Dictionary)
+signal license_failed(member: Dictionary, license: Dictionary)
 signal career_up(member: Dictionary, role: String, rank: String)
 
 const Skills := preload("res://scripts/skills.gd")
@@ -265,10 +266,17 @@ func _make_candidate() -> Dictionary:
 		"career": {},
 		"licenses": [],
 		"study": {},
+		"study_apt": Licenses.roll_aptitude(_rng),
 		"stats": stats,
 		"talents": StaffTraits.roll_talents(_rng, float(office()["two_talents"])),
 	}
 	m["role"] = StaffTraits.best_role(m, unlocked_roles())
+	# まれにレア役割の人が来る（雇用所のランクが高いほど来やすい）
+	if _rng.randf() < Roles.RARE_CHANCE_PER_OFFICE * office_level:
+		var rares := Roles.rare_roles()
+		var r: String = rares[_rng.randi_range(0, rares.size() - 1)]
+		m["role"] = r
+		m["rare_role"] = r
 	return m
 
 
@@ -327,12 +335,15 @@ func _work_time(member: Dictionary, seconds: float) -> void:
 	var study: Dictionary = member["study"]
 	if not study.is_empty():
 		study["left"] = float(study["left"]) - seconds
-		if study["left"] <= 0.0:
+		if study["left"] <= 0.0:   # 試験
 			var id: String = study["id"]
 			member["study"] = {}
-			if not member["licenses"].has(id):
-				member["licenses"].append(id)
-			license_got.emit(member, Licenses.get_def(id))
+			if _rng.randf() < Licenses.pass_chance(member, id):
+				if not member["licenses"].has(id):
+					member["licenses"].append(id)
+				license_got.emit(member, Licenses.get_def(id))
+			else:
+				license_failed.emit(member, Licenses.get_def(id))
 
 
 ## この人がその役割に就けるか（上級職は職歴と資格、ふつうの役割は雇用所のランク）
@@ -340,6 +351,8 @@ func can_take_role(member: Dictionary, role: String) -> bool:
 	var def := Roles.get_def(role)
 	if def.is_empty():
 		return false
+	if def.get("rare", false):
+		return member.get("rare_role", "") == role   # レア役割はその人だけ
 	if not def.get("advanced", false):
 		return unlocked_roles().has(role)
 	return missing_for_role(member, role).is_empty()
@@ -359,6 +372,12 @@ func missing_for_role(member: Dictionary, role: String) -> Array:
 	return out
 
 
+## 資格の勉強に要る資格（1つでも配列でもよい）
+func _need_licenses(need: Dictionary) -> Array:
+	var v = need.get("license", [])
+	return v if typeof(v) == TYPE_ARRAY else [v]
+
+
 ## 資格の勉強を始められるか（理由の文字。始められれば空）
 func study_block(index: int, id: String) -> String:
 	if index < 0 or index >= staff.size():
@@ -372,11 +391,13 @@ func study_block(index: int, id: String) -> String:
 	if not m["study"].is_empty():
 		return "ほかの資格を勉強中"
 	var need: Dictionary = def["need"]
+	for lic in _need_licenses(need):
+		if not m["licenses"].has(lic):
+			return "先に%s" % Licenses.get_def(lic)["name"]
 	for k in need:
 		if k == "license":
-			if not m["licenses"].has(need[k]):
-				return "先に%s" % Licenses.get_def(need[k])["name"]
-		elif StaffTraits.stat(m, k) < int(need[k]):
+			continue
+		if StaffTraits.stat(m, k) < int(need[k]):
 			return "%s %d以上" % [k, int(need[k])]
 	if coins < int(def["cost"]):
 		return "お金が足りない"
@@ -388,7 +409,7 @@ func start_study(index: int, id: String) -> bool:
 		return false
 	var m: Dictionary = staff[index]
 	coins -= int(Licenses.get_def(id)["cost"])
-	m["study"] = {"id": id, "left": Licenses.study_sec(id, StaffTraits.stat(m, "知恵"))}
+	m["study"] = {"id": id, "left": Licenses.study_sec(m, id)}
 	save_game()
 	changed.emit()
 	return true
@@ -782,7 +803,7 @@ func learn(id: String) -> bool:
 # ---------------------------------------------------------------- 従業員のスキル
 
 ## 宿のスキルと従業員のスキルを足した効果（宿全体に効くもの）。上限つき
-const BONUS_CAP := {"event_gap": 0.6, "feed_discount": 0.9, "cost_discount": 0.3}
+const BONUS_CAP := {"event_gap": 0.6, "feed_discount": 0.9, "cost_discount": 0.3, "item_luck": 0.5}
 
 func bonus(key: String) -> float:
 	var total := skill_sum(key) + role_sum(key)
@@ -977,6 +998,9 @@ func _load_member(m: Dictionary) -> Dictionary:
 	}
 	if out["item"] != "":
 		out["item"] = Items.normalize(out["item"]) if not Items.get_def(out["item"]).is_empty() else ""
+	out["rare_role"] = str(m.get("rare_role", ""))
+	if not Roles.is_rare(out["rare_role"]):
+		out["rare_role"] = ""
 	if Roles.get_def(out["role"]).is_empty():
 		out["role"] = "受付"
 	var stats = m.get("stats", null)
@@ -1002,6 +1026,11 @@ func _load_member(m: Dictionary) -> Dictionary:
 		for id in lic:
 			if not Licenses.get_def(str(id)).is_empty():
 				out["licenses"].append(str(id))
+	var sa = m.get("study_apt", {})
+	if typeof(sa) == TYPE_DICTIONARY and Licenses.FAMILIES.has(str(sa.get("good", ""))):
+		out["study_apt"] = {"good": str(sa["good"]), "bad": str(sa.get("bad", ""))}
+	else:
+		out["study_apt"] = Licenses.roll_aptitude(_rng)
 	out["study"] = {}
 	var study = m.get("study", {})
 	if typeof(study) == TYPE_DICTIONARY and not Licenses.get_def(str(study.get("id", ""))).is_empty():

@@ -272,6 +272,18 @@ ROLE_BODY = {
     "shihainin": {"X": "x", "Y": "r"},
     "matagi": {"X": "o", "Y": "t"},
     "gishi": {"X": "D", "Y": "y"},
+    "ookami": {"X": "P", "Y": "y"},
+    "houchougami": {"X": "w", "Y": "y"},
+    "yunokami": {"X": "w", "Y": "b"},
+    "oodanna": {"X": "x", "Y": "o"},
+    "yamagami": {"X": "g", "Y": "t"},
+    "jikuu": {"X": "e", "Y": "P"},
+    "zashiki": {"X": "r", "Y": "x"},
+    "ninja": {"X": "x", "Y": "D"},
+    "onmyouji": {"X": "w", "Y": "P"},
+    "bard": {"X": "g", "Y": "y"},
+    "alchemist": {"X": "P", "Y": "y"},
+    "robot": {"X": "G", "Y": "c"},
 }
 
 _E = ".........."

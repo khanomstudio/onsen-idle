@@ -100,7 +100,7 @@ func chase() -> void:
 		return
 	_reward(GameState.rate() * float(current()["reward_sec"]) * (1.0 + GameState.bonus("chase_reward")) * GameState.nerve_multiplier())
 	_finish("chased")
-	if _rng.randf() < 0.3:
+	if _rng.randf() < 0.3 + GameState.bonus("item_luck"):
 		GameState.give_item()
 
 
@@ -130,7 +130,7 @@ func welcome() -> void:
 		return
 	_reward(GameState.rate() * float(def["reward_sec"]) * (1.0 + GameState.bonus("guest_reward")) * GameState.food_multiplier() * GameState.charm_multiplier())
 	_finish("welcomed")
-	if _rng.randf() < 0.4:
+	if _rng.randf() < 0.4 + GameState.bonus("item_luck"):
 		GameState.give_item()
 
 
