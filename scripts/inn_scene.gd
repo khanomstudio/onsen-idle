@@ -26,6 +26,9 @@ const NOREN_WIDTH := 0.15               # のれんの幅（宿の絵の幅に�
 const CHIBI := "res://art/chibi_wc/"
 const CHIBI_H := 54.0         # 景色の中での背の高さ（拡大後のpx）
 const CHIBI_HOP := 2.5        # 歩くときに跳ねる高さ（拡大後のpx）
+# 水彩の客（横向きの絵だけ：art/chibi_wc/guest_<種類>_left.png / _right.png）。種類 → 背の高さの倍率
+const GUEST_WC := {"father": 1.0, "tourist": 1.0, "toji": 1.0, "woman": 1.0, "child": 0.8}
+const SOAK_PART := 0.55       # 水彩の二頭身が湯につかるとき、上から見せる割合（頭と肩）
 const PERSON_FRAMES := 3      # 従業員の絵のコマ：0 = 正面、1・2 = 横向きで歩く
 const GUEST_FRAMES := 4       # 客の絵のコマ：従業員と同じ3つ ＋ 3 = 湯につかる（肩から上）
 const SOAK_FRAME := 3
@@ -263,6 +266,8 @@ func _rect(sp: Sprite2D) -> Rect2:
 
 ## 絵の大きさ（拡大後）。ドット絵は SCALE 倍、水彩は WC_WIDTH に合わせた倍率
 func _size(sp: Sprite2D) -> Vector2:
+	if sp.region_enabled:
+		return sp.region_rect.size * sp.scale
 	return Vector2(sp.texture.get_width() / float(sp.hframes), sp.texture.get_height()) * sp.scale
 
 
@@ -339,6 +344,12 @@ func _sync_skins() -> void:
 
 ## 景色を歩く客の絵：宿の浴衣（お土産屋で選ぶ）で、髪の色ちがい。たまにおじいさん
 func _guest_tex() -> String:
+	var kinds: Array = []
+	for k in GUEST_WC:
+		if ResourceLoader.exists(CHIBI + "guest_%s_left.png" % k):
+			kinds.append(k)
+	if not kinds.is_empty():   # 水彩の客がいれば、景色はそちらで
+		return "wc:" + str(kinds[_rng.randi_range(0, kinds.size() - 1)])
 	if _rng.randf() < 0.15:
 		return "guest_elder"
 	return "guest_y_%s_%d" % [GameState.skin("yukata"), _rng.randi_range(0, GameState.Skins.YUKATA_GUESTS - 1)]
@@ -590,10 +601,10 @@ func _on_facility_paid(facility: String, amount: float) -> void:
 func _spawn_guest(tex := "", delay := 0.0, soak := false, shop := false) -> void:
 	if tex == "":
 		tex = _guest_tex()
-	var sp := _sprite(tex, GUEST_FRAMES)
+	var sp := _wc_guest(tex.substr(3)) if tex.begins_with("wc:") else _sprite(tex, GUEST_FRAMES)
 	sp.visible = delay <= 0.0
 	var door := _inn.position.x + _size(_inn).x * (NOREN_AT.x if _is_wc(_inn) else 0.5) - 15
-	var y := _ground - sp.texture.get_height() * SCALE
+	var y := _ground - _size(sp).y
 	sp.position = Vector2(door + _rng.randf_range(-6, 6), y)
 	add_child(sp)
 	_guests.append(sp)
@@ -607,7 +618,8 @@ func _spawn_guest(tex := "", delay := 0.0, soak := false, shop := false) -> void
 		var spot := _water_x(_rng.randf())
 		_walk(tw, sp, sp.position.x, spot, speed)
 		tw.tween_callback(func(): sp.z_index = 1 if _is_wc(_pool) else -1; _pose(sp, SOAK_FRAME))   # 水彩の湯船は湯の面ごと描いてあるので、その手前に
-		tw.tween_property(sp, "position:y", _water_y(_size(sp).y), 0.4).set_ease(Tween.EASE_OUT)
+		var soak_h := _size(sp).y * (SOAK_PART if sp.get_meta("chibi", false) else 1.0)
+		tw.tween_property(sp, "position:y", _water_y(soak_h), 0.4).set_ease(Tween.EASE_OUT)
 		tw.tween_callback(func(): _say(sp, GUEST_LINES[_rng.randi_range(0, GUEST_LINES.size() - 1)]))
 		tw.tween_interval(_rng.randf_range(5.0, 10.0))
 		tw.tween_property(sp, "position:y", y, 0.4).set_ease(Tween.EASE_IN)
@@ -687,16 +699,23 @@ func _pose(sp: Sprite2D, frame: int) -> void:
 		return
 	if sp.get_meta("chibi", false):   # 水彩の二頭身。歩くときは横向きの絵（あれば）で、ぴょこぴょこ跳ねる
 		var walking := frame == 1 or frame == 2
-		var side = sp.get_meta("side_left" if sp.get_meta("facing_left", false) else "side_right", null)
-		if walking and side is Texture2D:
+		var left: bool = sp.get_meta("facing_left", false)
+		var key := "side_left" if left else "side_right"
+		var side = sp.get_meta(key) if sp.has_meta(key) else null
+		var front = sp.get_meta("front") if sp.has_meta("front") else null   # 客は正面の絵がないので、止まっても横向きのまま
+		if side is Texture2D and (walking or not front is Texture2D):
 			sp.texture = side
 			sp.flip_h = false
 		else:
-			sp.texture = sp.get_meta("front")
-			sp.flip_h = sp.get_meta("facing_left", false) and walking
+			sp.texture = front
+			sp.flip_h = left and walking
 		# 絵の幅がちがっても、足もとの真ん中がずれないように
-		sp.offset.x = (float(sp.get_meta("front").get_width()) - float(sp.texture.get_width())) / 2.0
+		sp.offset.x = (float(sp.get_meta("base_w")) - float(sp.texture.get_width())) / 2.0
 		sp.offset.y = 0.0 if frame != 1 else -CHIBI_HOP / sp.scale.y
+		# 湯につかるときは、頭と肩だけ（下は切る）
+		sp.region_enabled = frame == SOAK_FRAME
+		if sp.region_enabled:
+			sp.region_rect = Rect2(0, 0, sp.texture.get_width(), sp.texture.get_height() * SOAK_PART)
 		return
 	sp.frame = frame
 	for c in sp.get_children():
@@ -871,6 +890,7 @@ func _staff_sprite(member: Dictionary) -> Sprite2D:
 		sp.scale = Vector2(s, s)
 		sp.set_meta("chibi", true)
 		sp.set_meta("front", sp.texture)
+		sp.set_meta("base_w", sp.texture.get_width())
 		var base := chibi_path.get_basename()
 		for side in ["left", "right"]:   # 横向きの絵（name_left / name_right）があれば、歩くときに使う
 			if ResourceLoader.exists(base + "_" + side + ".png"):
@@ -890,6 +910,21 @@ func _staff_sprite(member: Dictionary) -> Sprite2D:
 		hat.centered = false
 		body.add_child(hat)
 	return body
+
+
+## 水彩の客：左右の横向きの絵だけ。子どもは小さめ
+func _wc_guest(kind: String) -> Sprite2D:
+	var sp := Sprite2D.new()
+	var right: Texture2D = load(CHIBI + "guest_%s_right.png" % kind)
+	sp.texture = right
+	sp.centered = false
+	var s := CHIBI_H * float(GUEST_WC.get(kind, 1.0)) / float(right.get_height())
+	sp.scale = Vector2(s, s)
+	sp.set_meta("chibi", true)
+	sp.set_meta("base_w", right.get_width())
+	sp.set_meta("side_right", right)
+	sp.set_meta("side_left", load(CHIBI + "guest_%s_left.png" % kind))
+	return sp
 
 
 ## 左右の向き。重ねた絵（頭・帽子・装備）も一緒に向きを変える
