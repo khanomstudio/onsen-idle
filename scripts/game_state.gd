@@ -399,6 +399,17 @@ func post_bonus(post: String) -> float:
 	return minf(v, POST_CAP)
 
 
+## おすすめの配置先（効く能力が高い順に [施設, 能力の値]）。裏方は入れない。同じ能力なら POSTS の順（お土産屋が見張りより先）
+func recommended_posts(m: Dictionary) -> Array:
+	var out := []
+	for p in POSTS:
+		var stat: String = POSTS[p]["stat"]
+		if stat != "":
+			out.append([p, StaffTraits.stat(m, stat)])
+	out.sort_custom(func(a, b): return a[1] > b[1])
+	return out
+
+
 func set_post(index: int, post: String) -> void:
 	if index < 0 or index >= staff.size() or not POSTS.has(post):
 		return
