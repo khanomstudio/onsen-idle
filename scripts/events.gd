@@ -7,6 +7,8 @@ signal started(ev: Dictionary)
 signal ended(ev: Dictionary, result: String)
 signal rewarded(amount: float)   # おもてなし・追い払いでお金をもらったとき（演出用）
 
+const Famous := preload("res://scripts/famous.gd")
+
 const FIRST_GAP := Vector2(20.0, 40.0)    # 起動してから最初のイベントまで（秒）
 const GAP := Vector2(60.0, 150.0)         # イベントとイベントの間（秒）
 const TAME_GOAL := 5                      # 餌をこの回数あげると懐いて名物になる
@@ -54,8 +56,7 @@ func _process(delta: float) -> void:
 		_auto_resolve()
 		return
 	if active["remaining"] <= 0.0:
-		var def: Dictionary = DEFS[active["id"]]
-		_finish("left" if def["kind"] == "guest" else "timeout")
+		_finish("left" if current()["kind"] == "guest" else "timeout")
 
 
 # ---------------------------------------------------------------- 収入への影響
@@ -63,7 +64,7 @@ func _process(delta: float) -> void:
 func income_multiplier() -> float:
 	var m := 1.0
 	if not active.is_empty():
-		m *= float(DEFS[active["id"]].get("mult", 1.0))
+		m *= float(current().get("mult", 1.0))
 	return m * (1.0 + TAME_BONUS * tamed_count())
 
 
@@ -89,7 +90,7 @@ func tamed_count() -> int:
 func current() -> Dictionary:
 	if active.is_empty():
 		return {}
-	return DEFS[active["id"]]
+	return active["def"]
 
 
 func can_chase() -> bool:
@@ -134,7 +135,8 @@ func welcome(share: float = 1.0) -> void:
 	var def := current()
 	if def.is_empty() or def["kind"] != "guest":
 		return
-	_reward(share * GameState.rate() * float(def["reward_sec"]) * (1.0 + GameState.bonus("guest_reward")) * GameState.food_multiplier() * GameState.charm_multiplier())
+	var mult := Famous.RECOGNIZE_BONUS if def.has("recognize") else 1.0
+	_reward(share * mult * GameState.rate() * float(def["reward_sec"]) * (1.0 + GameState.bonus("guest_reward")) * GameState.food_multiplier() * GameState.charm_multiplier())
 	_finish("welcomed" if share >= 1.0 else "auto")
 	if _rng.randf() < 0.4 + GameState.bonus("item_luck"):
 		GameState.give_item()
@@ -154,7 +156,7 @@ func simulate_offline(away_sec: float, earned: float) -> Dictionary:
 	var animals := 0
 	var bonus := 0.0
 	for _i in visits:
-		var id := _pick()
+		var id := _pick(false)
 		var def: Dictionary = DEFS[id]
 		var auto := GameState.auto_on("events")
 		if def["kind"] == "guest" and (has_desk or auto):
@@ -168,7 +170,16 @@ func simulate_offline(away_sec: float, earned: float) -> Dictionary:
 
 # ---------------------------------------------------------------- 内部
 
-func _pick() -> String:
+## 次のイベントを選ぶ。special なら名物客・元従業員の来訪も混ぜる（"famous:<id>" / "legend:<番号>"）
+func _pick(special: bool = true) -> String:
+	if special:
+		var r0 := _rng.randf()
+		var famous := Famous.for_era(str(GameState.era()["name"]))
+		if r0 < Famous.CHANCE and not famous.is_empty():
+			return "famous:" + str(famous[_rng.randi_range(0, famous.size() - 1)]["id"])
+		var old := GameState.visiting_legends()
+		if r0 < Famous.CHANCE + Famous.LEGEND_CHANCE and not old.is_empty():
+			return "legend:%d" % int(old[_rng.randi_range(0, old.size() - 1)])
 	var total := 0
 	var pool := []
 	for id in DEFS:
@@ -185,10 +196,24 @@ func _pick() -> String:
 	return pool[0]
 
 
+func def_of(id: String) -> Dictionary:
+	if id.begins_with("famous:"):
+		var g := Famous.get_def(id.substr(7))
+		var d := Famous.event_def(g)
+		var k := GameState.recognizable_keepsake(g)
+		if k != "":
+			d["recognize"] = k
+		return d
+	if id.begins_with("legend:"):
+		var i := int(id.substr(7))
+		return Famous.legend_event_def(GameState.legends[i], i)
+	return DEFS[id]
+
+
 func _start(id: String) -> void:
-	active = {"id": id, "remaining": float(DEFS[id]["duration"])}
-	started.emit(DEFS[id])
-	var def: Dictionary = DEFS[id]
+	var def := def_of(id)
+	active = {"id": id, "remaining": float(def["duration"]), "def": def}
+	started.emit(def)
 	# スキル「看板娘」：客を自動でおもてなし
 	if def["kind"] == "guest" and GameState.skill_sum("auto_welcome") > 0.0:
 		welcome()
@@ -207,7 +232,7 @@ func _start(id: String) -> void:
 	if id == "monkey":
 		for m in GameState.staff:
 			if m["role"] == "湯番" and int(m["level"]) >= GUARD_LEVEL:
-				_reward(GameState.rate() * float(DEFS[id]["reward_sec"]))
+				_reward(GameState.rate() * float(def["reward_sec"]))
 				_finish("guarded")
 				return
 
@@ -236,7 +261,7 @@ func _reward(amount: float) -> void:
 
 
 func _finish(result: String) -> void:
-	var def: Dictionary = DEFS[active["id"]]
+	var def := current()
 	active = {}
 	_next = _rng.randf_range(GAP.x, GAP.y) * (1.0 - GameState.bonus("event_gap")) * GameState.inn_gap_multiplier()
 	GameState.save_game()

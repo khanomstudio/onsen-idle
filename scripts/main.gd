@@ -1662,6 +1662,16 @@ func _history_text() -> String:
 			int(h.get("stars", 0)), int(h.get("springs", 0)), rule.get("name", "―"),
 			"　伝説：" + "、".join(legends) if not legends.is_empty() else ""])
 	lines.append("%s・%s（いま）" % [_gen_name(GameState.generation), GameState.era()["name"]])
+	# 宿帳と蔵（代を越えて残る）
+	var names := []
+	for g in GameState.Famous.GUESTS:
+		names.append(g["name"] if GameState.guestbook.has(g["id"]) else "？？？")
+	lines.append("宿帳（名物客 %d/%d）：%s" % [GameState.guestbook.size(), GameState.Famous.GUESTS.size(), "、".join(names)])
+	if not GameState.keepsakes.is_empty():
+		var ks := []
+		for k in GameState.keepsakes:
+			ks.append("%s%s" % [k["name"], "✓" if k.get("found", false) else ""])
+		lines.append("蔵の忘れ物：" + "、".join(ks) + "（✓は後の時代の客が気づいた物）")
 	return "\n".join(lines)
 
 
@@ -2216,10 +2226,12 @@ func _refresh_event() -> void:
 		return
 	var left := int(ceil(float(Events.active["remaining"])))
 	var kind: String = def["kind"]
-	var pic := "res://art/placeholder/event_%s.png" % Events.active["id"]
+	var pic := "res://art/placeholder/event_%s.png" % def.get("pic", Events.active["id"])
 	if ResourceLoader.exists(pic):
 		_event_picture.texture = load(pic)
 	_event_label.text = "%s（あと%d秒）" % [def["title"], left]
+	if def.has("line"):
+		_event_label.text += "\n「%s」" % def["line"]
 	var auto_left := Events.auto_left()
 	if auto_left > 0.0 and (kind == "guest" or (kind == "animal" and Events.can_chase())):
 		_event_label.text += "　%d秒後おまかせ" % ceili(auto_left)
