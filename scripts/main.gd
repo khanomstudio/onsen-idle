@@ -160,6 +160,11 @@ var _ad_panel: Panel                 # 宣伝と知名度
 var _pet_panel: Panel                # ペット
 var _req_panel: Panel                # 頼みごと
 var _book_panel: Panel               # 宿の図鑑
+var _story_panel: Panel              # 女将の日記（7章の話）
+var _story_tabs: Array = []
+var _story_text: RichTextLabel
+var _story_button: Button
+var _story_chapter := 0
 var _book_box: VBoxContainer
 var _book_summary: Label
 var _book_button: Button
@@ -209,6 +214,7 @@ func _ready() -> void:
 	# レベルアップ・アイテム・資格・遠征の結果などは日誌にまとめる。珍しいものだけ知らせる
 	GameState.journal_added.connect(_on_journal_added)
 	GameState.bustle_changed.connect(_on_bustle_changed)
+	GameState.story_page.connect(func(c, _p): _show_notice("女将の日記に新しいページ（第%d章「%s」）" % [c + 1, GameState.Story.CHAPTERS[c]["title"]]))
 	GameState.book_milestone.connect(func(lv): _show_notice("宿の図鑑が%d件に！ 収入がずっと +%d%%" % [lv * GameState.BOOK_STEP, int(round(GameState.BOOK_BONUS * 100.0 * lv))]))
 	GameState.stray_arrived.connect(func(id): _show_notice("%s。ペットの画面で迎えられます" % GameState.Pets.STRAY_LINES.get(id, "迷い子が来た")))
 	GameState.raid_changed.connect(_on_raid_changed)
@@ -315,6 +321,12 @@ func _build_ui() -> void:
 	_book_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_book_button.pressed.connect(func(): _open_overlay(_book_panel, not _book_panel.visible))
 	coin_row.add_child(_book_button)
+	_story_button = Button.new()
+	_story_button.add_theme_font_size_override("font_size", 12)
+	_story_button.tooltip_text = "女将の日記：代々の女将が書きついだ話"
+	_story_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_story_button.pressed.connect(func(): _open_story(not _story_panel.visible))
+	coin_row.add_child(_story_button)
 
 	_rate_label = Label.new()
 	left.add_child(_rate_label)
@@ -445,10 +457,11 @@ func _build_ui() -> void:
 	_build_pet_panel()
 	_build_req_panel()
 	_build_book_panel()
+	_build_story_panel()
 	_build_opening_panel()
 	_build_big_ui()
 	var theme := _make_theme()
-	for c in [_inn, _skill_panel, _equip_panel, _staff_skill_panel, _profile_panel, _office_panel, _rest_panel, _career_panel, _rating_panel, _era_panel, _quest_panel, _auto_panel, _journal_panel, _system_panel, _title_panel, _skin_panel, _spring_panel, _policy_panel, _post_panel, _ad_panel, _pet_panel, _req_panel, _book_panel, _open_panel, _bar, _big_ui, _event_panel]:
+	for c in [_inn, _skill_panel, _equip_panel, _staff_skill_panel, _profile_panel, _office_panel, _rest_panel, _career_panel, _rating_panel, _era_panel, _quest_panel, _auto_panel, _journal_panel, _system_panel, _title_panel, _skin_panel, _spring_panel, _policy_panel, _post_panel, _ad_panel, _pet_panel, _req_panel, _book_panel, _story_panel, _open_panel, _bar, _big_ui, _event_panel]:
 		c.theme = theme
 
 	_notice_label = Label.new()
@@ -1444,7 +1457,7 @@ func _set_skills_open(open: bool) -> void:
 
 ## 宿パネルの上に重ねる画面（スキル・装備・評価）を1つだけ開く。open=false で閉じる
 func _open_overlay(panel: Panel, open: bool) -> void:
-	for p in [_skill_panel, _equip_panel, _rating_panel, _staff_skill_panel, _profile_panel, _office_panel, _rest_panel, _career_panel, _era_panel, _quest_panel, _auto_panel, _journal_panel, _system_panel, _title_panel, _skin_panel, _spring_panel, _policy_panel, _post_panel, _ad_panel, _pet_panel, _req_panel, _book_panel, _open_panel]:
+	for p in [_skill_panel, _equip_panel, _rating_panel, _staff_skill_panel, _profile_panel, _office_panel, _rest_panel, _career_panel, _era_panel, _quest_panel, _auto_panel, _journal_panel, _system_panel, _title_panel, _skin_panel, _spring_panel, _policy_panel, _post_panel, _ad_panel, _pet_panel, _req_panel, _book_panel, _story_panel, _open_panel]:
 		p.visible = open and p == panel
 	# 画面を閉じたら、帳場を開いていたなら帳場へ、景色だったなら小さな帳場へ戻る
 	_inn.visible = not open and _desk_open
@@ -2404,6 +2417,7 @@ func _refresh() -> void:
 	_refresh_pets()
 	_refresh_requests()
 	_refresh_book()
+	_refresh_story()
 	_refresh_event()
 
 
@@ -3250,6 +3264,100 @@ func _refresh_ads() -> void:
 		var tail := "あと%d秒" % ceili(wait) if wait > 0.0 else "%s 円" % _format(GameState.ad_cost(def))
 		b.text = "%s\n知名度 +%d\n%s" % [def["name"], int(def["fame"]), tail]
 		b.disabled = not GameState.can_advertise(i)
+
+
+# ---------------------------------------------------------------- 女将の日記
+
+const KANJI_NUM := ["一", "二", "三", "四", "五", "六", "七"]
+
+
+func _build_story_panel() -> void:
+	_story_panel = Panel.new()
+	_story_panel.size = INN_SIZE
+	_story_panel.add_theme_stylebox_override("panel", _panel_style(Color(0.93, 0.89, 0.8, 0.98)))
+	_story_panel.visible = false
+	add_child(_story_panel)
+
+	var box := VBoxContainer.new()
+	box.position = Vector2(14, 6)
+	box.size = INN_SIZE - Vector2(28, 12)
+	box.add_theme_constant_override("separation", 4)
+	_story_panel.add_child(box)
+	var header := HBoxContainer.new()
+	header.add_theme_constant_override("separation", 4)
+	box.add_child(header)
+	var title := Label.new()
+	title.text = "女将の日記"
+	title.add_theme_font_size_override("font_size", 18)
+	title.add_theme_color_override("font_color", Color(0.3, 0.2, 0.15))
+	header.add_child(title)
+	var spacer := Control.new()
+	spacer.custom_minimum_size = Vector2(10, 0)
+	header.add_child(spacer)
+	for i in GameState.Story.CHAPTERS.size():
+		var b := Button.new()
+		b.text = KANJI_NUM[i]
+		b.custom_minimum_size = Vector2(30, 0)
+		b.toggle_mode = true
+		b.pressed.connect(func():
+			_story_chapter = i
+			_story_text.set_meta("sig", ""))
+		header.add_child(b)
+		_story_tabs.append(b)
+	var fill := Control.new()
+	fill.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	header.add_child(fill)
+	var back := Button.new()
+	back.text = "戻る"
+	back.pressed.connect(func(): _open_story(false))
+	header.add_child(back)
+	_story_text = RichTextLabel.new()
+	_story_text.bbcode_enabled = true
+	_story_text.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_story_text.add_theme_color_override("default_color", Color(0.25, 0.18, 0.12))
+	_story_text.add_theme_font_size_override("normal_font_size", 13)
+	box.add_child(_story_text)
+
+
+## 開くときは、いまの時代の章から
+func _open_story(on: bool) -> void:
+	if on:
+		_story_chapter = maxi(0, GameState.Story.chapter_of(str(GameState.era()["name"])))
+		_story_text.set_meta("sig", "")
+		GameState.story_read()
+	_open_overlay(_story_panel, on)
+
+
+func _refresh_story() -> void:
+	_story_button.text = "日記！" if GameState.story_unread > 0 else "日記"
+	_story_panel.position = _inn.position
+	if not _story_panel.visible:
+		return
+	var S := GameState.Story
+	for i in _story_tabs.size():
+		var open := GameState.story_pages.has(S.key(i, 0))
+		_story_tabs[i].disabled = not open
+		_story_tabs[i].button_pressed = i == _story_chapter
+		_story_tabs[i].tooltip_text = S.CHAPTERS[i]["title"] if open else "まだ読めません（%sの時代に着くと）" % S.CHAPTERS[i]["era"]
+	var sig := "%d|%d" % [_story_chapter, GameState.story_pages.size()]
+	if _story_text.get_meta("sig", "") == sig:
+		return
+	_story_text.set_meta("sig", sig)
+	var ch: Dictionary = S.CHAPTERS[_story_chapter]
+	var lines := ["[b]第%s章　%s[/b]（%s）" % [KANJI_NUM[_story_chapter], ch["title"], ch["era"]]]
+	var hints := ["", "（この時代で★%dになると読めます）" % S.PAGE_STARS, "（この時代の目標を果たすと読めます）"]
+	for p in 3:
+		if GameState.story_pages.has(S.key(_story_chapter, p)):
+			lines.append("　" + str(ch["pages"][p]))
+		else:
+			lines.append("[color=#8a7a66]　……%s[/color]" % hints[p])
+	var clues := GameState.story_clues(_story_chapter)
+	if not clues.is_empty():
+		var names := []
+		for k in clues:
+			names.append(str(k["name"]) + ("（気づいた人がいた）" if k.get("found", false) else ""))
+		lines.append("[color=#6a5a46]蔵の手がかり：%s[/color]" % "、".join(names))
+	_story_text.text = "\n".join(lines)
 
 
 # ---------------------------------------------------------------- 宿の図鑑
