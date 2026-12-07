@@ -3090,8 +3090,13 @@ func next_step() -> Dictionary:
 		return {"text": "湯の勢いが落ちてきました", "sub": "入浴料 ×%.2f。休ませて全快すると、復活祭が起きます" % vigor, "action": "rest", "button": "湯を休ませる"}
 	if journal_has_rare():
 		return {"text": "日誌に珍しい出来事が書かれています", "sub": "名物客や源泉の話かも", "action": "journal", "button": "日誌を読む"}
-	if coins >= bath_cost():
-		return {"text": "湯船を増やしましょう", "sub": "湯船3つごとに、雇える人が1人増えます", "action": "bath", "button": "増やす %d円" % bath_cost()}
+	# 湯船を勧めるのは、雇える枠が埋まっているときだけ（枠が空いているのに湯船を勧め続けないように）
+	if staff.size() >= max_staff() and coins >= bath_cost():
+		var more := 3 - baths % 3
+		return {"text": "湯船を増やしましょう", "sub": "あと%dつで、雇える人が1人増えます" % more, "action": "bath", "button": "増やす %d円" % bath_cost()}
+	if staff.size() < max_staff() and candidates.is_empty():
+		return {"text": "雇える枠が空いています（%d/%d）" % [staff.size(), max_staff()], "sub": "雇用所に次の人が来るまで あと%d分" % maxi(1, int(ceil(office_refresh_left / 60.0))),
+			"action": "office", "button": "雇用所へ"}
 	if not drilling and not target.is_empty() and coins >= spring_cost(target):
 		return {"text": "次の源泉を掘りましょう", "sub": "%sまで%dm・収入×%.2f" % [target["name"], int(target["depth"]), target["mult"]],
 			"action": "drill", "button": "掘る %d円" % spring_cost(target)}
