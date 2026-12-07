@@ -14,6 +14,11 @@
 - 30秒ごとと終了時に自動セーブ。次に起動すると、留守中の収入と従業員の経験値（最大8時間ぶん）が入る
 - 「×」でセーブして終了
 
+## 仮の絵
+
+`art/placeholder/` の絵は、本番の絵ができるまでのつなぎ。`python tools/make_placeholder_sprites.py` で作り直せる。
+宿パネルの左に、宿・湯船・湯気・従業員・客・動物が並び、従業員は歩き回り、客は入口から湯船へ通う。
+
 ## 開き方
 
 1. Godot を起動し、プロジェクトマネージャーで「インポート」を押す
@@ -32,6 +37,8 @@
 | `scripts/main.gd` | ウィンドウの配置、宿の表示、クリック範囲 |
 | `scripts/game_state.gd` | お金・湯船・従業員、セーブ／ロード、留守中の進行 |
 | `scripts/events.gd` | 突発イベントと野生動物、留守中のイベント |
+| `scripts/inn_scene.gd` | 宿の景色（仮のドット絵）の表示と動き |
+| `tools/make_placeholder_sprites.py` | 仮のドット絵を作るスクリプト |
 
 セーブデータの場所：Windows は `%APPDATA%\Godot\app_userdata\温泉宿（仮）\save.json`、
 Mac は `~/Library/Application Support/Godot/app_userdata/温泉宿（仮）/save.json`。
