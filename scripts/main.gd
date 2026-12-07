@@ -28,6 +28,10 @@ var _skill_panel: Panel
 var _skill_header: Label
 var _skill_hover := ""             # マウスを乗せているスキルの説明
 var _skill_buttons: Dictionary = {}   # スキルid → Button
+var _rating_button: Button
+var _rating_panel: Panel
+var _rating_header: Label
+var _rating_rows: Dictionary = {}     # "inn" / "onsen" / "food" → {bar, label, button}
 var _equip_panel: Panel
 var _equip_header: Label
 var _equip_list: VBoxContainer
@@ -134,6 +138,10 @@ func _build_ui() -> void:
 	_staff_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	header.add_child(_staff_title)
 
+	_rating_button = Button.new()
+	_rating_button.pressed.connect(func(): _open_overlay(_rating_panel, not _rating_panel.visible))
+	header.add_child(_rating_button)
+
 	_skill_button = Button.new()
 	_skill_button.pressed.connect(func(): _set_skills_open(not _skill_panel.visible))
 	header.add_child(_skill_button)
@@ -157,6 +165,7 @@ func _build_ui() -> void:
 	_build_event_bar()
 	_build_skill_panel()
 	_build_equip_panel()
+	_build_rating_panel()
 
 	_notice_label = Label.new()
 	_notice_label.size = Vector2(INN_SIZE.x, 24)
@@ -259,11 +268,8 @@ func _build_equip_panel() -> void:
 ## index 番目の従業員の装備画面を開く（-1 で閉じる）
 func _open_equip(index: int) -> void:
 	_equip_target = index
-	_equip_panel.visible = index >= 0
-	_skill_panel.visible = false
-	_inn.visible = index < 0
 	_rebuild_equip_list()
-	_refresh()
+	_open_overlay(_equip_panel, index >= 0)
 
 
 func _rebuild_equip_list() -> void:
@@ -307,10 +313,109 @@ func _on_equip_pressed(id: String) -> void:
 
 
 func _set_skills_open(open: bool) -> void:
-	_skill_panel.visible = open
-	_equip_panel.visible = false
+	_open_overlay(_skill_panel, open)
+
+
+## 宿パネルの上に重ねる画面（スキル・装備・評価）を1つだけ開く。open=false で閉じる
+func _open_overlay(panel: Panel, open: bool) -> void:
+	for p in [_skill_panel, _equip_panel, _rating_panel]:
+		p.visible = open and p == panel
 	_inn.visible = not open
 	_refresh()
+
+
+## 宿・温泉・料理の評価の画面
+func _build_rating_panel() -> void:
+	_rating_panel = Panel.new()
+	_rating_panel.size = INN_SIZE
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(0.17, 0.21, 0.2, 0.97)
+	style.set_corner_radius_all(10)
+	_rating_panel.add_theme_stylebox_override("panel", style)
+	_rating_panel.visible = false
+	add_child(_rating_panel)
+
+	var box := VBoxContainer.new()
+	box.position = Vector2(12, 8)
+	box.size = INN_SIZE - Vector2(24, 16)
+	box.add_theme_constant_override("separation", 6)
+	_rating_panel.add_child(box)
+
+	var header := HBoxContainer.new()
+	box.add_child(header)
+	_rating_header = Label.new()
+	_rating_header.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	header.add_child(_rating_header)
+	var back := Button.new()
+	back.text = "戻る"
+	back.pressed.connect(func(): _open_overlay(_rating_panel, false))
+	header.add_child(back)
+
+	for key in ["inn", "onsen", "food"]:
+		var row := HBoxContainer.new()
+		box.add_child(row)
+		var name_label := Label.new()
+		name_label.text = {"inn": "宿", "onsen": "温泉", "food": "料理"}[key]
+		name_label.custom_minimum_size = Vector2(44, 0)
+		row.add_child(name_label)
+		var bar := ProgressBar.new()
+		bar.max_value = 150
+		bar.show_percentage = false
+		bar.custom_minimum_size = Vector2(150, 14)
+		bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		row.add_child(bar)
+		var label := Label.new()
+		label.add_theme_font_size_override("font_size", 12)
+		label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		label.clip_text = true
+		label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		row.add_child(label)
+		var button := Button.new()
+		button.add_theme_font_size_override("font_size", 12)
+		if key == "inn":
+			button.pressed.connect(func(): GameState.upgrade_inn())
+		elif key == "food":
+			button.pressed.connect(func(): GameState.upgrade_kitchen())
+		else:
+			button.visible = false
+		row.add_child(button)
+		_rating_rows[key] = {"bar": bar, "label": label, "button": button}
+
+	var hint := Label.new()
+	hint.text = "3つの合計で★が決まり、★1つごとに収入 +5%"
+	hint.add_theme_font_size_override("font_size", 12)
+	hint.modulate = Color(1, 1, 1, 0.7)
+	box.add_child(hint)
+
+
+func _star_text(n: int) -> String:
+	return "★".repeat(n) + "☆".repeat(5 - n)
+
+
+func _refresh_rating() -> void:
+	var st := GameState.stars()
+	_rating_button.text = "★%d" % st
+	_rating_panel.position = _inn.position
+	if not _rating_panel.visible:
+		return
+	var total := GameState.param_inn() + GameState.param_onsen() + GameState.param_food()
+	var next_text := ""
+	if st < 5:
+		next_text = "　・　次の★まで あと %d" % (GameState.STAR_STEPS[st - 1] - total)
+	_rating_header.text = "宿の評価 %s（合計 %d）%s" % [_star_text(st), total, next_text]
+	var rows := {
+		"inn": [GameState.param_inn(), "客がよく来る（イベント間隔 ×%.2f）" % GameState.inn_gap_multiplier(), "改装する（%s 円）" % _format(GameState.inn_upgrade_cost()), GameState.inn_upgrade_cost()],
+		"onsen": [GameState.param_onsen(), "収入 ×%.2f（湯船・源泉・湯番で上がる）" % GameState.onsen_multiplier(), "", 0],
+		"food": [GameState.param_food(), "客の報酬 ×%.2f（台所・料理人で上がる）" % GameState.food_multiplier(), "台所を広げる（%s 円）" % _format(GameState.kitchen_upgrade_cost()), GameState.kitchen_upgrade_cost()],
+	}
+	for key in rows:
+		var r: Dictionary = _rating_rows[key]
+		var v: Array = rows[key]
+		r["bar"].value = v[0]
+		r["label"].text = "%d　%s" % [v[0], v[1]]
+		if v[2] != "":
+			r["button"].text = v[2]
+			r["button"].disabled = GameState.coins < v[3]
 
 
 func _refresh_skills() -> void:
@@ -318,6 +423,7 @@ func _refresh_skills() -> void:
 	_skill_button.text = "スキル（%d）" % free_pts if free_pts > 0 else "スキル"
 	_skill_panel.position = _inn.position
 	_equip_panel.position = _inn.position
+	_rating_panel.position = _inn.position
 	if not _skill_panel.visible:
 		return
 	var next_at := GameState.Skills.next_reputation_at(GameState.total_earned)
@@ -422,6 +528,7 @@ func _refresh() -> void:
 	_refresh_baths()
 	_refresh_staff()
 	_refresh_skills()
+	_refresh_rating()
 	_refresh_event()
 
 

@@ -54,6 +54,8 @@ var springs: Array = []             # 見つけた源泉の id
 var skills: Array = []              # 覚えたスキルの id
 var total_earned: float = 0.0       # これまでに稼いだ合計（評判ポイントのもと）
 var items: Dictionary = {}          # 持っているアイテム（装備していないもの）: id → 個数
+var inn_level: int = 0              # 宿の改装の段階
+var kitchen_level: int = 0          # 台所の拡張の段階
 var _last_rep := 0
 
 # 起動時に計算した「留守中の出来事」
@@ -113,7 +115,7 @@ func rate() -> float:
 			"料理人":
 				cook += 0.05 * lv
 	var base := (baths * 1.0 * (1.0 + bath_bonus) + desk) * (1.0 + cook)
-	return base * (1.0 + skill_sum("income") + item_income) * spring_multiplier() * Events.income_multiplier()
+	return base * (1.0 + skill_sum("income") + item_income) * onsen_multiplier() * star_multiplier() * spring_multiplier() * Events.income_multiplier()
 
 
 # ---------------------------------------------------------------- 湯船
@@ -269,6 +271,93 @@ func _drill(seconds: float) -> Dictionary:
 	return {}
 
 
+# ---------------------------------------------------------------- 宿・温泉・料理の評価
+# 3つの評価値と、その合計で決まる宿のランク（★1〜5）。
+#   宿（快適さ）：改装の段階と受付のレベル → 客がよく来る（イベントの間隔が短くなる）
+#   温泉（湯の質）：湯船の数・見つけた源泉・湯番のレベル → 収入アップ
+#   料理（味）：台所の段階と料理人のレベル → 客の報酬アップ
+#   ★ランク：収入 +5% ずつ
+
+const STAR_STEPS := [60, 120, 200, 300]   # ★2, ★3, ★4, ★5 になる合計値
+
+
+func _role_levels(role: String) -> int:
+	var n := 0
+	for m in staff:
+		if m["role"] == role:
+			n += int(m["level"])
+	return n
+
+
+func param_inn() -> int:
+	return 10 + inn_level * 12 + _role_levels("受付") * 3
+
+
+func param_onsen() -> int:
+	return 10 + baths * 2 + springs.size() * 12 + _role_levels("湯番") * 3
+
+
+func param_food() -> int:
+	return 10 + kitchen_level * 12 + _role_levels("料理人") * 3
+
+
+func stars() -> int:
+	var total := param_inn() + param_onsen() + param_food()
+	var n := 1
+	for step in STAR_STEPS:
+		if total >= step:
+			n += 1
+	return n
+
+
+func onsen_multiplier() -> float:
+	return 1.0 + param_onsen() / 400.0
+
+
+func star_multiplier() -> float:
+	return 1.0 + 0.05 * (stars() - 1)
+
+
+## 客の報酬にかかる倍率（料理）
+func food_multiplier() -> float:
+	return 1.0 + param_food() / 100.0
+
+
+## イベントの間隔にかかる倍率（宿）。1より小さいほどよく起きる
+func inn_gap_multiplier() -> float:
+	return 100.0 / (100.0 + param_inn())
+
+
+func inn_upgrade_cost() -> int:
+	return int(300.0 * pow(2.2, inn_level))
+
+
+func kitchen_upgrade_cost() -> int:
+	return int(300.0 * pow(2.2, kitchen_level))
+
+
+func upgrade_inn() -> bool:
+	var cost := inn_upgrade_cost()
+	if coins < cost:
+		return false
+	coins -= cost
+	inn_level += 1
+	save_game()
+	changed.emit()
+	return true
+
+
+func upgrade_kitchen() -> bool:
+	var cost := kitchen_upgrade_cost()
+	if coins < cost:
+		return false
+	coins -= cost
+	kitchen_level += 1
+	save_game()
+	changed.emit()
+	return true
+
+
 # ---------------------------------------------------------------- アイテム
 
 ## アイテムを1つ手に入れる（id が空ならランダム）
@@ -375,6 +464,8 @@ func save_game() -> void:
 		"springs": springs,
 		"skills": skills,
 		"items": items,
+		"inn_level": inn_level,
+		"kitchen_level": kitchen_level,
 		"total_earned": total_earned,
 		"saved_at": Time.get_unix_time_from_system(),
 	}
@@ -420,6 +511,8 @@ func load_game() -> void:
 		if not Skills.get_def(str(id)).is_empty():
 			skills.append(str(id))
 	total_earned = float(data.get("total_earned", coins))
+	inn_level = int(data.get("inn_level", 0))
+	kitchen_level = int(data.get("kitchen_level", 0))
 	items = {}
 	var item_data = data.get("items", {})
 	if typeof(item_data) == TYPE_DICTIONARY:
