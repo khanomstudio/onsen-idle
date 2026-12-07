@@ -1,0 +1,303 @@
+extends Node2D
+## 宿パネルの左に、宿の建物・湯船・従業員・客・動物を仮のドット絵で並べる。
+## 見た目だけの部分なので、クリックは受けない（後ろのアプリに抜ける）。
+## main.gd が位置（右下の角）を決めて place() を呼ぶ。
+
+const SCALE := 3.0
+const WIDTH := 620.0          # この景色の横幅（拡大後のpx）
+const MAX_TUBS := 5
+const MAX_STAFF_SHOWN := 6
+const MAX_GUESTS := 3
+const ART := "res://art/placeholder/"
+
+const GUEST_TEX := ["guest_yukata", "guest_yukata2"]
+
+var _ground := 0.0            # 地面の y
+var _left := 0.0              # 景色の左端の x
+var _inn: Sprite2D
+var _tubs: Array[Sprite2D] = []
+var _steams: Array[Sprite2D] = []
+var _staff_sprites: Array[Sprite2D] = []
+var _guests: Array[Sprite2D] = []
+var _event_animal: Sprite2D
+var _drill: Sprite2D
+var _tamed: Dictionary = {}   # 動物id → Sprite2D
+var _guest_timer := 3.0
+var _steam_timer := 0.0
+var _rng := RandomNumberGenerator.new()
+
+
+func _ready() -> void:
+	_rng.randomize()
+	_inn = _sprite("inn")
+	add_child(_inn)
+	_drill = _sprite("drill")
+	_drill.visible = false
+	add_child(_drill)
+	GameState.changed.connect(_sync)
+	Events.started.connect(func(_ev): _sync_event())
+	Events.ended.connect(func(_ev, _r): _sync_event(); _sync_tamed())
+
+
+## 景色の右下の角（ウィンドウ内の座標）を受け取って並べ直す
+func place(bottom_right: Vector2) -> void:
+	_ground = bottom_right.y
+	_left = bottom_right.x - WIDTH
+	_inn.position = Vector2(_left, _ground) + Vector2(0, -_inn.texture.get_height() * SCALE)
+	_drill.position = Vector2(_left + WIDTH - 16 * SCALE, _ground - _drill.texture.get_height() * SCALE)
+	for i in _tubs.size():
+		_tubs[i].position = _tub_pos(i)
+		_steams[i].position = _tub_pos(i) + Vector2(20, -30)
+	_sync()
+	_sync_tamed()
+	_sync_event()
+
+
+func _process(delta: float) -> void:
+	# 湯気をゆらす
+	_steam_timer += delta
+	if _steam_timer >= 0.35:
+		_steam_timer = 0.0
+		for s in _steams:
+			s.frame = (s.frame + 1) % 3
+
+	# 客をときどき入口から送り出す
+	_guest_timer -= delta
+	if _guest_timer <= 0.0:
+		_guest_timer = _rng.randf_range(6.0, 12.0)
+		if _guests.size() < MAX_GUESTS and not _tubs.is_empty():
+			_spawn_guest()
+
+	# 事件中の動物はぴょこぴょこ動かす
+	if _drill.visible and GameState.drilling:
+		_drill.offset.y = sin(Time.get_ticks_msec() / 90.0) * 0.6
+
+	if _event_animal:
+		_event_animal.offset.y = -absf(sin(Time.get_ticks_msec() / 150.0)) * 2.0
+
+
+## 景色が描かれる範囲の外形（左下から時計回りに、景色の右端まで）。
+## Windows では「クリックできる範囲」の外は描かれないので、main.gd がこれを範囲に含める。
+func outline_points() -> PackedVector2Array:
+	var bottom := _ground + 8
+	var inn_w := _inn.texture.get_width() * SCALE
+	var inn_h := _inn.texture.get_height() * SCALE + 4
+	var strip := 60.0                                   # 人・湯船・湯気が収まる高さ
+	var drill_w := _drill.texture.get_width() * SCALE
+	var drill_h := _drill.texture.get_height() * SCALE + 4
+	var right := _left + WIDTH
+	return PackedVector2Array([
+		Vector2(_left, bottom),
+		Vector2(_left, _ground - inn_h),
+		Vector2(_left + inn_w, _ground - inn_h),
+		Vector2(_left + inn_w, _ground - strip),
+		Vector2(right - drill_w, _ground - strip),
+		Vector2(right - drill_w, _ground - drill_h),
+		Vector2(right, _ground - drill_h),
+	])
+
+
+# ---------------------------------------------------------------- 同期
+
+func _sync() -> void:
+	_sync_tubs()
+	_sync_staff()
+	_sync_equipment()
+	_drill.visible = GameState.drilling or not GameState.springs.is_empty()
+
+
+func _sync_tubs() -> void:
+	var want := mini(GameState.baths, MAX_TUBS)
+	while _tubs.size() < want:
+		var i := _tubs.size()
+		var tub := _sprite("tub")
+		tub.position = _tub_pos(i)
+		add_child(tub)
+		_tubs.append(tub)
+		var steam := _sprite("steam", 3)
+		steam.frame = i % 3
+		steam.position = _tub_pos(i) + Vector2(20, -30)
+		add_child(steam)
+		_steams.append(steam)
+
+
+func _sync_staff() -> void:
+	var staff: Array = GameState.staff
+	var want := mini(staff.size(), MAX_STAFF_SHOWN)
+	while _staff_sprites.size() < want:
+		var m: Dictionary = staff[_staff_sprites.size()]
+		var sp := _staff_sprite(m)
+		sp.position = Vector2(_area_x(_rng.randf()), _ground - sp.texture.get_height() * SCALE)
+		add_child(sp)
+		_staff_sprites.append(sp)
+		_wander(sp)
+
+
+## 装備が変わった従業員の絵を付け替える
+func _sync_equipment() -> void:
+	for i in _staff_sprites.size():
+		var sp := _staff_sprites[i]
+		var item: String = GameState.staff[i].get("item", "")
+		if sp.get_meta("item", "") == item:
+			continue
+		sp.set_meta("item", item)
+		var equip: Sprite2D = sp.get_node_or_null("Equip")
+		if equip == null:
+			equip = Sprite2D.new()
+			equip.name = "Equip"
+			equip.centered = false
+			sp.add_child(equip)
+		equip.texture = load(ART + "equip_" + item + ".png") if item != "" else null
+		equip.flip_h = sp.flip_h
+
+
+func _sync_event() -> void:
+	if _event_animal:
+		_event_animal.queue_free()
+		_event_animal = null
+	var def := Events.current()
+	if def.is_empty():
+		return
+	var id: String = Events.active["id"]
+	if id == "group":
+		_spawn_group()
+		return
+	var tex := ""
+	if def["kind"] == "animal":
+		tex = id
+	elif id == "painter":
+		tex = "guest_painter"
+	elif id == "regular":
+		tex = "guest_regular"
+	if tex == "":
+		return
+	_event_animal = _sprite(tex, 2 if tex.begins_with("guest_") else 1)
+	var h := _event_animal.texture.get_height() * SCALE
+	if id == "monkey" and not _tubs.is_empty():
+		_event_animal.position = _tubs[0].position + Vector2(18, -h + 12)   # 湯船につかるサル
+	else:
+		_event_animal.position = Vector2(_area_x(0.6), _ground - h)
+	add_child(_event_animal)
+
+
+func _sync_tamed() -> void:
+	for id in ["monkey", "boar", "tanuki"]:
+		if Events.is_tamed(id) and not _tamed.has(id):
+			var sp := _sprite(id)
+			var h := sp.texture.get_height() * SCALE
+			if id == "monkey" and not _tubs.is_empty():
+				sp.position = _tubs[mini(1, _tubs.size() - 1)].position + Vector2(26, -h + 12)
+			else:
+				sp.position = Vector2(_left + 4 + 40 * _tamed.size(), _ground - h)
+			add_child(sp)
+			_tamed[id] = sp
+
+
+# ---------------------------------------------------------------- 動き
+
+## 従業員を湯船のあたりで行ったり来たりさせる
+func _wander(sp: Sprite2D) -> void:
+	if not is_instance_valid(sp):
+		return
+	var target := _area_x(_rng.randf())
+	var dist := absf(target - sp.position.x)
+	_set_flip(sp, target < sp.position.x)
+	var tw := create_tween()
+	tw.tween_method(func(x): _step(sp, x), sp.position.x, target, dist / 40.0)
+	tw.tween_callback(func(): sp.frame = 0)
+	tw.tween_interval(_rng.randf_range(1.5, 4.0))
+	tw.tween_callback(func(): _wander(sp))
+
+
+## 入口から湯船まで歩き、しばらく入って、入口に戻って消える客
+func _spawn_guest(tex := "", delay := 0.0) -> void:
+	if tex == "":
+		tex = GUEST_TEX[_rng.randi_range(0, GUEST_TEX.size() - 1)]
+	var sp := _sprite(tex, 2)
+	sp.visible = delay <= 0.0
+	var door := _inn.position.x + 28 * SCALE - 15
+	var y := _ground - sp.texture.get_height() * SCALE
+	sp.position = Vector2(door, y)
+	add_child(sp)
+	_guests.append(sp)
+	var tub: Sprite2D = _tubs[_rng.randi_range(0, _tubs.size() - 1)]
+	var spot := tub.position.x + 20
+	var tw := create_tween()
+	if delay > 0.0:
+		tw.tween_interval(delay)
+		tw.tween_callback(func(): sp.visible = true)
+	tw.tween_method(func(x): _step(sp, x), door, spot, absf(spot - door) / 50.0)
+	tw.tween_callback(func(): sp.frame = 0)
+	tw.tween_interval(_rng.randf_range(4.0, 8.0))
+	tw.tween_callback(func(): _set_flip(sp, true))
+	tw.tween_method(func(x): _step(sp, x), spot, door, absf(spot - door) / 50.0)
+	tw.tween_callback(_remove_guest.bind(sp))
+
+
+## 団体客：旗を持った添乗員のあとに、浴衣の客がぞろぞろ続く
+func _spawn_group() -> void:
+	if _tubs.is_empty():
+		return
+	_spawn_guest("guest_guide")
+	for i in 3:
+		_spawn_guest("", 0.7 * (i + 1))
+
+
+func _remove_guest(sp: Sprite2D) -> void:
+	_guests.erase(sp)
+	sp.queue_free()
+
+
+## 歩く1コマ：位置を動かし、足のコマを交互に切り替える
+func _step(sp: Sprite2D, x: float) -> void:
+	if not is_instance_valid(sp):
+		return
+	sp.position.x = x
+	sp.frame = posmod(int(x / 8.0), 2)
+
+
+# ---------------------------------------------------------------- 道具
+
+## 従業員の絵：役割の体の上に、その人の頭と、役割の帽子を重ねる
+func _staff_sprite(member: Dictionary) -> Sprite2D:
+	var art: Array = GameState.ROLE_ART.get(member["role"], ["desk", ""])
+	var body := _sprite("body_" + art[0], 2)
+	var head := Sprite2D.new()
+	head.texture = load(ART + "head_" + GameState.NAME_ART.get(member["name"], "taro") + ".png")
+	head.centered = false
+	body.add_child(head)
+	if art[1] != "":
+		var hat := Sprite2D.new()
+		hat.texture = load(ART + "hat_" + art[1] + ".png")
+		hat.centered = false
+		body.add_child(hat)
+	return body
+
+
+## 左右の向き。重ねた絵（頭・帽子・装備）も一緒に向きを変える
+func _set_flip(sp: Sprite2D, flip: bool) -> void:
+	sp.flip_h = flip
+	for c in sp.get_children():
+		if c is Sprite2D:
+			c.flip_h = flip
+
+
+func _sprite(tex_name: String, hframes := 1) -> Sprite2D:
+	var sp := Sprite2D.new()
+	sp.texture = load(ART + tex_name + ".png")
+	sp.hframes = hframes
+	sp.centered = false
+	sp.scale = Vector2(SCALE, SCALE)
+	return sp
+
+
+func _tub_pos(i: int) -> Vector2:
+	var x0 := _left + 56 * SCALE + 16
+	return Vector2(x0 + i * (22 * SCALE + 8), _ground - 8 * SCALE)
+
+
+## 湯船が並ぶあたりの横位置（0〜1 → x）
+func _area_x(t: float) -> float:
+	var x0 := _left + 56 * SCALE + 8
+	var x1 := _left + WIDTH - 40
+	return lerpf(x0, x1, t)

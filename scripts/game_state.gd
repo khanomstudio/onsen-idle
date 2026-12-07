@@ -4,6 +4,13 @@ extends Node
 
 signal changed
 signal staff_leveled(member: Dictionary)
+signal spring_found(spring: Dictionary)
+signal reputation_up(total: int)
+signal item_found(item: Dictionary)
+
+const Skills := preload("res://scripts/skills.gd")
+const Items := preload("res://scripts/items.gd")
+const StaffSkills := preload("res://scripts/staff_skills.gd")
 
 const SAVE_PATH := "user://save.json"
 const OFFLINE_CAP_SEC := 8 * 3600   # 留守中に進むのは最大8時間ぶん
@@ -17,15 +24,46 @@ const AUTOSAVE_SEC := 30.0
 const ROLES := ["受付", "湯番", "料理人"]
 const NAMES := ["ゆず", "こはく", "すず", "はな", "そら", "もも", "りん", "たろう", "げん", "うめ", "きく", "ぽん", "なぎ", "ちよ"]
 # 性格：経験値のたまりやすさ
+# 名前 → 絵のファイル名（art/placeholder/head_<名前>.png）
+const NAME_ART := {
+	"ゆず": "yuzu", "こはく": "kohaku", "すず": "suzu", "はな": "hana", "そら": "sora",
+	"もも": "momo", "りん": "rin", "たろう": "taro", "げん": "gen", "うめ": "ume",
+	"きく": "kiku", "ぽん": "pon", "なぎ": "nagi", "ちよ": "chiyo",
+}
+# 役割 → [体の絵, 帽子の絵（なければ空）]
+const ROLE_ART := {"受付": ["desk", ""], "湯番": ["bath", "band"], "料理人": ["cook", "cook"]}
 const TRAITS := {"ふつう": 1.0, "働き者": 1.5, "物覚えがいい": 2.0, "のんびり": 0.7}
+
+# --- 温泉採掘 ---
+# 掘り始めると、留守中も含めて少しずつ深く掘り進む。目標の深さに届くと源泉が見つかる。
+# 見つけた源泉のうち一番良いものの倍率が、収入全体にかかる。
+const SPRINGS := [
+	{"id": "simple", "name": "単純泉", "depth": 100.0, "mult": 1.10, "cost": 200},
+	{"id": "soda", "name": "炭酸泉", "depth": 300.0, "mult": 1.20, "cost": 1500},
+	{"id": "sulfur", "name": "硫黄泉", "depth": 600.0, "mult": 1.35, "cost": 8000},
+	{"id": "nigori", "name": "にごり湯", "depth": 1000.0, "mult": 1.50, "cost": 40000},
+	{"id": "kinsen", "name": "金泉", "depth": 1500.0, "mult": 1.80, "cost": 200000},
+]
+const DRILL_SPEED := 0.5            # 1秒に掘り進む深さ（m）。従業員1人につき +10%
 
 var coins: float = 0.0
 var baths: int = 1
-var staff: Array = []               # [{name, role, trait, level, xp}, ...]
+var staff: Array = []               # [{name, role, trait, level, xp, item, skills}, ...]
+var depth: float = 0.0              # いま掘れている深さ（m）
+var drilling: bool = false
+var springs: Array = []             # 見つけた源泉の id
+var skills: Array = []              # 覚えたスキルの id
+var total_earned: float = 0.0       # これまでに稼いだ合計（評判ポイントのもと）
+var items: Dictionary = {}          # 持っているアイテム（装備していないもの）: id → 個数
+var inn_level: int = 0              # 宿の改装の段階
+var kitchen_level: int = 0          # 台所の拡張の段階
+var _last_rep := 0
 
 # 起動時に計算した「留守中の出来事」
 var offline_earned: float = 0.0
 var offline_levelups: int = 0
+var offline_events: Dictionary = {}   # Events.simulate_offline() の結果
+var offline_spring: String = ""        # 留守中に見つかった源泉の名前
 
 var _ui_tick := 0.0
 var _save_tick := 0.0
@@ -38,9 +76,14 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
-	coins += rate() * delta
+	earn(rate() * delta)
+	var rep := reputation_total()
+	if rep > _last_rep:
+		_last_rep = rep
+		reputation_up.emit(rep)
 	for member in staff:
 		_gain_xp(member, delta)
+	_drill(delta)
 
 	_ui_tick += delta
 	if _ui_tick >= 0.25:
@@ -60,8 +103,11 @@ func rate() -> float:
 	var bath_bonus := 0.0
 	var desk := 0.0
 	var cook := 0.0
+	var item_income := 0.0
 	for member in staff:
-		var lv: int = member["level"]
+		var it: String = member.get("item", "")
+		var lv: float = member["level"] * (1.0 + Items.effect(it, "role")) * (1.0 + StaffSkills.member_sum(member, "power"))
+		item_income += Items.effect(it, "income")
 		match member["role"]:
 			"湯番":
 				bath_bonus += 0.10 * lv
@@ -69,14 +115,15 @@ func rate() -> float:
 				desk += 0.5 * lv
 			"料理人":
 				cook += 0.05 * lv
-	return (baths * 1.0 * (1.0 + bath_bonus) + desk) * (1.0 + cook)
+	var base := (baths * 1.0 * (1.0 + bath_bonus) + desk) * (1.0 + cook)
+	return base * (1.0 + skill_sum("income") + item_income) * onsen_multiplier() * star_multiplier() * spring_multiplier() * Events.income_multiplier()
 
 
 # ---------------------------------------------------------------- 湯船
 
 ## 次の湯船の値段（放置ゲームでよく使う、1.15倍ずつ上がる曲線）
 func bath_cost() -> int:
-	return int(10.0 * pow(1.15, baths - 1))
+	return int(10.0 * pow(1.15, baths - 1) * (1.0 - skill_sum("bath_discount")))
 
 
 func buy_bath() -> bool:
@@ -94,7 +141,7 @@ func buy_bath() -> bool:
 
 ## 雇える人数の上限：湯船3つごとに1人増える
 func max_staff() -> int:
-	return 1 + int(baths / 3.0)
+	return 1 + int(baths / 3.0) + int(skill_sum("staff_slots"))
 
 
 func hire_cost() -> int:
@@ -115,6 +162,8 @@ func hire() -> bool:
 		"trait": _pick_trait(),
 		"level": 1,
 		"xp": 0.0,
+		"item": "",
+		"skills": [],
 	})
 	save_game()
 	changed.emit()
@@ -127,7 +176,7 @@ func xp_to_next(level: int) -> float:
 
 
 func _gain_xp(member: Dictionary, seconds: float) -> int:
-	member["xp"] += seconds * TRAITS.get(member["trait"], 1.0)
+	member["xp"] += seconds * TRAITS.get(member["trait"], 1.0) * (1.0 + Items.effect(member.get("item", ""), "xp") + StaffSkills.member_sum(member, "xp"))
 	var ups := 0
 	while member["xp"] >= xp_to_next(member["level"]):
 		member["xp"] -= xp_to_next(member["level"])
@@ -159,6 +208,303 @@ func _pick_trait() -> String:
 	return "物覚えがいい"
 
 
+# ---------------------------------------------------------------- 温泉採掘
+
+func spring_multiplier() -> float:
+	var best := 1.0
+	for sp in SPRINGS:
+		if springs.has(sp["id"]):
+			best = maxf(best, sp["mult"])
+	return best
+
+
+## いちばん良い源泉の名前（まだなければ空文字）
+func best_spring_name() -> String:
+	var name_ := ""
+	for sp in SPRINGS:
+		if springs.has(sp["id"]):
+			name_ = sp["name"]
+	return name_
+
+
+## 次に目指す源泉（全部見つけたら空の辞書）
+func next_spring() -> Dictionary:
+	for sp in SPRINGS:
+		if not springs.has(sp["id"]):
+			return sp
+	return {}
+
+
+func drill_speed() -> float:
+	return DRILL_SPEED * (1.0 + 0.1 * staff.size()) * (1.0 + bonus("drill_speed"))
+
+
+func can_start_drill() -> bool:
+	var target := next_spring()
+	return not drilling and not target.is_empty() and coins >= int(target["cost"])
+
+
+func start_drill() -> bool:
+	if not can_start_drill():
+		return false
+	coins -= int(next_spring()["cost"])
+	drilling = true
+	save_game()
+	changed.emit()
+	return true
+
+
+## 掘り進める。源泉に届いたら見つけた源泉を返す（届かなければ空）
+func _drill(seconds: float) -> Dictionary:
+	if not drilling:
+		return {}
+	var target := next_spring()
+	if target.is_empty():
+		drilling = false
+		return {}
+	depth = minf(depth + drill_speed() * seconds, target["depth"])
+	if depth >= target["depth"]:
+		drilling = false
+		springs.append(target["id"])
+		spring_found.emit(target)
+		give_item("yudama" if target["id"] == "kinsen" else "")
+		save_game()
+		return target
+	return {}
+
+
+# ---------------------------------------------------------------- 宿・温泉・料理の評価
+# 3つの評価値と、その合計で決まる宿のランク（★1〜5）。
+#   宿（快適さ）：改装の段階と受付のレベル → 客がよく来る（イベントの間隔が短くなる）
+#   温泉（湯の質）：湯船の数・見つけた源泉・湯番のレベル → 収入アップ
+#   料理（味）：台所の段階と料理人のレベル → 客の報酬アップ
+#   ★ランク：収入 +5% ずつ
+
+const STAR_STEPS := [60, 120, 200, 300]   # ★2, ★3, ★4, ★5 になる合計値
+
+
+func _role_levels(role: String) -> int:
+	var n := 0
+	for m in staff:
+		if m["role"] == role:
+			n += int(m["level"])
+	return n
+
+
+## 役割ごとの、従業員スキルによる評価の上乗せ
+func _role_rating(role: String) -> int:
+	var n := 0
+	for m in staff:
+		if m["role"] == role:
+			n += int(StaffSkills.member_sum(m, "rating"))
+	return n
+
+
+func param_inn() -> int:
+	return 10 + inn_level * 12 + _role_levels("受付") * 3 + _role_rating("受付")
+
+
+func param_onsen() -> int:
+	return 10 + baths * 2 + springs.size() * 12 + _role_levels("湯番") * 3 + _role_rating("湯番")
+
+
+func param_food() -> int:
+	return 10 + kitchen_level * 12 + _role_levels("料理人") * 3 + _role_rating("料理人")
+
+
+func stars() -> int:
+	var total := param_inn() + param_onsen() + param_food()
+	var n := 1
+	for step in STAR_STEPS:
+		if total >= step:
+			n += 1
+	return n
+
+
+func onsen_multiplier() -> float:
+	return 1.0 + param_onsen() / 400.0
+
+
+func star_multiplier() -> float:
+	return 1.0 + 0.05 * (stars() - 1)
+
+
+## 客の報酬にかかる倍率（料理）
+func food_multiplier() -> float:
+	return 1.0 + param_food() / 100.0
+
+
+## イベントの間隔にかかる倍率（宿）。1より小さいほどよく起きる
+func inn_gap_multiplier() -> float:
+	return 100.0 / (100.0 + param_inn())
+
+
+func inn_upgrade_cost() -> int:
+	return int(300.0 * pow(2.2, inn_level))
+
+
+func kitchen_upgrade_cost() -> int:
+	return int(300.0 * pow(2.2, kitchen_level))
+
+
+func upgrade_inn() -> bool:
+	var cost := inn_upgrade_cost()
+	if coins < cost:
+		return false
+	coins -= cost
+	inn_level += 1
+	save_game()
+	changed.emit()
+	return true
+
+
+func upgrade_kitchen() -> bool:
+	var cost := kitchen_upgrade_cost()
+	if coins < cost:
+		return false
+	coins -= cost
+	kitchen_level += 1
+	save_game()
+	changed.emit()
+	return true
+
+
+# ---------------------------------------------------------------- アイテム
+
+## アイテムを1つ手に入れる（id が空ならランダム）
+func give_item(id: String = "") -> Dictionary:
+	if id == "":
+		id = Items.roll(_rng)
+	items[id] = int(items.get(id, 0)) + 1
+	var def := Items.get_def(id)
+	item_found.emit(def)
+	changed.emit()
+	return def
+
+
+## 従業員にアイテムを装備させる。id が空なら外す。前に付けていた物は持ち物に戻る
+func equip(member_index: int, id: String) -> bool:
+	if member_index < 0 or member_index >= staff.size():
+		return false
+	if id != "" and int(items.get(id, 0)) <= 0:
+		return false
+	var member: Dictionary = staff[member_index]
+	var old: String = member.get("item", "")
+	if old != "":
+		items[old] = int(items.get(old, 0)) + 1
+	if id != "":
+		items[id] = int(items[id]) - 1
+		if items[id] <= 0:
+			items.erase(id)
+	member["item"] = id
+	save_game()
+	changed.emit()
+	return true
+
+
+# ---------------------------------------------------------------- お金の出入り
+
+## お金が入るときは必ずここを通す（評判ポイントの計算に使う）
+func earn(amount: float) -> void:
+	coins += amount
+	total_earned += amount
+
+
+# ---------------------------------------------------------------- スキルツリー
+
+func has_skill(id: String) -> bool:
+	return skills.has(id)
+
+
+## 覚えたスキルの効果を合計する
+func skill_sum(key: String) -> float:
+	var total := 0.0
+	for id in skills:
+		total += float(Skills.get_def(id).get("effect", {}).get(key, 0.0))
+	return total
+
+
+func reputation_total() -> int:
+	return Skills.reputation_for(total_earned)
+
+
+func reputation_spent() -> int:
+	var n := 0
+	for id in skills:
+		n += int(Skills.get_def(id)["cost"])
+	return n
+
+
+func reputation_free() -> int:
+	return reputation_total() - reputation_spent()
+
+
+func can_learn(id: String) -> bool:
+	var def := Skills.get_def(id)
+	if def.is_empty() or has_skill(id):
+		return false
+	var pre := Skills.prerequisite(id)
+	if pre != "" and not has_skill(pre):
+		return false
+	return reputation_free() >= int(def["cost"])
+
+
+func learn(id: String) -> bool:
+	if not can_learn(id):
+		return false
+	skills.append(id)
+	save_game()
+	changed.emit()
+	return true
+
+
+# ---------------------------------------------------------------- 従業員のスキル
+
+## 宿のスキルと従業員のスキルを足した効果（宿全体に効くもの）。上限つき
+const BONUS_CAP := {"event_gap": 0.6, "feed_discount": 0.9}
+
+func bonus(key: String) -> float:
+	var total := skill_sum(key)
+	for m in staff:
+		total += StaffSkills.member_sum(m, key)
+	return minf(total, float(BONUS_CAP.get(key, 100.0)))
+
+
+## この動物を自動で追い払える従業員がいるか
+func is_guarded(animal: String) -> bool:
+	for m in staff:
+		for id in m.get("skills", []):
+			if animal in StaffSkills.get_def(id).get("effect", {}).get("guard", []):
+				return true
+	return false
+
+
+func staff_can_learn(index: int, id: String) -> bool:
+	if index < 0 or index >= staff.size():
+		return false
+	var m: Dictionary = staff[index]
+	var def := StaffSkills.get_def(id)
+	if def.is_empty() or m["skills"].has(id) or not StaffSkills.tree(m["role"]).has(def):
+		return false
+	var pre := StaffSkills.prerequisite(m["role"], id)
+	if pre != "" and not m["skills"].has(pre):
+		return false
+	return StaffSkills.points_free(m) >= int(def["cost"])
+
+
+func staff_learn(index: int, id: String) -> bool:
+	if not staff_can_learn(index, id):
+		return false
+	staff[index]["skills"].append(id)
+	save_game()
+	changed.emit()
+	return true
+
+
+func offline_cap_sec() -> float:
+	return OFFLINE_CAP_SEC + skill_sum("offline_hours") * 3600.0
+
+
 # ---------------------------------------------------------------- セーブ／ロード
 
 func save_game() -> void:
@@ -166,6 +512,15 @@ func save_game() -> void:
 		"coins": coins,
 		"baths": baths,
 		"staff": staff,
+		"tame": Events.tame,
+		"depth": depth,
+		"drilling": drilling,
+		"springs": springs,
+		"skills": skills,
+		"items": items,
+		"inn_level": inn_level,
+		"kitchen_level": kitchen_level,
+		"total_earned": total_earned,
 		"saved_at": Time.get_unix_time_from_system(),
 	}
 	var f := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
@@ -196,16 +551,61 @@ func load_game() -> void:
 			"trait": str(m.get("trait", "ふつう")),
 			"level": int(m.get("level", 1)),
 			"xp": float(m.get("xp", 0.0)),
+			"item": str(m.get("item", "")),
+			"skills": _load_staff_skills(m.get("skills", [])),
 		})
 
-	# 留守中の進行：お金と、従業員の経験値
+	depth = float(data.get("depth", 0.0))
+	drilling = bool(data.get("drilling", false))
+	springs = []
+	for id in data.get("springs", []):
+		springs.append(str(id))
+
+	skills = []
+	for id in data.get("skills", []):
+		if not Skills.get_def(str(id)).is_empty():
+			skills.append(str(id))
+	total_earned = float(data.get("total_earned", coins))
+	inn_level = int(data.get("inn_level", 0))
+	kitchen_level = int(data.get("kitchen_level", 0))
+	items = {}
+	var item_data = data.get("items", {})
+	if typeof(item_data) == TYPE_DICTIONARY:
+		for id in item_data:
+			if not Items.get_def(str(id)).is_empty() and int(item_data[id]) > 0:
+				items[str(id)] = int(item_data[id])
+
+	Events.tame = {}
+	var tame_data = data.get("tame", {})
+	if typeof(tame_data) == TYPE_DICTIONARY:
+		for id in tame_data:
+			Events.tame[str(id)] = int(tame_data[id])
+
+	# 留守中の進行：お金、イベント、従業員の経験値
 	var now := Time.get_unix_time_from_system()
-	var away: float = clampf(now - float(data.get("saved_at", now)), 0.0, OFFLINE_CAP_SEC)
+	var away: float = clampf(now - float(data.get("saved_at", now)), 0.0, offline_cap_sec())
 	offline_earned = rate() * away
-	coins += offline_earned
+	offline_events = Events.simulate_offline(away, offline_earned)
+	offline_earned += float(offline_events["bonus"]) - float(offline_events["loss"])
+	earn(offline_earned)
+	_last_rep = reputation_total()
 	offline_levelups = 0
 	for member in staff:
 		offline_levelups += _gain_xp(member, away)
+	offline_spring = ""
+	var found := _drill(away)
+	if not found.is_empty():
+		offline_spring = found["name"]
+
+
+func _load_staff_skills(list) -> Array:
+	var out := []
+	if typeof(list) != TYPE_ARRAY:
+		return out
+	for id in list:
+		if not StaffSkills.get_def(str(id)).is_empty():
+			out.append(str(id))
+	return out
 
 
 func _notification(what: int) -> void:
