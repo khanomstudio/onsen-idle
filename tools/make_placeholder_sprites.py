@@ -66,6 +66,29 @@ PERSON = [
 ]
 LEGS_STEP = ["...kkkk...", "...k..k..."]
 
+# 横向き（右を向いて歩く）。左へ歩くときは Godot 側で左右反転する。
+# 人の絵は3コマ：0 = 正面で立つ、1・2 = 横向きで歩く
+PERSON_SIDE = [
+    "...kkkk...",
+    "..khhhhk..",
+    ".khhhhhhk.",
+    ".khhhsssk.",
+    ".khhssksk.",
+    ".khsssssk.",
+    "..kssssk..",
+    "..kXXwXk..",
+    ".kXXXwXXk.",
+    ".kXYYYYXk.",
+    ".kXXXsXXk.",
+    ".kXXXXXXk.",
+    "..kXXXXk..",
+    "..kXXXXk..",
+]
+LEGS_SIDE = [
+    ["..kk..kk..", ".kk....kk."],   # 足を前後に開く
+    ["...kkkk...", "....kk...."],   # 足をそろえる
+]
+
 HEADWEAR = {
     "band": {2: ".kwwwwwwk."},                                  # はちまき
     "cook": {0: "...kkkk...", 1: "..kwwwwk..", 2: ".kwwwwwwk."},  # 白い帽子
@@ -82,6 +105,10 @@ PEOPLE = {
     # 客
     "guest_yukata": {"X": "n", "Y": "p"},
     "guest_yukata2": {"X": "p", "Y": "n"},
+    "guest_yukata3": {"X": "g", "Y": "w", "h": "x"},
+    "guest_yukata4": {"X": "e", "Y": "y", "h": "u"},
+    "guest_yukata5": {"X": "z", "Y": "w", "h": "a"},
+    "guest_elder": {"X": "o", "Y": "t", "h": "q"},
     "guest_painter": {"X": "g", "Y": "y", "hat": "beret"},
     "guest_regular": {"X": "G", "Y": "n", "hat": "towel"},
     "guest_guide": {"X": "y", "Y": "r", "hat": "flag"},
@@ -251,18 +278,89 @@ STAFF_LOOKS = {
 }
 
 
+# 横向きの頭（髪が後ろ＝左、顔が右）
+HEAD_SIDE = {
+    "short": [
+        "...kkkk...",
+        "..khhhhk..",
+        ".khhhhhhk.",
+        ".khhhsssk.",
+        ".khhssksk.",
+        ".khsssssk.",
+        "..kssssk..",
+    ],
+    "long": [
+        "...kkkk...",
+        "..khhhhk..",
+        ".khhhhhhk.",
+        "khhhhsssk.",
+        "khhhssksk.",
+        "khhsssssk.",
+        "khh.kssk..",
+    ],
+    "bun": [
+        "..khk.....",
+        ".khhhhhk..",
+        ".khhhhhhk.",
+        ".khhhsssk.",
+        ".khhssksk.",
+        ".khsssssk.",
+        "..kssssk..",
+    ],
+    "spiky": [
+        ".k.k.k.k..",
+        ".khkhkhhk.",
+        ".khhhhhhk.",
+        ".khhhsssk.",
+        ".khhssksk.",
+        ".khsssssk.",
+        "..kssssk..",
+    ],
+    "elder": [
+        "...kkkk...",
+        "..kssssk..",
+        ".khsssssk.",
+        ".khhssssk.",
+        ".khhssksk.",
+        ".khhhhhhk.",
+        "..khhhhk..",
+    ],
+    "bob": [
+        "..kkkkk...",
+        ".khhhhhhk.",
+        "khhhhhhhk.",
+        "khhhhsssk.",
+        "khhhssksk.",
+        "khhsssssk.",
+        ".kk.kssk..",
+    ],
+}
+
+BODY_SIDE = [".........."] * 6 + PERSON_SIDE[6:]
+
+
+def _sheet(frames):
+    """同じ大きさの絵を横に並べた1枚（Godot の hframes で使う）"""
+    w, h = frames[0].width, frames[0].height
+    sheet = Image.new("RGBA", (w * len(frames), h), (0, 0, 0, 0))
+    for i, f in enumerate(frames):
+        sheet.paste(f, (w * i, 0))
+    return sheet
+
+
 def make_staff_parts():
+    # 体：0 = 正面、1・2 = 横向きで歩く
     for role, colors in ROLE_BODY.items():
-        stand = from_rows(BODY, colors)
-        walk = from_rows(BODY[:-2] + LEGS_STEP, colors)
-        sheet = Image.new("RGBA", (20, 16), (0, 0, 0, 0))
-        sheet.paste(stand, (0, 0))
-        sheet.paste(walk, (10, 0))
-        sheet.save(OUT / f"body_{role}.png")
+        frames = [from_rows(BODY, colors)]
+        for legs in LEGS_SIDE:
+            frames.append(from_rows(BODY_SIDE + legs, colors))
+        _sheet(frames).save(OUT / f"body_{role}.png")
+    # 頭と帽子：0 = 正面、1 = 横向き
     for name, (style, hair, skin) in STAFF_LOOKS.items():
-        from_rows(HEAD_STYLES[style], {"h": hair, "s": skin}).save(OUT / f"head_{name}.png")
+        swap = {"h": hair, "s": skin}
+        _sheet([from_rows(HEAD_STYLES[style], swap), from_rows(HEAD_SIDE[style], swap)]).save(OUT / f"head_{name}.png")
     for name, rows in HATS.items():
-        from_rows(rows).save(OUT / f"hat_{name}.png")
+        _sheet([from_rows(rows), from_rows(rows)]).save(OUT / f"hat_{name}.png")
 
 
 # ---------------------------------------------------------------- 装備（体の上に重ねる 10x16）
@@ -278,13 +376,30 @@ EQUIP_PIXELS = {
 }
 
 
+# 横向きのときの装備。書いていないものは正面と同じ位置に描く
+EQUIP_SIDE_PIXELS = {
+    "tenugui": {"w": [(5, 7), (6, 7), (6, 8), (7, 8), (7, 9)]},
+    "happi": {"n": [(2, 8), (2, 9), (2, 10), (2, 11), (3, 12), (3, 13), (7, 8), (7, 9), (7, 10), (7, 11), (6, 12), (6, 13)],
+              "w": [(3, 12)]},
+    "geta": {"o": [(2, 14), (3, 14), (7, 14), (8, 14)], "d": [(1, 15), (2, 15), (7, 15), (8, 15)]},
+    "apron": {"w": [(x, y) for x in range(5, 8) for y in range(10, 14)], "G": [(7, 10)]},
+    "omamori": {"r": [(5, 9), (6, 9), (5, 10), (6, 10)], "y": [(5, 8)]},
+}
+
+
+def _equip_frame(pixels):
+    img = Image.new("RGBA", (10, 16), (0, 0, 0, 0))
+    for ch, pts in pixels.items():
+        for (x, y) in pts:
+            img.putpixel((x, y), PALETTE[ch] + (255,))
+    return img
+
+
 def make_equipment():
+    # 体と同じ3コマ（正面・横・横）
     for name, pixels in EQUIP_PIXELS.items():
-        img = Image.new("RGBA", (10, 16), (0, 0, 0, 0))
-        for ch, pts in pixels.items():
-            for (x, y) in pts:
-                img.putpixel((x, y), PALETTE[ch] + (255,))
-        img.save(OUT / f"equip_{name}.png")
+        side = _equip_frame(EQUIP_SIDE_PIXELS.get(name, pixels))
+        _sheet([_equip_frame(pixels), side, side]).save(OUT / f"equip_{name}.png")
 
 
 def from_rows(rows, swap=None):
@@ -301,17 +416,18 @@ def from_rows(rows, swap=None):
 
 
 def make_person(name, spec):
-    rows = list(PERSON)
-    for i, row in HEADWEAR.get(spec.get("hat"), {}).items():
-        rows[i] = row
     swap = {"X": spec["X"], "Y": spec["Y"]}
-    stand = from_rows(rows, swap)
-    walk = from_rows(rows[:-2] + LEGS_STEP, swap)
-    # 2コマを横に並べた1枚の画像（Godot の hframes=2 で使う）
-    sheet = Image.new("RGBA", (stand.width * 2, stand.height), (0, 0, 0, 0))
-    sheet.paste(stand, (0, 0))
-    sheet.paste(walk, (stand.width, 0))
-    sheet.save(OUT / f"{name}.png")
+    if "h" in spec:
+        swap["h"] = spec["h"]
+    front = list(PERSON)
+    side = list(PERSON_SIDE)
+    for i, row in HEADWEAR.get(spec.get("hat"), {}).items():
+        front[i] = row
+        side[i] = row
+    # 4コマ：正面で立つ、横向きで歩く×2、湯につかる（肩から上だけ。Godot の hframes=4 で使う）
+    soak = front[:8] + ["." * 10] * (len(front) - 8)
+    frames = [from_rows(front, swap)] + [from_rows(side + legs, swap) for legs in LEGS_SIDE] + [from_rows(soak, swap)]
+    _sheet(frames).save(OUT / f"{name}.png")
 
 
 def make_inn():
