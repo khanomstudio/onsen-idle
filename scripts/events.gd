@@ -44,6 +44,13 @@ func _ready() -> void:
 	_next = _rng.randf_range(FIRST_GAP.x, FIRST_GAP.y)
 
 
+## 最初から遊ぶとき：イベントも始めの状態に戻す
+func restart() -> void:
+	active = {}
+	tame = {}
+	_next = _rng.randf_range(FIRST_GAP.x, FIRST_GAP.y)
+
+
 func _process(delta: float) -> void:
 	if active.is_empty():
 		_next -= delta

@@ -93,6 +93,7 @@ var history: Array = []
 var auto_mode: bool = false         # オート（おまかせ）全体のオン／オフ
 var auto: Dictionary = {}           # オートで任せること → オンか（AUTO_KINDS）
 var _auto_tick := 0.0
+var last_saved: float = 0.0         # 最後にセーブした時刻（unix秒）。システム画面に出す
 var no_save := false                # tools/simulate.gd で測るときはセーブしない             # 代々の記録 [{generation, era, earned, stars, springs, legends}]
 
 # 起動時に計算した「留守中の出来事」
@@ -1700,6 +1701,38 @@ func save_game() -> void:
 		push_error("セーブできませんでした: %s" % FileAccess.get_open_error())
 		return
 	f.store_string(JSON.stringify(data))
+	last_saved = float(data["saved_at"])
+
+
+func has_save() -> bool:
+	return FileAccess.file_exists(SAVE_PATH)
+
+
+## 最初から：代々のもの（家訓・伝説・宿帳・蔵・年表・日誌）も含めてすべて消す。
+## 湯治の記録（Rhythm）はプレイヤー本人の記録なので消さない
+func new_game() -> void:
+	generation = 1
+	house_rules = []
+	legends = []
+	history = []
+	guestbook = {}
+	keepsakes = []
+	journal = []
+	journal_unread = 0
+	quest_log = []
+	auto_mode = false
+	auto = {}
+	for k in AUTO_KINDS:
+		auto[k] = bool(AUTO_KINDS[k]["default"])
+	offline_earned = 0.0
+	offline_levelups = 0
+	offline_events = {}
+	offline_spring = ""
+	offline_away = 0.0
+	Events.restart()
+	_reset_generation()
+	save_game()
+	changed.emit()
 
 
 func load_game() -> void:
@@ -1771,6 +1804,7 @@ func load_game() -> void:
 
 	# 留守中の進行：お金、イベント、従業員の経験値
 	var now := Time.get_unix_time_from_system()
+	last_saved = float(data.get("saved_at", 0.0))
 	var away: float = clampf(now - float(data.get("saved_at", now)), 0.0, offline_cap_sec())
 	offline_earned = rate() * away
 	offline_events = Events.simulate_offline(away, offline_earned)
