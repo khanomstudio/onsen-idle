@@ -23,6 +23,7 @@ const Licenses := preload("res://scripts/licenses.gd")
 const Eras := preload("res://scripts/eras.gd")
 const Quests := preload("res://scripts/quests.gd")
 const Famous := preload("res://scripts/famous.gd")
+const Skins := preload("res://scripts/skins.gd")
 
 const SAVE_PATH := "user://save.json"
 const OFFLINE_CAP_SEC := 8 * 3600   # 留守中に進むのは最大8時間ぶん
@@ -81,6 +82,7 @@ var _rule_choices: Array = []       # いま出ている家訓の候補（代を
 var legends: Array = []             # 伝説の従業員 [{name, role, stats, talents, generation}]
 var guestbook: Dictionary = {}      # 宿帳（代を越えて残る）：名物客の id → もてなした回数
 var keepsakes: Array = []           # 宿の蔵（代を越えて残る）：忘れ物 [{id, name, from, era, generation, found}]
+var skins: Dictionary = {}          # 見た目（代を越えて残る）：枠 → スキンの id（Skins.SLOTS）
 var gen_famous: Array = []          # この代に来た名物客の id（手紙の文面に使う）
 var expeditions: Array = []        # 遠征中 [{quest, party: [名前], ends_at: unix秒, sec: かかる秒数, repeat}]
 var journal: Array = []            # 宿の日誌（新しい順）[{t: unix秒, text, rare}]。留守番日誌と遠征の土産話
@@ -1124,6 +1126,12 @@ func _load_generations(data: Dictionary) -> void:
 	for l in data.get("legends", []):
 		if typeof(l) == TYPE_DICTIONARY and l.has("name"):
 			legends.append(l)
+	skins = Skins.defaults()
+	var sk = data.get("skins", {})
+	if typeof(sk) == TYPE_DICTIONARY:
+		for slot in sk:
+			if Skins.has_skin(str(slot), str(sk[slot])):
+				skins[str(slot)] = str(sk[slot])
 	guestbook = {}
 	var gb = data.get("guestbook", {})
 	if typeof(gb) == TYPE_DICTIONARY:
@@ -1141,6 +1149,89 @@ func _load_generations(data: Dictionary) -> void:
 	for h in data.get("history", []):
 		if typeof(h) == TYPE_DICTIONARY:
 			history.append(h)
+
+
+# ---------------------------------------------------------------- 見た目・あいさつ・噂・次にやること
+
+func skin(slot: String) -> String:
+	return str(skins.get(slot, Skins.SLOTS[slot]["default"]))
+
+
+func set_skin(slot: String, id: String) -> void:
+	if not Skins.has_skin(slot, id):
+		return
+	skins[slot] = id
+	save_game()
+	changed.emit()
+
+
+const GREET_SEC := 5.0   # 景色の客をクリックしてあいさつ：いまの収入のこの秒数ぶん（1人1回）
+
+
+func greet() -> float:
+	var amount := rate() * GREET_SEC
+	earn(amount)
+	return amount
+
+
+# 噂：宿でいちばん目立つことが、客から客へ伝わる。★2から広まり、噂を聞いた遠方の客が来る
+const RUMORS := {
+	"onsen": "湯のいい宿", "food": "料理のうまい宿", "inn": "居心地のいい宿",
+	"staff": "人のあたたかい宿", "dig": "掘り当てる宿", "guard": "用心棒のいる宿",
+}
+
+
+## いまの噂の id（まだ広まっていなければ ""）
+func rumor() -> String:
+	if stars() < 2:
+		return ""
+	var score := {
+		"onsen": float(param_onsen()), "food": float(param_food()), "inn": float(param_inn()),
+		"staff": 4.0 * float(staff.size()) + float(all_feats().get("welcomed", 0.0)),
+		"dig": 15.0 * float(springs.size()) + 10.0 * float(feats.get("digs", 0.0)),
+		"guard": 1.5 * float(feats.get("chased", 0.0)) + 10.0 * float(feats.get("hunts", 0.0)),
+	}
+	var best := ""
+	var best_v := -1.0
+	for k in score:
+		if score[k] > best_v:
+			best_v = score[k]
+			best = k
+	return best
+
+
+func rumor_text() -> String:
+	var r := rumor()
+	return RUMORS.get(r, "")
+
+
+## 女将の「次にやること」。{text, sub, action, button}。action は main.gd が受け取って動く
+func next_step() -> Dictionary:
+	if era_goal_met():
+		return {"text": "この代の目標を達成しました", "sub": "代を譲って、次の時代へ進めます", "action": "era", "button": "代々を見る"}
+	var target := next_spring()
+	if springs.is_empty() and not drilling and not target.is_empty():
+		return {"text": "温泉を掘ってみましょう", "sub": "%sまで%dm・収入×%.2f" % [target["name"], int(target["depth"]), target["mult"]],
+			"action": "drill", "button": "掘る %d円" % spring_cost(target)}
+	if staff.is_empty() or (staff.size() < max_staff() and coins >= hire_cost() and not candidates.is_empty()):
+		return {"text": "雇用所に人が来ています", "sub": "雇うと宿の仕事を手伝ってくれます", "action": "office", "button": "雇用所へ"}
+	if journal_has_rare():
+		return {"text": "日誌に珍しい出来事が書かれています", "sub": "名物客や源泉の話かも", "action": "journal", "button": "日誌を読む"}
+	if coins >= bath_cost():
+		return {"text": "湯船を増やしましょう", "sub": "湯船3つごとに、雇える人が1人増えます", "action": "bath", "button": "増やす %d円" % bath_cost()}
+	if not drilling and not target.is_empty() and coins >= spring_cost(target):
+		return {"text": "次の源泉を掘りましょう", "sub": "%sまで%dm・収入×%.2f" % [target["name"], int(target["depth"]), target["mult"]],
+			"action": "drill", "button": "掘る %d円" % spring_cost(target)}
+	if expeditions.is_empty() and staff.size() >= 2:
+		for d in Quests.LIST:
+			if quest_unlocked(d):
+				return {"text": "遠征に出してみましょう", "sub": "採掘や討伐で、お金や道具が手に入ります", "action": "quest", "button": "遠征へ"}
+	if drilling:
+		return {"text": "源泉を掘っています", "sub": "あと%dm" % int(float(target.get("depth", depth)) - depth), "action": "", "button": ""}
+	for p in era_progress():
+		if not p["done"]:
+			return {"text": "次の目標：%s" % p["label"], "sub": "お金がたまるまで、宿を見守りましょう", "action": "era", "button": "代々を見る"}
+	return {"text": "宿を見守りましょう", "sub": "", "action": "", "button": ""}
 
 
 # ---------------------------------------------------------------- 名物客・忘れ物・手紙・元従業員
@@ -1382,7 +1473,7 @@ func _on_event_ended(def: Dictionary, result: String) -> void:
 # 何を任せるかは1つずつ選べる。自分で押したほうが少し得（イベントの報酬は満額）。
 
 const AUTO_KINDS := {
-	"events": {"name": "客のおもてなし・動物の追い払い", "desc": "報酬は7割", "default": true},
+	"events": {"name": "客のおもてなし・動物の追い払い", "desc": "報酬は9割", "default": true},
 	"bath": {"name": "湯船を増やす", "desc": "", "default": true},
 	"hire": {"name": "雇用所で雇う", "desc": "空きがあれば一番向いている人", "default": true},
 	"drill": {"name": "温泉を掘る", "desc": "", "default": true},
@@ -1685,6 +1776,7 @@ func save_game() -> void:
 		"rule_choices": _rule_choices,
 		"legends": legends,
 		"guestbook": guestbook,
+		"skins": skins,
 		"keepsakes": keepsakes,
 		"gen_famous": gen_famous,
 		"history": history,
@@ -1717,6 +1809,7 @@ func new_game() -> void:
 	history = []
 	guestbook = {}
 	keepsakes = []
+	skins = Skins.defaults()
 	journal = []
 	journal_unread = 0
 	quest_log = []

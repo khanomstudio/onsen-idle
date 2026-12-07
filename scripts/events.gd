@@ -16,7 +16,7 @@ const TAME_BONUS := 0.05                  # 名物になった動物1種につ�
 const FEED_COST_SEC := 10.0               # 餌代：いまの収入の10秒ぶん
 const GUARD_LEVEL := 5                    # 湯番がこのレベル以上ならサルを自動で追い払う
 const AUTO_DELAY := 8.0                   # オートのとき、イベントが始まってから従業員が動くまで（秒）
-const AUTO_SHARE := 0.7                   # オートで片づけたときの報酬の割合（自分で押すと満額）
+const AUTO_SHARE := 0.9                   # オートで片づけたときの報酬の割合（自分で押すと満額）
 
 # kind:
 #   guest  … 「おもてなし」を押すと報酬。放っておくと帰ってしまう
@@ -25,6 +25,7 @@ const AUTO_SHARE := 0.7                   # オートで片づけたときの報
 const DEFS := {
 	"painter": {"title": "旅の画家が泊まりに来た", "kind": "guest", "weight": 3, "duration": 30.0, "reward_sec": 60.0},
 	"regular": {"title": "常連さんがふらっと来た", "kind": "guest", "weight": 4, "duration": 30.0, "reward_sec": 30.0},
+	"rumor": {"title": "噂を聞いて、遠くから客が来た", "kind": "guest", "weight": 2, "duration": 40.0, "reward_sec": 90.0, "pic": "regular"},
 	"group": {"title": "団体客が来た！ しばらく収入2倍", "kind": "boost", "weight": 2, "duration": 60.0, "mult": 2.0},
 	"monkey": {"name": "サル", "title": "サルが湯船に入りこんでいる", "kind": "animal", "weight": 4, "duration": 90.0, "mult": 0.7, "reward_sec": 20.0},
 	"boar": {"name": "イノシシ", "title": "イノシシが庭を荒らしている", "kind": "animal", "weight": 3, "duration": 120.0, "mult": 0.8, "reward_sec": 30.0},
@@ -193,6 +194,9 @@ func _pick(special: bool = true) -> String:
 		# 懐いた動物はもう襲ってこない
 		if DEFS[id]["kind"] == "animal" and is_tamed(id):
 			continue
+		# 噂がまだ広まっていなければ、遠方の客は来ない
+		if id == "rumor" and GameState.rumor() == "":
+			continue
 		pool.append(id)
 		total += int(DEFS[id]["weight"])
 	var r := _rng.randi_range(1, total)
@@ -214,6 +218,10 @@ func def_of(id: String) -> Dictionary:
 	if id.begins_with("legend:"):
 		var i := int(id.substr(7))
 		return Famous.legend_event_def(GameState.legends[i], i)
+	if id == "rumor":
+		var d: Dictionary = DEFS[id].duplicate()
+		d["title"] = "「%s」の噂を聞いて、遠くから客が来た" % GameState.rumor_text()
+		return d
 	return DEFS[id]
 
 
