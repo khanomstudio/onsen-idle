@@ -37,6 +37,7 @@ var _inn: Sprite2D
 var _office: Sprite2D
 var _shop: Sprite2D
 var _pool: Sprite2D
+var _raiders: Array[Sprite2D] = []   # 襲撃の相手（景色の左から来る）
 var _noren: Sprite2D          # 水彩の宿の入口に掛けるのれん（ドット絵の宿では隠す）
 var _steams: Array[Sprite2D] = []
 var _staff_sprites: Array[Sprite2D] = []
@@ -90,6 +91,7 @@ func _ready() -> void:
 	GameState.festival_started.connect(func(def): _float_text("復活祭！ %s" % def["name"], _pool.position + Vector2(40, -60), Color(1.0, 0.6, 0.4), 16, 3.0))
 	Events.started.connect(func(_ev): _sync_event(); Sfx.play("pop"))
 	GameState.bustle_changed.connect(_on_bustle_changed)
+	GameState.raid_changed.connect(_on_raid_changed)
 	Events.ended.connect(func(_ev, _r): _sync_event(); _sync_tamed())
 	Events.rewarded.connect(_on_rewarded)
 	GameState.staff_leveled.connect(_on_staff_leveled)
@@ -403,7 +405,7 @@ func _max_guests() -> int:
 func _wander(sp: Sprite2D) -> void:
 	if not is_instance_valid(sp):
 		return
-	var target := _area_x(_rng.randf())
+	var target := _post_x(sp)
 	var tw := create_tween()
 	sp.set_meta("tween", tw)   # 描き直すときに止める
 	_walk(tw, sp, sp.position.x, target, 40.0)
@@ -567,6 +569,78 @@ func _float_text(text: String, pos: Vector2, color: Color, size: int, life := 1.
 	tw.chain().tween_callback(label.queue_free)
 
 
+## 襲撃：見張りが見つける → 相手が左から来る → 勝てば逃げていき、負ければ宿に押し入って消える
+func _on_raid_changed(phase: String) -> void:
+	var enemy: Dictionary = GameState.raid.get("enemy", {})
+	var at := Vector2(_left + 20, _ground - 90)
+	match phase:
+		"warn":
+			Sfx.play("taiko")
+			_float_text("⚠ %s！" % enemy.get("name", "襲撃"), at, Color(1.0, 0.5, 0.4), 18, 3.0)
+			for sp in _staff_sprites:   # 防衛の人は持ち場へ
+				var tw = sp.get_meta("tween", null)
+				if tw is Tween:
+					tw.kill()
+				_wander(sp)
+		"wave":
+			var wave := int(GameState.raid.get("wave", 0))
+			for i in 2 + wave:
+				_spawn_raider(enemy, 0.35 * i)
+		"won", "clear":
+			Sfx.play("chime")
+			_float_text("守りきった！" if phase == "clear" else "撃退！", at, Color(0.7, 1.0, 0.6), 18 if phase == "clear" else 15, 2.5)
+			_clear_raiders(true)
+		"lost":
+			_float_text("押し切られた…", at, Color(0.9, 0.7, 0.7), 15, 2.5)
+			_clear_raiders(false)
+
+
+func _spawn_raider(enemy: Dictionary, delay: float) -> void:
+	var tex: String = enemy.get("sprite", "boar")
+	var person := tex.begins_with("body_")
+	var sp := _sprite(tex, PERSON_FRAMES if person else 1)
+	if person:   # 人の相手は、顔をかくした頭をのせる
+		var head := Sprite2D.new()
+		head.texture = load(ART + "head_taro.png")
+		head.hframes = 2
+		head.centered = false
+		sp.add_child(head)
+	sp.modulate = enemy.get("tint", Color.WHITE)
+	sp.position = Vector2(_left - 40, _ground - _size(sp).y)
+	sp.visible = false
+	add_child(sp)
+	_raiders.append(sp)
+	var target := _left + _rng.randf_range(20.0, 60.0)
+	var tw := create_tween()
+	sp.set_meta("tween", tw)
+	tw.tween_interval(delay)
+	tw.tween_callback(func(): sp.visible = true)
+	if person:
+		_walk(tw, sp, sp.position.x, target, 50.0)
+	else:
+		tw.tween_property(sp, "position:x", target, 1.2)
+	for k in 4:   # 構えて、ぶつかる
+		tw.tween_property(sp, "position:x", target + 8.0, 0.25)
+		tw.tween_property(sp, "position:x", target, 0.25)
+
+
+func _clear_raiders(fled: bool) -> void:
+	for sp in _raiders:
+		if not is_instance_valid(sp):
+			continue
+		var old = sp.get_meta("tween", null)
+		if old is Tween:
+			old.kill()
+		var tw := create_tween()
+		var to := _left - 60.0 if fled else _inn.position.x + _size(_inn).x * 0.6
+		if fled:
+			_set_flip(sp, true)
+		tw.tween_property(sp, "position:x", to, 1.0)
+		tw.parallel().tween_property(sp, "modulate:a", 0.0, 1.0)
+		tw.tween_callback(sp.queue_free)
+	_raiders.clear()
+
+
 ## 大繁盛：大きな文字と太鼓・鈴。終わったら「ありがとうございました」
 func _on_bustle_changed(on: bool) -> void:
 	var at := _inn.position + Vector2(_size(_inn).x * 0.2, -36)
@@ -670,6 +744,29 @@ func _sprite(tex_name: String, hframes := 1) -> Sprite2D:
 
 
 ## 人が歩くあたりの横位置（0〜1 → x）。宿の前から露天風呂の端まで
+## 従業員が行ったり来たりする横位置：配置された施設のそば（見張りは雇用所と宿のあいだ、裏方はどこでも）
+func _post_x(sp: Sprite2D) -> float:
+	var i := _staff_sprites.find(sp)
+	var post := ""
+	if i >= 0 and i < GameState.staff.size():
+		post = str(GameState.staff[i].get("post", ""))
+	var t := _rng.randf()
+	match post:
+		"bath":
+			return _water_x(t)
+		"food", "stay":
+			return _inn.position.x + _size(_inn).x * lerpf(0.15, 0.9, t)
+		"shop":
+			return _shop.position.x + _size(_shop).x * lerpf(0.0, 0.8, t)
+		"guard":
+			return lerpf(_left + 10.0, _inn.position.x + 20.0, t)
+		"defense":
+			if not GameState.raid.is_empty():   # 襲撃の最中は、景色の左端で構える
+				return lerpf(_left + 70.0, _left + 110.0, t)
+			return lerpf(_left + 30.0, _inn.position.x + 40.0, t)
+	return _area_x(t)
+
+
 func _area_x(t: float) -> float:
 	var x0 := _left + INN_X + 8
 	var x1 := _left + WIDTH - 40
