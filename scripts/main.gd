@@ -219,6 +219,7 @@ func _ready() -> void:
 		if not names.is_empty():
 			t = "今日は%sの誕生日！　" % "と".join(names) + t
 		_show_notice(t))
+	GameState.combo_found.connect(func(def): _show_notice("組み合わせ「%s」を見つけた！ そろっている間、収入 +%d%%" % [def["name"], int(round(float(def["value"]) * 100.0))]))
 	GameState.story_page.connect(func(c, _p): _show_notice("女将の日記に新しいページ（第%d章「%s」）" % [c + 1, GameState.Story.CHAPTERS[c]["title"]]))
 	GameState.book_milestone.connect(func(lv): _show_notice("宿の図鑑が%d件に！ 収入がずっと +%d%%" % [lv * GameState.BOOK_STEP, int(round(GameState.BOOK_BONUS * 100.0 * lv))]))
 	GameState.stray_arrived.connect(func(id): _show_notice("%s。ペットの画面で迎えられます" % GameState.Pets.STRAY_LINES.get(id, "迷い子が来た")))
@@ -3422,7 +3423,7 @@ func _refresh_book() -> void:
 		return
 	var next := (c.x / GameState.BOOK_STEP + 1) * GameState.BOOK_STEP
 	_book_summary.text = "　%d / %d 件・収入 +%d%%（あと%d件で +%d%%）" % [c.x, c.y, int(round((GameState.book_multiplier() - 1.0) * 100.0)), maxi(0, next - c.x), int(round(GameState.BOOK_BONUS * 100.0))]
-	var sig := str(c.x)
+	var sig := "%d|%s" % [c.x, ",".join(GameState.combos_on)]
 	if _book_box.get_meta("sig", "") == sig:
 		return
 	_book_box.set_meta("sig", sig)
@@ -3435,6 +3436,8 @@ func _refresh_book() -> void:
 			if en["got"]:
 				got += 1
 				names.append(en["name"])
+			elif en.has("hint"):
+				names.append("？（%s）" % en["hint"])
 			else:
 				names.append("？？？")
 		var l := Label.new()
