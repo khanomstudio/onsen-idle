@@ -144,7 +144,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	var mb := event as InputEventMouseButton
 	if mb == null or not mb.pressed or mb.button_index != MOUSE_BUTTON_LEFT:
 		return
-	var p := mb.position
+	var p := (mb.position - position) / scale   # 大きな画面では景色を拡大しているので、景色の中の座標に直す
 	# 客にあいさつ（1人1回）
 	for g in _guests:
 		if is_instance_valid(g) and g.visible and not g.get_meta("greeted", false) and _rect(g).has_point(p):
@@ -163,7 +163,7 @@ func _unhandled_input(event: InputEvent) -> void:
 
 ## 建物や客にマウスを乗せると、名前を出す
 func _update_hover() -> void:
-	var p := get_viewport().get_mouse_position()
+	var p := (get_viewport().get_mouse_position() - position) / scale
 	var text := ""
 	var at := Vector2.ZERO
 	for g in _guests:

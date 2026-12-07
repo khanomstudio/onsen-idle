@@ -9,7 +9,9 @@ const INN_MARGIN := 24       # 画面右端からの余白
 const LEFT_WIDTH := 300      # 宿パネル左側（お金・湯船）の幅
 const EVENT_HEIGHT := 64     # 宿の上に出るイベント帯の高さ（左にイベントの絵）
 const EVENT_GAP := 8
-const BAR_SIZE := Vector2(660, 76)   # 景色のときの小さな帳場（お金と、女将の「次にやること」）
+const BAR_SIZE := Vector2(660, 76)
+const BIG_SIZE := Vector2i(1200, 720)   # のれんを押したときの大きな画面（帳場）
+const STEP_HEIGHT := 44                 # 大きな画面の下の「次にやること」の行   # 景色のときの小さな帳場（お金と、女将の「次にやること」）
 
 var _inn: Panel                     # 帳場（宿パネル）。景色のときはしまって、小さな帳場 _bar を出す
 var _bar: Panel
@@ -19,7 +21,14 @@ var _bar_step: Label
 var _bar_sub: Label
 var _bar_action: Button
 var _bar_step_action := ""
-var _desk_open := false              # 帳場を開いているか（閉じていると景色が主役）
+var _desk_open := false              # 帳場（大きな画面）を開いているか。閉じていると画面下の帯
+var _big_bg: Control                 # 大きな画面の背景（空・山・地面）
+var _big_ui: Control                 # 大きな画面の見出し・従業員カード・次にやること
+var _big_title: Label
+var _cards_box: HBoxContainer
+var _cards_sig := ""
+var _big_step: Label
+var _big_step_button: Button              # 帳場を開いているか（閉じていると景色が主役）
 var _open_panel: Panel              # 開業（宿の名前とのれん → 最初の泉 → 最初の従業員）
 var _open_box: VBoxContainer
 var _open_shown := ""
@@ -195,10 +204,13 @@ func _place_window() -> void:
 
 func _inn_position() -> Vector2:
 	var w := get_window().size
+	if _desk_open:
+		return Vector2(w.x - INN_SIZE.x - 16, w.y - INN_SIZE.y - STEP_HEIGHT - 16)
 	return Vector2(w.x - INN_SIZE.x - INN_MARGIN, w.y - INN_SIZE.y - 8)
 
 
 func _build_ui() -> void:
+	_build_big_bg()
 	_scene = preload("res://scripts/inn_scene.gd").new()
 	add_child(_scene)
 	_scene.clicked.connect(_on_scene_clicked)
@@ -349,8 +361,9 @@ func _build_ui() -> void:
 	_build_title_panel()
 	_build_skin_panel()
 	_build_opening_panel()
+	_build_big_ui()
 	var theme := _make_theme()
-	for c in [_inn, _skill_panel, _equip_panel, _staff_skill_panel, _profile_panel, _office_panel, _rest_panel, _career_panel, _rating_panel, _era_panel, _quest_panel, _auto_panel, _journal_panel, _system_panel, _title_panel, _skin_panel, _open_panel, _bar, _event_panel]:
+	for c in [_inn, _skill_panel, _equip_panel, _staff_skill_panel, _profile_panel, _office_panel, _rest_panel, _career_panel, _rating_panel, _era_panel, _quest_panel, _auto_panel, _journal_panel, _system_panel, _title_panel, _skin_panel, _open_panel, _bar, _big_ui, _event_panel]:
 		c.theme = theme
 
 	_notice_label = Label.new()
@@ -1345,7 +1358,15 @@ func _open_overlay(panel: Panel, open: bool) -> void:
 
 ## 帳場を開く／閉じる（閉じると景色が主役で、下に小さな帳場だけ）
 func _set_desk(open: bool) -> void:
-	_desk_open = open
+	if _desk_open != open:
+		_desk_open = open
+		var win := get_window()
+		if open:
+			var usable := DisplayServer.screen_get_usable_rect(DisplayServer.window_get_current_screen())
+			win.size = Vector2i(mini(BIG_SIZE.x, usable.size.x), mini(BIG_SIZE.y, usable.size.y))
+			win.position = usable.end - win.size   # 画面の右下に広げる
+		else:
+			_place_window()
 	_open_overlay(null, false)
 
 
@@ -2203,6 +2224,13 @@ func _update_click_area() -> void:
 	if _inn == null:
 		return
 	_inn.position = _inn_position()
+	if _desk_open:
+		_layout_big()
+		return
+	_scene.scale = Vector2.ONE
+	_scene.position = Vector2.ZERO
+	_big_bg.visible = false
+	_big_ui.visible = false
 	_scene.place(Vector2(_inn.position.x - 16, get_window().size.y - 8))
 	_bar.position = Vector2(_inn.position.x, get_window().size.y - BAR_SIZE.y - 8)
 	var panel_top := _bar.position.y if _bar.visible else _inn.position.y
@@ -2262,6 +2290,7 @@ func _refresh() -> void:
 	_refresh_journal()
 	_refresh_system()
 	_refresh_bar()
+	_refresh_big()
 	_refresh_skins()
 	_refresh_event()
 
@@ -2571,8 +2600,10 @@ func _do_step(action: String) -> void:
 
 ## 景色の建物をクリックしたとき
 func _on_scene_clicked(what: String) -> void:
-	if _title_panel.visible:
+	if _title_panel.visible or _open_panel.visible:
 		return
+	if not _desk_open:
+		_set_desk(true)   # 帯のときは、まず大きな画面に広げる
 	match what:
 		"inn":
 			_set_desk(true)
@@ -2582,6 +2613,179 @@ func _on_scene_clicked(what: String) -> void:
 			_open_overlay(_skin_panel, true)
 		"pool":
 			_open_overlay(_rating_panel, true)
+
+
+# ---------------------------------------------------------------- 大きな画面（帳場）
+# 帯の「帳場 ▲」か、景色の宿（のれん）を押すと、窓が右下に広がる。
+# 上に景色を拡大して出し、下に従業員カード・帳場のパネル・女将の「次にやること」を並べる。
+
+func _build_big_bg() -> void:
+	_big_bg = Control.new()
+	_big_bg.visible = false
+	_big_bg.z_index = -10   # 景色の奥にいるもの（湯につかる客・やぐら）より後ろに
+	_big_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_big_bg)
+	var paper := Panel.new()
+	paper.name = "Paper"
+	paper.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	paper.add_theme_stylebox_override("panel", _panel_style(Color(0.93, 0.88, 0.78, 1.0)))
+	_big_bg.add_child(paper)
+	var sky := TextureRect.new()
+	sky.name = "Sky"
+	sky.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var grad := Gradient.new()
+	grad.set_color(0, Color(0.62, 0.78, 0.88))
+	grad.set_color(1, Color(0.95, 0.9, 0.8))
+	var tex := GradientTexture2D.new()
+	tex.gradient = grad
+	tex.fill_from = Vector2(0, 0)
+	tex.fill_to = Vector2(0, 1)
+	sky.texture = tex
+	sky.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	sky.stretch_mode = TextureRect.STRETCH_SCALE
+	_big_bg.add_child(sky)
+	var hills := ColorRect.new()
+	hills.name = "Ground"
+	hills.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hills.color = Color(0.55, 0.62, 0.45)
+	_big_bg.add_child(hills)
+
+
+func _build_big_ui() -> void:
+	_big_ui = Control.new()
+	_big_ui.visible = false
+	_big_ui.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_big_ui)
+	move_child(_big_ui, _inn.get_index())   # 帳場のパネルより下に描く
+
+	var title_row := HBoxContainer.new()
+	title_row.name = "TitleRow"
+	_big_ui.add_child(title_row)
+	_big_title = Label.new()
+	_big_title.add_theme_font_size_override("font_size", 20)
+	_big_title.add_theme_color_override("font_color", Color(0.3, 0.2, 0.12))
+	_big_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title_row.add_child(_big_title)
+	var close := Button.new()
+	close.text = "▼ 帯に戻す"
+	close.tooltip_text = "画面の下の帯に戻す（景色だけ）"
+	close.pressed.connect(_set_desk.bind(false))
+	title_row.add_child(close)
+
+	var scroll := ScrollContainer.new()
+	scroll.name = "Cards"
+	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_big_ui.add_child(scroll)
+	_cards_box = HBoxContainer.new()
+	_cards_box.add_theme_constant_override("separation", 8)
+	scroll.add_child(_cards_box)
+
+	var step := Panel.new()
+	step.name = "Step"
+	step.add_theme_stylebox_override("panel", _panel_style(Color(0.32, 0.22, 0.17, 0.95)))
+	_big_ui.add_child(step)
+	var row := HBoxContainer.new()
+	row.name = "Row"
+	row.add_theme_constant_override("separation", 10)
+	step.add_child(row)
+	var who := Label.new()
+	who.text = "女将より：次にやること"
+	who.add_theme_font_size_override("font_size", 12)
+	who.add_theme_color_override("font_color", Color(1.0, 0.62, 0.5))
+	row.add_child(who)
+	_big_step = Label.new()
+	_big_step.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_big_step.clip_text = true
+	_big_step.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	row.add_child(_big_step)
+	_big_step_button = Button.new()
+	_big_step_button.pressed.connect(func(): _do_step(_bar_step_action))
+	row.add_child(_big_step_button)
+
+
+## 大きな画面の並べ方（窓の大きさから決める）
+func _layout_big() -> void:
+	var w := Vector2(get_window().size)
+	var bottom_top := _inn.position.y - 8                 # 下の段（カードと帳場）の上端
+	var scene_rect := Rect2(12, 52, w.x - 24, bottom_top - 60)
+	_big_bg.visible = true
+	_big_ui.visible = true
+	var paper: Panel = _big_bg.get_node("Paper")
+	paper.position = Vector2.ZERO
+	paper.size = w
+	var sky: TextureRect = _big_bg.get_node("Sky")
+	sky.position = scene_rect.position
+	sky.size = scene_rect.size
+	var ground: ColorRect = _big_bg.get_node("Ground")
+	ground.position = Vector2(scene_rect.position.x, scene_rect.end.y - 18)
+	ground.size = Vector2(scene_rect.size.x, 18)
+	# 景色：帯のときの座標のまま、拡大して真ん中に置く
+	var s := minf((scene_rect.size.x - 20) / _scene.WIDTH, (scene_rect.size.y - 30) / 130.0)
+	_scene.scale = Vector2(s, s)
+	var left: float = _scene._left
+	var ground_y: float = _scene._ground
+	var target := Vector2(scene_rect.position.x + (scene_rect.size.x - _scene.WIDTH * s) / 2.0, scene_rect.end.y - 12)
+	_scene.position = target - Vector2(left, ground_y) * s
+	_big_ui.get_node("TitleRow").position = Vector2(16, 8)
+	_big_ui.get_node("TitleRow").size = Vector2(w.x - 32, 36)
+	var cards: ScrollContainer = _big_ui.get_node("Cards")
+	cards.position = Vector2(16, _inn.position.y)
+	cards.size = Vector2(_inn.position.x - 32, INN_SIZE.y)
+	var step: Panel = _big_ui.get_node("Step")
+	step.position = Vector2(16, w.y - STEP_HEIGHT - 8)
+	step.size = Vector2(w.x - 32, STEP_HEIGHT)
+	var row: HBoxContainer = step.get_node("Row")
+	row.position = Vector2(14, 6)
+	row.size = step.size - Vector2(28, 12)
+	_event_panel.position = scene_rect.position + Vector2(8, 8)
+	_notice_label.position = _event_panel.position + Vector2(0, EVENT_HEIGHT + 4)
+	DisplayServer.window_set_mouse_passthrough(PackedVector2Array())   # 大きな画面は全体がクリックできる
+
+
+func _refresh_big() -> void:
+	if not _desk_open:
+		return
+	_big_title.text = "♨ %s　%s・%s　★%d" % [GameState.display_inn_name(), _gen_name(GameState.generation), GameState.era()["name"], GameState.stars()]
+	var st := GameState.next_step()
+	_big_step.text = st["text"] + ("　" + st["sub"] if st["sub"] != "" else "")
+	_big_step_button.visible = st["button"] != ""
+	_big_step_button.text = st["button"]
+	_big_step_button.disabled = st["action"] == "drill" and not GameState.can_start_drill() or st["action"] == "bath" and GameState.coins < GameState.bath_cost()
+	_refresh_cards()
+
+
+## 従業員カード（顔・名前・レベルと役割・いまの様子）。押すとその人の画面
+func _refresh_cards() -> void:
+	var sig := ""
+	for m in GameState.staff:
+		sig += "%s/%s/%d/%s|" % [m["name"], m["role"], int(m["level"]), GameState.is_away(m)]
+	if sig == _cards_sig:
+		return
+	_cards_sig = sig
+	for c in _cards_box.get_children():
+		c.queue_free()
+	var card_style := _panel_style(Color(0.97, 0.94, 0.86, 1.0))
+	for i in GameState.staff.size():
+		var m: Dictionary = GameState.staff[i]
+		var b := Button.new()
+		b.custom_minimum_size = Vector2(110, INN_SIZE.y - 16)
+		b.icon = _face_texture(m)
+		b.expand_icon = true
+		b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		b.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
+		b.text = "%s\nLv%d %s\n%s" % [m["name"], int(m["level"]), m["role"], "遠征中" if GameState.is_away(m) else "宿で仕事中"]
+		b.add_theme_font_size_override("font_size", 12)
+		b.add_theme_color_override("font_color", Color(0.3, 0.2, 0.12))
+		b.add_theme_color_override("font_hover_color", Color(0.5, 0.25, 0.12))
+		for st in ["normal", "hover", "pressed", "focus"]:
+			b.add_theme_stylebox_override(st, card_style)
+		b.pressed.connect(_open_profile.bind(i))
+		_cards_box.add_child(b)
+	if GameState.staff.is_empty():
+		var l := Label.new()
+		l.text = "まだ従業員がいません。雇用所で雇いましょう"
+		l.add_theme_color_override("font_color", Color(0.3, 0.2, 0.12))
+		_cards_box.add_child(l)
 
 
 # ---------------------------------------------------------------- 開業
