@@ -3683,6 +3683,11 @@ func _portrait_path(member: Dictionary) -> String:
 
 
 ## 一覧用の顔アイコン：立ち絵の顔のまわりを切り抜く（絵の大きさに合わせて割合で）
+## 水彩の顔アイコンの切り抜き [左, 上, 大きさ]（絵の幅・高さに対する割合）。顔が下寄り・大きめの絵だけ書く。
+## 書いていない絵は [0.25, 0.14, 0.5]（いまは14人とも、この位置でそろっている）
+const WC_FACE := {}
+
+
 func _face_texture(member: Dictionary) -> Texture2D:
 	var path := _portrait_path(member)
 	var src: Texture2D = load(path)
@@ -3691,7 +3696,9 @@ func _face_texture(member: Dictionary) -> Texture2D:
 	var face := AtlasTexture.new()
 	face.atlas = src
 	if path.begins_with(WC_DIR):
-		face.region = Rect2(w * 0.25, h * 0.14, w * 0.5, w * 0.5)   # 水彩：胸から上の絵。顔は上の真ん中
+		# 水彩：胸から上の絵。顔は上の真ん中。顔が下寄り・大きめの絵は WC_FACE で切り抜く位置を変える
+		var box: Array = WC_FACE.get(path.get_file().get_basename(), [0.25, 0.14, 0.5])
+		face.region = Rect2(w * box[0], h * box[1], w * box[2], w * box[2])
 	else:
 		face.region = Rect2(w * 40.0 / 240.0, h * 20.0 / 300.0, w * 160.0 / 240.0, w * 160.0 / 240.0)
 	return face
