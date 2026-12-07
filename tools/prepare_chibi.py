@@ -102,7 +102,12 @@ def main():
     ap.add_argument("src")
     ap.add_argument("name")
     ap.add_argument("--check", action="store_true", help="暗い地に置いた確認用の絵も /tmp に出す")
+    ap.add_argument("--white", action="store_true",
+                    help="背景がまっ白な絵用：紙とみなす白をきびしくする（白髪や色白の顔が消えるとき）")
     args = ap.parse_args()
+    if args.white:
+        global PAPER_MIN, PAPER_SAT, STRICT_MIN, STRICT_SAT, CLOSE_R
+        PAPER_MIN, PAPER_SAT, STRICT_MIN, STRICT_SAT, CLOSE_R = 253, 4, 254, 3, 16
     im = cut(Image.open(args.src))
     s = HEIGHT / im.height
     im = im.resize((max(1, round(im.width * s)), HEIGHT), Image.LANCZOS)
