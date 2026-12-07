@@ -67,6 +67,11 @@
 - まだ水彩がないもの：採掘のやぐら、湯船の hinoki / ishi、客・襲撃の相手・動物
 - 景色の中の大きさは `scripts/inn_scene.gd` の `WC_WIDTH`、のれんを掛ける位置は `NOREN_AT`
 
+## メニューのボタンと文字
+
+- 大きな画面のいちばん下の5つのボタンは、木目の札の絵（`art/ui/menu_normal.png`・`menu_hover.png`・`menu_pressed.png`、`/tmp` の生成スクリプトで作った手続きの木目）。左に色つきの丸い印（宿＝藍・温泉＝朱・従業員＝緑・お店＝紫・設定＝灰）と、右に名前。押すと札がへこみ、文字も少し沈む
+- 名前と宿の看板の文字は「Kaisei Decol Bold」（`fonts/KaiseiDecol-Bold.ttf`、SIL Open Font License。ライセンスは `fonts/KaiseiDecol-OFL.txt`。ゲームに同梱して配ってよい）。ほかの文字は今まで通り
+
 ## 環境音・BGM
 
 - 環境音：湯の流れる音（ずっと小さく）と、夜（19時半〜5時）の虫の声。起動時にその場で作る。`art/sfx/ambient_water.ogg` / `ambient_night.ogg` を置くと差し替わる

@@ -3,6 +3,7 @@ extends Node2D
 ## 宿の部分だけクリックでき、それ以外の透明な部分はクリックが後ろのアプリに抜ける。
 
 const Settings := preload("res://scripts/settings.gd")
+const MENU_FONT := preload("res://fonts/KaiseiDecol-Bold.ttf")   # 下の大きなボタンと宿の看板の文字（OFL、fonts/KaiseiDecol-OFL.txt）
 const BAR_HEIGHT := 310      # 画面下の帯の高さ（px）
 const INN_SIZE := Vector2(740, 196)
 const UI_Z := 50   # 画面・帳場・お知らせの z_index。景色の中の物（最大でも 20）より必ず手前
@@ -14,11 +15,11 @@ const BAR_SIZE := Vector2(660, 76)
 const BIG_SIZE := Vector2i(1200, 720)   # のれんを押したときの大きな画面（帳場）
 const MENU_H := 92                      # 大きな画面のいちばん下の、大きなボタンの段の高さ
 const TABS := [
-	{"id": "inn", "icon": "⌂", "name": "宿", "desc": "帳場：お金・湯船・方針・宣伝・頼みごと・図鑑・日記など"},
-	{"id": "onsen", "icon": "♨", "name": "温泉", "desc": "湯の帳面：源泉を掘る・湯を混ぜる"},
-	{"id": "staff", "icon": "☺", "name": "従業員", "desc": "従業員の顔ぶれ・雇用所・配置・遠征"},
-	{"id": "shop", "icon": "✿", "name": "お店", "desc": "お土産屋：装備の仕入れと、客のお土産"},
-	{"id": "settings", "icon": "⚙", "name": "設定", "desc": "セーブ・設定・TOPへ"},
+	{"id": "inn", "icon": "⌂", "name": "宿", "seal": Color(0.22, 0.3, 0.5), "desc": "帳場：お金・湯船・方針・宣伝・頼みごと・図鑑・日記など"},
+	{"id": "onsen", "icon": "♨", "name": "温泉", "seal": Color(0.72, 0.24, 0.16), "desc": "湯の帳面：源泉を掘る・湯を混ぜる"},
+	{"id": "staff", "icon": "☺", "name": "従業員", "seal": Color(0.25, 0.45, 0.3), "desc": "従業員の顔ぶれ・雇用所・配置・遠征"},
+	{"id": "shop", "icon": "✿", "name": "お店", "seal": Color(0.6, 0.25, 0.45), "desc": "お土産屋：装備の仕入れと、客のお土産"},
+	{"id": "settings", "icon": "⚙", "name": "設定", "seal": Color(0.4, 0.37, 0.33), "desc": "セーブ・設定・TOPへ"},
 ]
 const STEP_HEIGHT := 44                 # 大きな画面の下の「次にやること」の行   # 景色のときの小さな帳場（お金と、女将の「次にやること」）
 
@@ -2929,7 +2930,8 @@ func _build_big_ui() -> void:
 	sign_box.add_theme_constant_override("separation", 0)
 	sign.add_child(sign_box)
 	_big_title = Label.new()
-	_big_title.add_theme_font_size_override("font_size", 28)
+	_big_title.add_theme_font_override("font", MENU_FONT)
+	_big_title.add_theme_font_size_override("font_size", 30)
 	_big_title.add_theme_color_override("font_color", Color(0.24, 0.15, 0.08))
 	_big_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	sign_box.add_child(_big_title)
@@ -3055,15 +3057,7 @@ func _build_big_ui() -> void:
 	menu.add_theme_constant_override("separation", 14)
 	_big_ui.add_child(menu)
 	for t in TABS:
-		var b := Button.new()
-		b.text = "%s\n%s" % [t["icon"], t["name"]]
-		b.tooltip_text = t["desc"]
-		b.toggle_mode = true
-		b.focus_mode = Control.FOCUS_NONE
-		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		b.add_theme_font_size_override("font_size", 24)
-		for st in ["normal", "hover", "pressed", "disabled"]:
-			b.add_theme_stylebox_override(st, _tab_style(st))
+		var b := _menu_button(t)
 		b.pressed.connect(_on_tab.bind(t["id"]))
 		menu.add_child(b)
 		_tab_buttons[t["id"]] = b
@@ -3147,16 +3141,64 @@ func _wood_style(bg: Color) -> StyleBoxFlat:
 	return st
 
 
-## 下の大きなボタンの見た目：木の札
-func _tab_style(state: String) -> StyleBoxFlat:
-	var st := StyleBoxFlat.new()
-	st.bg_color = {"normal": Color(0.84, 0.69, 0.5), "hover": Color(0.9, 0.77, 0.58), "pressed": Color(0.7, 0.53, 0.34), "disabled": Color(0.6, 0.55, 0.5)}[state]
-	st.set_corner_radius_all(18)
-	st.set_border_width_all(3)
-	st.border_width_bottom = 7 if state != "pressed" else 3
-	st.border_color = Color(0.45, 0.29, 0.16)
-	st.shadow_color = Color(0, 0, 0, 0.25)
-	st.shadow_size = 4
+## 下の大きなボタン1つ：木目の札（art/ui/menu_*.png）に、色つきの丸い印（アイコン）と、筆文字ふうの名前
+func _menu_button(t: Dictionary) -> Button:
+	var b := Button.new()
+	b.tooltip_text = t["desc"]
+	b.toggle_mode = true
+	b.focus_mode = Control.FOCUS_NONE
+	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	for st in ["normal", "hover", "pressed", "hover_pressed", "disabled"]:
+		b.add_theme_stylebox_override(st, _menu_plank(st))
+	var row := HBoxContainer.new()
+	row.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	row.offset_bottom = -6   # 札の下の厚みのぶん、上に寄せる
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override("separation", 10)
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	b.add_child(row)
+	var seal := Label.new()
+	seal.text = t["icon"]
+	seal.custom_minimum_size = Vector2(44, 44)
+	seal.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	seal.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	seal.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	seal.add_theme_font_size_override("font_size", 24)
+	seal.add_theme_color_override("font_color", Color(1.0, 0.96, 0.88))
+	var circle := StyleBoxFlat.new()
+	circle.bg_color = t["seal"]
+	circle.set_corner_radius_all(22)
+	circle.set_border_width_all(2)
+	circle.border_color = Color(0.98, 0.86, 0.6, 0.9)
+	circle.shadow_color = Color(0, 0, 0, 0.3)
+	circle.shadow_size = 2
+	circle.shadow_offset = Vector2(0, 2)
+	seal.add_theme_stylebox_override("normal", circle)
+	seal.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(seal)
+	var label := Label.new()
+	label.text = t["name"]
+	label.add_theme_font_override("font", MENU_FONT)
+	label.add_theme_font_size_override("font_size", 30)
+	label.add_theme_color_override("font_color", Color(0.27, 0.15, 0.07))
+	label.add_theme_color_override("font_outline_color", Color(1.0, 0.93, 0.78, 0.85))
+	label.add_theme_constant_override("outline_size", 6)
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(label)
+	b.toggled.connect(func(on: bool): row.offset_top = 3 if on else 0; row.offset_bottom = -3 if on else -6)   # 押したら少し沈む
+	return b
+
+
+func _menu_plank(state: String) -> StyleBoxTexture:
+	var file: String = {"normal": "normal", "hover": "hover", "pressed": "pressed", "hover_pressed": "pressed", "disabled": "pressed"}[state]
+	var st := StyleBoxTexture.new()
+	st.texture = load("res://art/ui/menu_%s.png" % file)
+	st.texture_margin_left = 26
+	st.texture_margin_right = 26
+	st.texture_margin_top = 24
+	st.texture_margin_bottom = 28
+	if state == "disabled":
+		st.modulate_color = Color(0.7, 0.7, 0.7)
 	return st
 
 
