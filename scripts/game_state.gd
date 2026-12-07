@@ -43,6 +43,7 @@ const Pets := preload("res://scripts/pets.gd")
 const Requests := preload("res://scripts/requests.gd")
 const Story := preload("res://scripts/story.gd")
 const Seasons := preload("res://scripts/seasons.gd")
+const Regulars := preload("res://scripts/regulars.gd")
 
 const SAVE_PATH := "user://save.json"
 const OFFLINE_CAP_SEC := 8 * 3600   # 留守中に進むのは最大8時間ぶん
@@ -115,6 +116,7 @@ var pet_book: Dictionary = {}       # 図鑑（代を越えて残る）：飼っ
 var dish_book: Dictionary = {}      # 図鑑：名物にしたことのある料理の id → 回数
 var festival_book: Dictionary = {}  # 図鑑：見たことのある復活祭の id → 回数
 var era_book: Dictionary = {}       # 図鑑：営んだことのある時代の名前 → 1
+var regulars: Dictionary = {}       # 常連客（代を越えて残る）：id → {friend, gens, last_gen}
 var last_day: String = ""          # 今日の出来事を知らせた日（"2026-12-07"）
 var _date: Dictionary = {}          # いまの日付（2秒ごとに読む）
 var story_pages: Dictionary = {}    # 女将の日記：読めるようになったページ "章-ページ" → 1（代を越えて残る）
@@ -395,7 +397,7 @@ func defense_power() -> float:
 		if m.get("post", "") == "defense" and not is_away(m):
 			var cb := combat(m)
 			v += (float(cb["attack"]) + float(cb["defense"])) / 2.0
-	return v * (1.0 + pet_effect("defense"))
+	return v * (1.0 + pet_effect("defense") + regular_effect("defense"))
 
 
 ## 見張りの力（知恵とレベル）。相手の勢いを削る割合
@@ -537,6 +539,10 @@ func book_sections() -> Array:
 		e.append({"name": f["name"], "got": festival_book.has(f["id"])})
 	out.append({"name": "復活祭", "entries": e})
 	e = []
+	for d in Regulars.LIST:
+		e.append({"name": d["short"], "got": regulars.has(d["id"])})
+	out.append({"name": "常連客", "entries": e})
+	e = []
 	for er in Eras.ERAS:
 		e.append({"name": er["name"], "got": era_book.has(er["name"])})
 	out.append({"name": "時代", "entries": e})
@@ -576,6 +582,74 @@ func _tick_book(delta: float) -> void:
 		jot("宿の図鑑が%d件になった。収入がずっと +%d%%" % [lv * BOOK_STEP, int(round(BOOK_BONUS * 100.0 * lv))], true)
 		book_milestone.emit(lv)
 		changed.emit()
+
+
+# ---------------------------------------------------------------- 常連客
+
+## 「常連さんがふらっと来た」ときに来る人。なじみの人ほど来やすい
+func pick_regular() -> String:
+	var total := 0.0
+	var w := {}
+	for d in Regulars.LIST:
+		w[d["id"]] = 2.0 if regulars.has(d["id"]) else 1.0
+		total += w[d["id"]]
+	var r := _rng.randf() * total
+	for id in w:
+		r -= w[id]
+		if r <= 0.0:
+			return id
+	return Regulars.LIST[0]["id"]
+
+
+func regular_friend(id: String) -> float:
+	return float(regulars.get(id, {}).get("friend", 0.0))
+
+
+## 何代目の人か（宿の代が替わるたびに、向こうも代替わりする）
+func regular_gen(id: String) -> int:
+	var r: Dictionary = regulars.get(id, {})
+	if r.is_empty():
+		return 1
+	return int(r["gens"]) + (1 if int(r["last_gen"]) != generation else 0)
+
+
+func regular_name(id: String) -> String:
+	var def := Regulars.get_def(id)
+	var g := regular_gen(id)
+	return str(def["name"]) if g <= 1 else "%s（%d代目）" % [def["name"], g]
+
+
+## 心づけの倍率（親しさ100で1.5倍）
+func regular_tip(id: String) -> float:
+	return 1.0 + Regulars.TIP_MAX * regular_friend(id) / Regulars.MAX
+
+
+func regular_effect(kind: String) -> float:
+	var v := 0.0
+	for id in regulars:
+		var def := Regulars.get_def(id)
+		if def.get("effect", "") == kind:
+			v += float(def["value"]) * regular_friend(id) / Regulars.MAX
+	return v
+
+
+func _regular_welcomed(def: Dictionary, by_hand: bool) -> void:
+	var id: String = def["regular"]
+	var rd := Regulars.get_def(id)
+	if not regulars.has(id):
+		regulars[id] = {"friend": 0.0, "gens": 1, "last_gen": generation}
+		jot("はじめての常連さん：%s「%s」" % [rd["name"], Regulars.line(rd, 0.0)], true)
+	var r: Dictionary = regulars[id]
+	if int(r["last_gen"]) != generation:   # 新しい代になって、はじめて来た
+		r["gens"] = int(r["gens"]) + 1
+		r["last_gen"] = generation
+	var before := Regulars.word(float(r["friend"]))
+	r["friend"] = minf(Regulars.MAX, float(r["friend"]) + Regulars.GAIN * (1.0 if by_hand else 0.9))
+	var after := Regulars.word(float(r["friend"]))
+	if after != before:
+		jot("%sと「%s」になった。「%s」" % [regular_name(id), after, Regulars.line(rd, float(r["friend"]))], true)
+		if float(r["friend"]) >= Regulars.MAX:
+			give_item()   # 家族同然になったお祝いの品
 
 
 # ---------------------------------------------------------------- 季節・今日の小さな出来事・誕生日
@@ -987,7 +1061,7 @@ func advertise(i: int) -> bool:
 		return false
 	var def: Dictionary = ad_methods()[i]
 	coins -= ad_cost(def)
-	fame = minf(Ads.MAX, fame + float(def["fame"]) * (1.0 + pet_effect("fame")))
+	fame = minf(Ads.MAX, fame + float(def["fame"]) * (1.0 + pet_effect("fame") + regular_effect("fame")))
 	_ad_ready[def["name"]] = Ads.COOLDOWN
 	tally_add("ads")
 	jot("%s。知名度が %d になった" % [def["line"], int(fame)])
@@ -2152,7 +2226,7 @@ func inn_effect(kind: String) -> float:
 	for def in [Policies.policy_def(policy), Policies.dish_def(dish)]:
 		if def.get("effect", "") == kind:
 			v += float(def["value"])
-	return v + pet_effect(kind) + season_effect(kind)
+	return v + pet_effect(kind) + season_effect(kind) + regular_effect(kind)
 
 
 func policy_unlocked() -> bool:
@@ -2328,6 +2402,12 @@ func _load_generations(data: Dictionary) -> void:
 	book_level = int(data.get("book_level", 0))
 	story_pages = _load_counts(data.get("story_pages", {}))
 	last_day = str(data.get("last_day", ""))
+	regulars = {}
+	var rg = data.get("regulars", {})
+	if typeof(rg) == TYPE_DICTIONARY:
+		for k in rg:
+			if not Regulars.get_def(str(k)).is_empty() and typeof(rg[k]) == TYPE_DICTIONARY:
+				regulars[str(k)] = {"friend": clampf(float(rg[k].get("friend", 0.0)), 0.0, Regulars.MAX), "gens": int(rg[k].get("gens", 1)), "last_gen": int(rg[k].get("last_gen", 0))}
 	story_unread = int(data.get("story_unread", 0))
 	tally = {}
 	var td = data.get("tally", {})
@@ -2830,6 +2910,8 @@ func _on_break_ended(_minutes: int, totonoi_min: int) -> void:
 func _on_event_ended(def: Dictionary, result: String) -> void:
 	if def.get("kind", "") == "guest" and result in ["welcomed", "auto"]:
 		add_feat("welcomed")
+		if def.has("regular"):
+			_regular_welcomed(def, result == "welcomed")
 		if def.has("famous"):
 			_famous_welcomed(def)
 		elif def.has("legend"):
@@ -3169,6 +3251,7 @@ func save_game() -> void:
 		"book_level": book_level,
 		"story_pages": story_pages,
 		"last_day": last_day,
+		"regulars": regulars,
 		"story_unread": story_unread,
 		"requests": requests,
 		"requests_done": requests_done,
@@ -3240,6 +3323,7 @@ func new_game() -> void:
 	book_level = 0
 	story_pages = {}
 	story_unread = 0
+	regulars = {}
 	tally = {}
 	requests = []
 	requests_done = 0
