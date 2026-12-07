@@ -33,6 +33,15 @@ PALETTE = {
     "B": (74, 50, 38),      # クマ
     "c": (124, 196, 224),   # 湯
     "C": (74, 156, 196),    # 深い湯
+    # 髪と肌のバリエーション（従業員ごとの見た目）
+    "a": (138, 90, 58),     # 栗色
+    "u": (216, 176, 96),    # 金色
+    "x": (36, 34, 44),      # 黒
+    "q": (176, 172, 168),   # 白髪
+    "v": (160, 68, 44),     # 赤茶
+    "z": (216, 120, 144),   # 桃色
+    "e": (58, 74, 122),     # 紺色
+    "S": (217, 167, 122),   # 日焼けした肌
 }
 
 # ---------------------------------------------------------------- 人
@@ -126,6 +135,130 @@ ANIMALS = {
         "BB...BB...BB",
     ],
 }
+
+
+# ---------------------------------------------------------------- 従業員（頭と体を重ねる）
+# 体（役割ごと）と頭（従業員ごと）を別の画像にして、Godot 側で重ねて表示する。
+# 帽子や装備も同じように重ねられる。
+
+HEAD_STYLES = {
+    "short": [
+        "...kkkk...",
+        "..khhhhk..",
+        ".khhhhhhk.",
+        ".khsssshk.",
+        ".kskssksk.",
+        ".kssssssk.",
+        "..kssssk..",
+    ],
+    "long": [
+        "...kkkk...",
+        "..khhhhk..",
+        ".khhhhhhk.",
+        "khhsssshhk",
+        "khsksskshk",
+        "khsssssshk",
+        "kh.kssk.hk",
+    ],
+    "bun": [
+        "...khhk...",
+        "..khhhhk..",
+        ".khhhhhhk.",
+        ".khsssshk.",
+        ".kskssksk.",
+        ".kssssssk.",
+        "..kssssk..",
+    ],
+    "spiky": [
+        ".k.k.kk.k.",
+        ".khkhhkhk.",
+        ".khhhhhhk.",
+        ".khsssshk.",
+        ".kskssksk.",
+        ".kssssssk.",
+        "..kssssk..",
+    ],
+    "elder": [
+        "...kkkk...",
+        "..khhhhk..",
+        ".khssssh k".replace(" ", ""),
+        ".kssssssk.",
+        ".kskssksk.",
+        ".khhhhhhk.",
+        "..khhhhk..",
+    ],
+    "bob": [
+        "..kkkkkk..",
+        ".khhhhhhk.",
+        "khhhhhhhhk",
+        "khsssssshk",
+        "khksskskhk",
+        "khsssssshk",
+        ".k.kssk.k.",
+    ],
+}
+
+BODY = [
+    "..........",
+    "..........",
+    "..........",
+    "..........",
+    "..........",
+    "..........",
+    "..kssssk..",
+    ".kXXwwXXk.",
+    "kXXXwwXXXk",
+    "kXXYYYYXXk",
+    "ksXXXXXXsk",
+    ".kXXXXXXk.",
+    ".kXXXXXXk.",
+    ".kXXXXXXk.",
+    "..kk..kk..",
+    "..kk..kk..",
+]
+
+ROLE_BODY = {
+    "desk": {"X": "r", "Y": "y"},
+    "bath": {"X": "b", "Y": "w"},
+    "cook": {"X": "w", "Y": "G"},
+}
+
+HATS = {
+    "band": ["..........", "..........", ".kwwwwwwk.", "..........", "..........", "..........", ".........."],
+    "cook": ["...kkkk...", "..kwwwwk..", ".kwwwwwwk.", "..........", "..........", "..........", ".........."],
+}
+
+# 名前（ローマ字）→ 髪型・髪の色・肌
+STAFF_LOOKS = {
+    "yuzu": ("long", "a", "s"),
+    "kohaku": ("short", "u", "s"),
+    "suzu": ("bun", "x", "s"),
+    "hana": ("long", "v", "s"),
+    "sora": ("spiky", "x", "S"),
+    "momo": ("bun", "z", "s"),
+    "rin": ("long", "x", "s"),
+    "taro": ("short", "a", "s"),
+    "gen": ("elder", "q", "S"),
+    "ume": ("bun", "q", "s"),
+    "kiku": ("bob", "e", "s"),
+    "pon": ("spiky", "a", "S"),
+    "nagi": ("bob", "x", "s"),
+    "chiyo": ("bun", "v", "s"),
+}
+
+
+def make_staff_parts():
+    for role, colors in ROLE_BODY.items():
+        stand = from_rows(BODY, colors)
+        walk = from_rows(BODY[:-2] + LEGS_STEP, colors)
+        sheet = Image.new("RGBA", (20, 16), (0, 0, 0, 0))
+        sheet.paste(stand, (0, 0))
+        sheet.paste(walk, (10, 0))
+        sheet.save(OUT / f"body_{role}.png")
+    for name, (style, hair, skin) in STAFF_LOOKS.items():
+        from_rows(HEAD_STYLES[style], {"h": hair, "s": skin}).save(OUT / f"head_{name}.png")
+    for name, rows in HATS.items():
+        from_rows(rows).save(OUT / f"hat_{name}.png")
 
 
 def from_rows(rows, swap=None):
@@ -238,6 +371,7 @@ def main():
     make_tub()
     make_steam()
     make_drill()
+    make_staff_parts()
     print("書き出し先:", OUT)
 
 

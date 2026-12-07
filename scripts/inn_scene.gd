@@ -10,7 +10,6 @@ const MAX_STAFF_SHOWN := 6
 const MAX_GUESTS := 3
 const ART := "res://art/placeholder/"
 
-const STAFF_TEX := {"受付": "staff_desk", "湯番": "staff_bath", "料理人": "staff_cook"}
 const GUEST_TEX := ["guest_yukata", "guest_yukata2"]
 
 var _ground := 0.0            # 地面の y
@@ -126,7 +125,7 @@ func _sync_staff() -> void:
 	var want := mini(staff.size(), MAX_STAFF_SHOWN)
 	while _staff_sprites.size() < want:
 		var m: Dictionary = staff[_staff_sprites.size()]
-		var sp := _sprite(STAFF_TEX.get(m["role"], "staff_desk"), 2)
+		var sp := _staff_sprite(m)
 		sp.position = Vector2(_area_x(_rng.randf()), _ground - sp.texture.get_height() * SCALE)
 		add_child(sp)
 		_staff_sprites.append(sp)
@@ -178,7 +177,7 @@ func _wander(sp: Sprite2D) -> void:
 		return
 	var target := _area_x(_rng.randf())
 	var dist := absf(target - sp.position.x)
-	sp.flip_h = target < sp.position.x
+	_set_flip(sp, target < sp.position.x)
 	var tw := create_tween()
 	tw.tween_method(func(x): _step(sp, x), sp.position.x, target, dist / 40.0)
 	tw.tween_callback(func(): sp.frame = 0)
@@ -200,7 +199,7 @@ func _spawn_guest() -> void:
 	tw.tween_method(func(x): _step(sp, x), door, spot, absf(spot - door) / 50.0)
 	tw.tween_callback(func(): sp.frame = 0)
 	tw.tween_interval(_rng.randf_range(4.0, 8.0))
-	tw.tween_callback(func(): sp.flip_h = true)
+	tw.tween_callback(func(): _set_flip(sp, true))
 	tw.tween_method(func(x): _step(sp, x), spot, door, absf(spot - door) / 50.0)
 	tw.tween_callback(_remove_guest.bind(sp))
 
@@ -219,6 +218,30 @@ func _step(sp: Sprite2D, x: float) -> void:
 
 
 # ---------------------------------------------------------------- 道具
+
+## 従業員の絵：役割の体の上に、その人の頭と、役割の帽子を重ねる
+func _staff_sprite(member: Dictionary) -> Sprite2D:
+	var art: Array = GameState.ROLE_ART.get(member["role"], ["desk", ""])
+	var body := _sprite("body_" + art[0], 2)
+	var head := Sprite2D.new()
+	head.texture = load(ART + "head_" + GameState.NAME_ART.get(member["name"], "taro") + ".png")
+	head.centered = false
+	body.add_child(head)
+	if art[1] != "":
+		var hat := Sprite2D.new()
+		hat.texture = load(ART + "hat_" + art[1] + ".png")
+		hat.centered = false
+		body.add_child(hat)
+	return body
+
+
+## 左右の向き。重ねた絵（頭・帽子・装備）も一緒に向きを変える
+func _set_flip(sp: Sprite2D, flip: bool) -> void:
+	sp.flip_h = flip
+	for c in sp.get_children():
+		if c is Sprite2D:
+			c.flip_h = flip
+
 
 func _sprite(tex_name: String, hframes := 1) -> Sprite2D:
 	var sp := Sprite2D.new()
