@@ -97,6 +97,20 @@ HEADWEAR = {
     "beret": {0: "..kkkkk...", 1: ".krrrrrk..", 2: ".khhhhhhk."},  # ベレー帽
     "towel": {0: "...wwww...", 1: "..wwwwww..", 2: ".kqqqqqqk."},  # 頭に手ぬぐい（白髪）
     "flag": {0: "...kkkk...", 1: "..kyyyyk..", 2: ".khhhhhhk."},   # 添乗員の帽子
+    # 名物客
+    "kabuto": {0: "u.kkkk..u.", 1: ".uDDDDDu..", 2: ".kDDDDDDk."},  # かぶと（金の角）
+    "hood": {0: "...kkkk...", 1: "..kxxxxk..", 2: ".kxxxxxxk.", 3: ".kxsssxxk."},  # 忍びの頭巾
+    "bald": {0: "...kkkk...", 1: "..kssssk..", 2: ".kssssssk."},  # 坊主頭（茶人）
+    "kasa": {0: "..yyyyyy..", 1: ".yyyyyyyy.", 2: ".khhhhhhk."},  # 笠
+    "chonmage": {0: "....kk....", 1: "..khhhhk..", 2: ".khhhhhhk."},  # ちょんまげ
+    "tophat": {0: "..xxxxxx..", 1: "..xxxxxx..", 2: "xxxxxxxxxx"},  # 山高帽
+    "cap": {0: "...kkkk...", 1: "..kzzzzk..", 2: ".kzzzzzzzk"},  # キャップ
+    "glasses": {4: ".kGkGGkGk."},  # めがね
+    "visor": {3: ".kcccccck.", 4: ".kcccccck."},  # バイザー
+    "helmet": {0: "..wwwwww..", 1: ".wccccccw.", 2: "wccccccccw", 3: "wcssssscw.", 4: "wskssksw.."},  # 宇宙のヘルメット
+    "antenna": {0: "k..kk..k..", 1: ".k.kk.k...", 2: ".kgggggk.."},  # 宇宙人の触角
+    "captain": {0: "..nnnnnn..", 1: ".nnuunnnn.", 2: ".khhhhhhk."},  # 船長帽
+    "cloak": {0: "...PPPP...", 1: "..PPPPPP..", 2: ".PPPPPPPP."},  # 旅人のフード
 }
 
 PEOPLE = {
@@ -114,6 +128,23 @@ PEOPLE = {
     "guest_painter": {"X": "g", "Y": "y", "hat": "beret"},
     "guest_regular": {"X": "G", "Y": "n", "hat": "towel"},
     "guest_guide": {"X": "y", "Y": "r", "hat": "flag"},
+    # 名物客（id は scripts/famous.gd）と元従業員
+    "guest_f_bushou": {"X": "v", "Y": "u", "hat": "kabuto"},
+    "guest_f_shinobi": {"X": "x", "Y": "D", "hat": "hood"},
+    "guest_f_chajin": {"X": "o", "Y": "t", "hat": "bald"},
+    "guest_f_eshi": {"X": "b", "Y": "w", "hat": "kasa"},
+    "guest_f_hikyaku": {"X": "w", "Y": "r", "hat": "chonmage"},
+    "guest_f_yakusha": {"X": "z", "Y": "x", "hat": "chonmage"},
+    "guest_f_kisha": {"X": "G", "Y": "w", "hat": "tophat", "h": "u"},
+    "guest_f_bungou": {"X": "D", "Y": "t", "hat": "glasses"},
+    "guest_f_haishin": {"X": "O", "Y": "w", "hat": "cap", "h": "u"},
+    "guest_f_gakusha": {"X": "w", "Y": "G", "hat": "glasses", "h": "q"},
+    "guest_f_android": {"X": "G", "Y": "c", "hat": "visor", "h": "q"},
+    "guest_f_hikoushi": {"X": "w", "Y": "O", "hat": "helmet"},
+    "guest_f_uchujin": {"X": "g", "Y": "P", "hat": "antenna", "s": "g"},
+    "guest_f_senchou": {"X": "n", "Y": "u", "hat": "captain"},
+    "guest_f_tabibito": {"X": "P", "Y": "u", "hat": "cloak"},
+    "guest_legend": {"X": "o", "Y": "t", "hat": "towel"},
 }
 
 # ---------------------------------------------------------------- 動物
@@ -461,8 +492,9 @@ def from_rows(rows, swap=None):
 
 def make_person(name, spec):
     swap = {"X": spec["X"], "Y": spec["Y"]}
-    if "h" in spec:
-        swap["h"] = spec["h"]
+    for key in ("h", "s"):
+        if key in spec:
+            swap[key] = spec[key]
     front = list(PERSON)
     side = list(PERSON_SIDE)
     for i, row in HEADWEAR.get(spec.get("hat"), {}).items():
@@ -572,7 +604,11 @@ def _person(spec, frame=0):
         rows[i] = row
     if frame:
         rows = rows[:-2] + LEGS_STEP
-    return from_rows(rows, {"X": spec["X"], "Y": spec["Y"]})
+    swap = {"X": spec["X"], "Y": spec["Y"]}
+    for key in ("h", "s"):
+        if key in spec:
+            swap[key] = spec[key]
+    return from_rows(rows, swap)
 
 
 def _paste(img, sprite, x, y_bottom):
@@ -674,9 +710,52 @@ def make_event_cards():
         d.point((x, 6), fill=PALETTE["y"])
     cards["bear"] = img
 
+    cards.update(make_famous_cards())
+
     for name, img in cards.items():
         ImageDraw.Draw(img).rectangle([0, 0, CARD_W - 1, CARD_H - 1], outline=PALETTE["k"])
         img.save(OUT / f"event_{name}.png")
+
+
+# 名物客のカード：時代ごとの背景、のれん、名物客と湯気。四すみの金の点が名物客のしるし
+FAMOUS_ERA_BG = {
+    "戦国": ((200, 120, 90), (240, 200, 150), PALETTE["t"]),
+    "江戸": ((150, 200, 235), (220, 235, 240), PALETTE["t"]),
+    "明治": ((230, 200, 160), (245, 225, 200), PALETTE["o"]),
+    "現代": ((170, 215, 245), (235, 245, 250), PALETTE["G"]),
+    "近未来": ((60, 80, 120), (120, 160, 200), PALETTE["D"]),
+    "宇宙": ((20, 20, 50), (50, 40, 90), PALETTE["G"]),
+    "果て": ((90, 60, 130), (230, 180, 120), PALETTE["P"]),
+}
+FAMOUS_ERA = {
+    "f_bushou": "戦国", "f_shinobi": "戦国", "f_chajin": "戦国",
+    "f_eshi": "江戸", "f_hikyaku": "江戸", "f_yakusha": "江戸",
+    "f_kisha": "明治", "f_bungou": "明治", "f_haishin": "現代", "f_gakusha": "現代",
+    "f_android": "近未来", "f_hikoushi": "近未来", "f_uchujin": "宇宙", "f_senchou": "宇宙",
+    "f_tabibito": "果て", "legend": "江戸",
+}
+
+
+def make_famous_cards():
+    cards = {}
+    for fid, era in FAMOUS_ERA.items():
+        top, bottom, ground = FAMOUS_ERA_BG[era]
+        img, d = _card_bg(top, bottom, ground)
+        if era in ("宇宙", "近未来", "果て"):
+            for (x, y) in [(3, 2), (11, 5), (27, 3), (22, 7), (15, 1)]:   # 星
+                d.point((x, y), fill=PALETTE["w"])
+        d.rectangle([18, 2, 30, 15], fill=PALETTE["o"], outline=PALETTE["k"])   # 宿の入り口とのれん
+        d.rectangle([19, 3, 29, 8], fill=PALETTE["n"] if fid != "legend" else PALETTE["r"])
+        d.line([(24, 3), (24, 8)], fill=PALETTE["k"])
+        d.rectangle([19, 9, 29, 15], fill=PALETTE["d"])
+        _paste(img, _person(PEOPLE["guest_" + fid]), 6, 17)
+        d = ImageDraw.Draw(img)
+        _steam(d, 3, 9)
+        _steam(d, 18, 13)
+        for (x, y) in [(1, 1), (CARD_W - 2, 1), (1, CARD_H - 2), (CARD_W - 2, CARD_H - 2)]:
+            d.point((x, y), fill=PALETTE["u"])
+        cards[fid] = img
+    return cards
 
 
 def main():

@@ -224,6 +224,8 @@ func _sync_event() -> void:
 		tex = "guest_painter"
 	elif id == "regular":
 		tex = "guest_regular"
+	elif def.has("pic"):
+		tex = "guest_" + str(def["pic"])   # 名物客・元従業員
 	if tex == "":
 		return
 	_event_animal = _sprite(tex, GUEST_FRAMES if tex.begins_with("guest_") else 1)

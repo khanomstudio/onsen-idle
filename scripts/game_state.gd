@@ -22,6 +22,7 @@ const Roles := preload("res://scripts/roles.gd")
 const Licenses := preload("res://scripts/licenses.gd")
 const Eras := preload("res://scripts/eras.gd")
 const Quests := preload("res://scripts/quests.gd")
+const Famous := preload("res://scripts/famous.gd")
 
 const SAVE_PATH := "user://save.json"
 const OFFLINE_CAP_SEC := 8 * 3600   # 留守中に進むのは最大8時間ぶん
@@ -78,6 +79,9 @@ var house_rules: Array = []         # 代々の家訓 [{id, generation, era}]（
 var feats: Dictionary = {}          # この代の功績（家訓の候補を決める）: 名前 → 数
 var _rule_choices: Array = []       # いま出ている家訓の候補（代を譲るまで同じものを出す）
 var legends: Array = []             # 伝説の従業員 [{name, role, stats, talents, generation}]
+var guestbook: Dictionary = {}      # 宿帳（代を越えて残る）：名物客の id → もてなした回数
+var keepsakes: Array = []           # 宿の蔵（代を越えて残る）：忘れ物 [{id, name, from, era, generation, found}]
+var gen_famous: Array = []          # この代に来た名物客の id（手紙の文面に使う）
 var expeditions: Array = []        # 遠征中 [{quest, party: [名前], ends_at: unix秒, sec: かかる秒数, repeat}]
 var journal: Array = []            # 宿の日誌（新しい順）[{t: unix秒, text, rare}]。留守番日誌と遠征の土産話
 var journal_unread: int = 0         # まだ読んでいない日誌の数
@@ -1035,8 +1039,11 @@ func succeed(rule_id: String, legend_indices: Array = []) -> bool:
 		"generation": generation, "era": era()["name"], "earned": total_earned,
 		"stars": stars(), "springs": springs.size(), "legends": names, "rule": rule_id,
 	})
+	var letters := _make_letters()
 	generation = mini(generation + 1, Eras.ERAS.size())
 	_reset_generation()
+	for text in letters:
+		jot(text, true)
 	succeeded.emit(generation, Eras.kakun_def(rule_id))
 	save_game()
 	changed.emit()
@@ -1062,6 +1069,7 @@ func _reset_generation() -> void:
 	expeditions = []
 	feats = {}
 	_rule_choices = []
+	gen_famous = []
 	Events.tame = {}
 	_refill_candidates()
 	# 新しい代の最初は、伝説の子や孫が必ず1人来る
@@ -1115,10 +1123,123 @@ func _load_generations(data: Dictionary) -> void:
 	for l in data.get("legends", []):
 		if typeof(l) == TYPE_DICTIONARY and l.has("name"):
 			legends.append(l)
+	guestbook = {}
+	var gb = data.get("guestbook", {})
+	if typeof(gb) == TYPE_DICTIONARY:
+		for id in gb:
+			if not Famous.get_def(str(id)).is_empty():
+				guestbook[str(id)] = int(gb[id])
+	keepsakes = []
+	for k in data.get("keepsakes", []):
+		if typeof(k) == TYPE_DICTIONARY and k.has("id"):
+			keepsakes.append(k)
+	gen_famous = []
+	for id in data.get("gen_famous", []):
+		gen_famous.append(str(id))
 	history = []
 	for h in data.get("history", []):
 		if typeof(h) == TYPE_DICTIONARY:
 			history.append(h)
+
+
+# ---------------------------------------------------------------- 名物客・忘れ物・手紙・元従業員
+
+## 後の代に客として来られる伝説の従業員（legends の番号）
+func visiting_legends() -> Array:
+	var out := []
+	for i in legends.size():
+		if int(legends[i].get("generation", generation)) < generation:
+			out.append(i)
+	return out
+
+
+## この名物客が気づける、蔵の忘れ物の id（なければ ""）
+func recognizable_keepsake(g: Dictionary) -> String:
+	var r = g.get("recognize")
+	if r == null:
+		return ""
+	for k in keepsakes:
+		if k["id"] == r[0] and not k.get("found", false):
+			return str(r[0])
+	return ""
+
+
+func _famous_welcomed(def: Dictionary) -> void:
+	var id: String = def["famous"]
+	var g := Famous.get_def(id)
+	var first := not guestbook.has(id)
+	guestbook[id] = int(guestbook.get(id, 0)) + 1
+	if not gen_famous.has(id):
+		gen_famous.append(id)
+	var text := "名物客「%s」が泊まっていった：「%s」" % [g["name"], g["line"]]
+	if first:
+		text += "（宿帳に初めて名前が載った）"
+	jot(text, true)
+	# 蔵の忘れ物に気づく
+	var rid := str(def.get("recognize", ""))
+	if rid != "":
+		for k in keepsakes:
+			if k["id"] == rid and not k.get("found", false):
+				k["found"] = true
+				jot("%sが蔵の「%s」（%s・%sの客の忘れ物）に気づいた：「%s」" % [
+					g["name"], k["name"], k.get("era", ""), k.get("from", ""), g["recognize"][1]], true)
+	# 忘れ物をしていく（同じ物は蔵に1つまで）
+	var ks = g.get("keepsake")
+	if ks != null and _rng.randf() < Famous.KEEPSAKE_CHANCE:
+		for k in keepsakes:
+			if k["id"] == ks[0]:
+				return
+		keepsakes.append({"id": ks[0], "name": ks[1], "from": g["name"], "era": era()["name"], "generation": generation, "found": false})
+		jot("%sが「%s」を忘れていった。蔵にしまっておこう" % [g["name"], ks[1]], true)
+
+
+func _legend_visited(def: Dictionary) -> void:
+	var l: Dictionary = legends[int(def["legend"])]
+	var who := "いまの若い子"
+	if not staff.is_empty():
+		who = staff[_rng.randi_range(0, staff.size() - 1)]["name"]
+	var line: String = Famous.LEGEND_LINES[_rng.randi_range(0, Famous.LEGEND_LINES.size() - 1)]
+	if line.contains("%s"):
+		line = line % who
+	for m in staff:
+		if not is_away(m):
+			_gain_xp(m, Famous.LEGEND_XP_SEC)
+	jot("元%sの%sさん（%sの伝説）が湯につかって昔話をした：「%s」　みんなの経験値が少し増えた" % [
+		l.get("role", "従業員"), l.get("name", ""), _gen_name(int(l.get("generation", 1))), line], true)
+
+
+func _gen_name(g: int) -> String:
+	return "初代" if g <= 1 else "%d代目" % g
+
+
+## 代を譲るときに、前の代の客から届く手紙（1〜2通）
+func _make_letters() -> Array:
+	var out := []
+	var place: String = era()["title"]
+	# いちばん目立った功績
+	var best := ""
+	var best_v := 0.0
+	var all := all_feats()
+	for d in Eras.KAKUN:
+		var v := float(all.get(d["feat"], 0.0)) / float(d["norm"])
+		if v > best_v and Famous.LETTER_FEAT.has(d["feat"]):
+			best_v = v
+			best = d["feat"]
+	var from: String = Famous.LETTER_FROM[_rng.randi_range(0, Famous.LETTER_FROM.size() - 1)]
+	if not gen_famous.is_empty():
+		var g := Famous.get_def(gen_famous[_rng.randi_range(0, gen_famous.size() - 1)])
+		out.append("✉ 手紙が届いた。%sに泊まった「%s」の%sより：「%s、家ではずっと%sの話をしていました。いつか必ず泊まりに行きます」" % [
+			era()["name"], g["name"], from, Famous.LETTER_FEAT.get(best, "あの宿が忘れられず"), place])
+	else:
+		out.append("✉ 手紙が届いた。%sの湯治客の%sより：「%s、孫にもあの湯を勧めました」" % [
+			era()["name"], from, Famous.LETTER_FEAT.get(best, "あの湯が忘れられず")])
+	if not staff.is_empty():
+		var m: Dictionary = staff[0]
+		for x in staff:
+			if int(x["level"]) > int(m["level"]):
+				m = x
+		out.append("✉ もう1通。「%sの%sさんは、もう引退されたと聞きました。あの晩のお礼を、どうかお伝えください」" % [m["role"], m["name"]])
+	return out
 
 
 # ---------------------------------------------------------------- 日誌
@@ -1244,6 +1365,10 @@ func _on_break_ended(_minutes: int, totonoi_min: int) -> void:
 func _on_event_ended(def: Dictionary, result: String) -> void:
 	if def.get("kind", "") == "guest" and result in ["welcomed", "auto"]:
 		add_feat("welcomed")
+		if def.has("famous"):
+			_famous_welcomed(def)
+		elif def.has("legend"):
+			_legend_visited(def)
 	elif def.get("kind", "") == "animal" and result in ["chased", "guarded", "auto"]:
 		add_feat("chased")
 	elif result == "tamed":
@@ -1558,6 +1683,9 @@ func save_game() -> void:
 		"feats": feats,
 		"rule_choices": _rule_choices,
 		"legends": legends,
+		"guestbook": guestbook,
+		"keepsakes": keepsakes,
+		"gen_famous": gen_famous,
 		"history": history,
 		"expeditions": expeditions,
 		"auto_mode": auto_mode,
