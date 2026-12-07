@@ -287,6 +287,9 @@ func _build_ui() -> void:
 
 	var coin_row := HBoxContainer.new()
 	left.add_child(coin_row)
+	# 宿のいろいろな画面へのボタン（右の列の下にまとめる。左の列を広げないように）
+	var menu_row := HBoxContainer.new()
+	menu_row.add_theme_constant_override("separation", 3)
 	_coin_label = Label.new()
 	_coin_label.add_theme_font_size_override("font_size", 22)
 	_coin_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -308,25 +311,25 @@ func _build_ui() -> void:
 	_ad_button.tooltip_text = "宣伝：時代に合わせた宣伝で知名度を上げる"
 	_ad_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_ad_button.pressed.connect(func(): _open_overlay(_ad_panel, not _ad_panel.visible))
-	coin_row.add_child(_ad_button)
+	menu_row.add_child(_ad_button)
 	_req_button = Button.new()
 	_req_button.add_theme_font_size_override("font_size", 12)
 	_req_button.tooltip_text = "頼みごと：女将や村の衆、お客さんからの頼み"
 	_req_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_req_button.pressed.connect(func(): _open_overlay(_req_panel, not _req_panel.visible))
-	coin_row.add_child(_req_button)
+	menu_row.add_child(_req_button)
 	_book_button = Button.new()
 	_book_button.add_theme_font_size_override("font_size", 12)
 	_book_button.tooltip_text = "宿の図鑑：泉質・湯・名物客・ペット・料理・祭り・時代"
 	_book_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_book_button.pressed.connect(func(): _open_overlay(_book_panel, not _book_panel.visible))
-	coin_row.add_child(_book_button)
+	menu_row.add_child(_book_button)
 	_story_button = Button.new()
 	_story_button.add_theme_font_size_override("font_size", 12)
 	_story_button.tooltip_text = "女将の日記：代々の女将が書きついだ話"
 	_story_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_story_button.pressed.connect(func(): _open_story(not _story_panel.visible))
-	coin_row.add_child(_story_button)
+	menu_row.add_child(_story_button)
 
 	_rate_label = Label.new()
 	left.add_child(_rate_label)
@@ -359,12 +362,12 @@ func _build_ui() -> void:
 	post_button.text = "配置"
 	post_button.tooltip_text = "従業員を湯・食事・宿泊・お土産屋・見張りに配置する"
 	post_button.pressed.connect(func(): _open_overlay(_post_panel, not _post_panel.visible))
-	hire_row.add_child(post_button)
+	menu_row.add_child(post_button)
 	_pet_button = Button.new()
 	_pet_button.text = "ペット"
 	_pet_button.tooltip_text = "ペット：懐いた動物や迷い子を飼って、名前をつけてかわいがる"
 	_pet_button.pressed.connect(func(): _open_overlay(_pet_panel, not _pet_panel.visible))
-	hire_row.add_child(_pet_button)
+	menu_row.add_child(_pet_button)
 
 	var drill_row := HBoxContainer.new()
 	left.add_child(drill_row)
@@ -433,6 +436,14 @@ func _build_ui() -> void:
 	_staff_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_staff_list.add_theme_constant_override("separation", 2)
 	scroll.add_child(_staff_list)
+	right.add_child(menu_row)
+	for b in menu_row.get_children():
+		b.add_theme_font_size_override("font_size", 12)
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.size_flags_vertical = Control.SIZE_FILL
+	# 並び：配置・ペット・頼み・宣伝・図鑑・日記
+	for pair in [[post_button, 0], [_pet_button, 1], [_req_button, 2], [_ad_button, 3]]:
+		menu_row.move_child(pair[0], pair[1])
 
 	_build_event_bar()
 	_build_skill_panel()
