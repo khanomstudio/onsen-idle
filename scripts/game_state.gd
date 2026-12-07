@@ -10,7 +10,7 @@ signal item_found(item: Dictionary)
 signal license_got(member: Dictionary, license: Dictionary)
 signal license_failed(member: Dictionary, license: Dictionary)
 signal career_up(member: Dictionary, role: String, rank: String)
-signal succeeded(generation: int, kaku: int)
+signal succeeded(generation: int, rule: Dictionary)
 signal quest_done(result: Dictionary)
 
 const Skills := preload("res://scripts/skills.gd")
@@ -46,11 +46,11 @@ const TRAITS := {"ふつう": 1.0, "働き者": 1.5, "物覚えがいい": 2.0, 
 # 掘り始めると、留守中も含めて少しずつ深く掘り進む。目標の深さに届くと源泉が見つかる。
 # 見つけた源泉のうち一番良いものの倍率が、収入全体にかかる。
 const SPRINGS := [
-	{"id": "simple", "name": "単純泉", "depth": 100.0, "mult": 1.10, "cost": 200},
-	{"id": "soda", "name": "炭酸泉", "depth": 300.0, "mult": 1.20, "cost": 1500},
-	{"id": "sulfur", "name": "硫黄泉", "depth": 600.0, "mult": 1.35, "cost": 8000},
-	{"id": "nigori", "name": "にごり湯", "depth": 1000.0, "mult": 1.50, "cost": 40000},
-	{"id": "kinsen", "name": "金泉", "depth": 1500.0, "mult": 1.80, "cost": 200000},
+	{"id": "simple", "name": "単純泉", "depth": 200.0, "mult": 1.10, "cost": 200},
+	{"id": "soda", "name": "炭酸泉", "depth": 700.0, "mult": 1.20, "cost": 1500},
+	{"id": "sulfur", "name": "硫黄泉", "depth": 1500.0, "mult": 1.35, "cost": 8000},
+	{"id": "nigori", "name": "にごり湯", "depth": 2800.0, "mult": 1.50, "cost": 40000},
+	{"id": "kinsen", "name": "金泉", "depth": 4500.0, "mult": 1.80, "cost": 200000},
 ]
 const DRILL_SPEED := 0.5            # 1秒に掘り進む深さ（m）。従業員1人につき +10%
 
@@ -73,15 +73,17 @@ var _last_rep := 0
 
 # 代替わり（代を越えて残るもの）
 var generation: int = 1             # いまが何代目か（時代は Eras.era(generation)）
-var kaku: int = 0                   # 宿の格（家訓に使う）
-var kakun: Array = []               # 覚えた家訓の id
+var house_rules: Array = []         # 代々の家訓 [{id, generation, era}]（代を譲るときに1つずつ増える）
+var feats: Dictionary = {}          # この代の功績（家訓の候補を決める）: 名前 → 数
+var _rule_choices: Array = []       # いま出ている家訓の候補（代を譲るまで同じものを出す）
 var legends: Array = []             # 伝説の従業員 [{name, role, stats, talents, generation}]
 var expeditions: Array = []        # 遠征中 [{quest, party: [名前], ends_at: unix秒, sec: かかる秒数, repeat}]
 var quest_log: Array = []           # 最近の遠征の結果（新しい順、最大 QUEST_LOG_MAX）
 var history: Array = []
 var auto_mode: bool = false         # オート（おまかせ）全体のオン／オフ
 var auto: Dictionary = {}           # オートで任せること → オンか（AUTO_KINDS）
-var _auto_tick := 0.0             # 代々の記録 [{generation, era, earned, stars, springs, legends}]
+var _auto_tick := 0.0
+var no_save := false                # tools/simulate.gd で測るときはセーブしない             # 代々の記録 [{generation, era, earned, stars, springs, legends}]
 
 # 起動時に計算した「留守中の出来事」
 var offline_earned: float = 0.0
@@ -97,6 +99,8 @@ var _hour := 12                     # いまの時刻（早起き・夜型の特
 
 func _ready() -> void:
 	_rng.randomize()
+	Events.ended.connect(_on_event_ended)
+	Rhythm.break_ended.connect(_on_break_ended)
 	_update_hour()
 	load_game()
 
@@ -162,9 +166,14 @@ func role_sum(key: String) -> float:
 
 # ---------------------------------------------------------------- 湯船
 
-## 次の湯船の値段（放置ゲームでよく使う、1.15倍ずつ上がる曲線）
+## 湯船の値段の曲線。初代がおよそ1時間半で代替わりできるように合わせてある
+## （tools/simulate.tscn で、オートで遊んだときの時間を測れる）
+const BATH_BASE := 15.0
+const BATH_GROWTH := 1.2
+
+## 次の湯船の値段（放置ゲームでよく使う、少しずつ上がる曲線）
 func bath_cost() -> int:
-	return int(10.0 * pow(1.15, baths - 1) * (1.0 - skill_sum("bath_discount")) * (1.0 - bonus("cost_discount")))
+	return int(BATH_BASE * pow(BATH_GROWTH, baths - 1) * (1.0 - skill_sum("bath_discount")) * (1.0 - bonus("cost_discount")))
 
 
 func buy_bath() -> bool:
@@ -203,6 +212,7 @@ func hire(index: int = 0) -> bool:
 	if _name_taken(m["name"]):
 		m["name"] = _pick_name()
 	staff.append(m)
+	add_feat("hires")
 	save_game()
 	changed.emit()
 	return true
@@ -373,6 +383,7 @@ func _work_time(member: Dictionary, seconds: float) -> void:
 			if _rng.randf() < Licenses.pass_chance(member, id):
 				if not member["licenses"].has(id):
 					member["licenses"].append(id)
+				add_feat("licenses")
 				license_got.emit(member, Licenses.get_def(id))
 			else:
 				license_failed.emit(member, Licenses.get_def(id))
@@ -596,11 +607,11 @@ func param_inn() -> int:
 
 
 func param_onsen() -> int:
-	return 10 + baths * 2 + springs.size() * 12 + int(role_sum("rating_onsen")) + _role_rating("onsen")
+	return 10 + baths + springs.size() * 12 + int(role_sum("rating_onsen")) + _role_rating("onsen") + int(kakun_sum("rating_onsen"))
 
 
 func param_food() -> int:
-	return 10 + kitchen_level * 12 + int(role_sum("rating_food")) + _role_rating("food") + ingredient_rating()
+	return 10 + kitchen_level * 12 + int(role_sum("rating_food")) + _role_rating("food") + ingredient_rating() + int(kakun_sum("rating_food"))
 
 
 # ---------------------------------------------------------------- 食材
@@ -919,7 +930,7 @@ func offline_cap_sec() -> float:
 
 # ---------------------------------------------------------------- 代替わり
 # 時代の目標（★・源泉・この代で稼いだ額）を満たすと、次の代に宿を譲れる。
-# 譲ると宿の格がもらえ、家訓の木で代を越えて残る強化を覚えられる。
+# 譲るとき、この代の功績から家訓の候補が3つ出て、1つ選ぶと次の代からずっと効く（代々たまる）。
 # 選んだ従業員は「伝説」になり、次の代から子や孫が雇用所に来る。
 
 const LEGEND_CHILD_CHANCE := 0.25   # 候補が入れ替わるとき、伝説の子や孫が来る確率
@@ -935,7 +946,39 @@ func is_last_era() -> bool:
 
 
 func kakun_sum(key: String) -> float:
-	return Eras.kakun_sum(kakun, key)
+	return Eras.kakun_sum(house_rules, key)
+
+
+## 功績を1つ数える（おもてなし・追い払い・遠征の成功など）
+func add_feat(key: String, n: float = 1.0) -> void:
+	feats[key] = float(feats.get(key, 0.0)) + n
+
+
+## 譲るときの値で決まる功績も合わせた、この代の功績
+func all_feats() -> Dictionary:
+	var f := feats.duplicate()
+	f["baths"] = float(baths)
+	f["springs"] = float(springs.size())
+	f["kitchen"] = float(kitchen_level)
+	f["earned"] = total_earned / maxf(1.0, float(era()["goal"]["earned"]))
+	f["earned_yen"] = total_earned
+	var lv := 0
+	for m in staff:
+		lv += int(m["level"]) - 1
+	f["levels"] = float(lv)
+	return f
+
+
+## 家訓の候補（3つ）。一度出したものは代を譲るまで変えない
+func rule_choices() -> Array:
+	if _rule_choices.is_empty():
+		_rule_choices = Eras.choices(all_feats(), _rng)
+	return _rule_choices
+
+
+## その家訓をこれまでに何回選んだか
+func rule_count(id: String) -> int:
+	return house_rules.filter(func(r): return r.get("id", "") == id).size()
 
 
 ## 時代の目標の進み具合 [{label, have, need, done}]
@@ -955,14 +998,9 @@ func era_goal_met() -> bool:
 	return true
 
 
-## いま譲るともらえる宿の格
-func kaku_preview() -> int:
-	return Eras.kaku_gain(total_earned, stars(), springs.size())
-
-
-## 代を譲る。legend_indices の従業員（最大 MAX_LEGENDS 人）が伝説になる
-func succeed(legend_indices: Array = []) -> bool:
-	if not era_goal_met():
+## 代を譲る。rule_id は候補から選んだ家訓、legend_indices の従業員（最大 MAX_LEGENDS 人）が伝説になる
+func succeed(rule_id: String, legend_indices: Array = []) -> bool:
+	if not era_goal_met() or not rule_choices().has(rule_id):
 		return false
 	var chosen := []
 	for i in legend_indices:
@@ -976,21 +1014,21 @@ func succeed(legend_indices: Array = []) -> bool:
 			"talents": m.get("talents", []).duplicate(), "generation": generation,
 		})
 		names.append(m["name"])
-	var gain := kaku_preview()
+	var rule := {"id": rule_id, "generation": generation, "era": era()["name"]}
+	house_rules.append(rule)
 	history.append({
 		"generation": generation, "era": era()["name"], "earned": total_earned,
-		"stars": stars(), "springs": springs.size(), "legends": names,
+		"stars": stars(), "springs": springs.size(), "legends": names, "rule": rule_id,
 	})
-	kaku += gain
 	generation = mini(generation + 1, Eras.ERAS.size())
 	_reset_generation()
-	succeeded.emit(generation, gain)
+	succeeded.emit(generation, Eras.kakun_def(rule_id))
 	save_game()
 	changed.emit()
 	return true
 
 
-## 新しい代の始まり。代を越えて残るもの（格・家訓・伝説・記録・飼いならした動物以外）は最初から
+## 新しい代の始まり。代を越えて残るもの（家訓・伝説・記録）以外は最初から
 func _reset_generation() -> void:
 	coins = 0.0
 	total_earned = 0.0
@@ -1007,6 +1045,8 @@ func _reset_generation() -> void:
 	kitchen_level = 0
 	ingredients = {}
 	expeditions = []
+	feats = {}
+	_rule_choices = []
 	Events.tame = {}
 	_refill_candidates()
 	# 新しい代の最初は、伝説の子や孫が必ず1人来る
@@ -1041,46 +1081,21 @@ func _make_descendant(legend: Dictionary) -> Dictionary:
 	return m
 
 
-func kakun_learned(id: String) -> bool:
-	return kakun.has(id)
-
-
-func kakun_spent() -> int:
-	var n := 0
-	for id in kakun:
-		n += int(Eras.kakun_def(id).get("cost", 0))
-	return n
-
-
-func kaku_free() -> int:
-	return kaku - kakun_spent()
-
-
-func can_learn_kakun(id: String) -> bool:
-	var def := Eras.kakun_def(id)
-	if def.is_empty() or kakun.has(id):
-		return false
-	if def["parent"] != "" and not kakun.has(def["parent"]):
-		return false
-	return kaku_free() >= int(def["cost"])
-
-
-func learn_kakun(id: String) -> bool:
-	if not can_learn_kakun(id):
-		return false
-	kakun.append(id)
-	save_game()
-	changed.emit()
-	return true
-
-
 func _load_generations(data: Dictionary) -> void:
 	generation = clampi(int(data.get("generation", 1)), 1, Eras.ERAS.size())
-	kaku = maxi(0, int(data.get("kaku", 0)))
-	kakun = []
-	for id in data.get("kakun", []):
-		if not Eras.kakun_def(str(id)).is_empty() and not kakun.has(str(id)):
-			kakun.append(str(id))
+	house_rules = []
+	for r in data.get("house_rules", []):
+		if typeof(r) == TYPE_DICTIONARY and not Eras.kakun_def(str(r.get("id", ""))).is_empty():
+			house_rules.append({"id": str(r["id"]), "generation": int(r.get("generation", 1)), "era": str(r.get("era", ""))})
+	feats = {}
+	var f = data.get("feats", {})
+	if typeof(f) == TYPE_DICTIONARY:
+		for k in f:
+			feats[str(k)] = float(f[k])
+	_rule_choices = []
+	for id in data.get("rule_choices", []):
+		if not Eras.kakun_def(str(id)).is_empty():
+			_rule_choices.append(str(id))
 	legends = []
 	for l in data.get("legends", []):
 		if typeof(l) == TYPE_DICTIONARY and l.has("name"):
@@ -1089,6 +1104,21 @@ func _load_generations(data: Dictionary) -> void:
 	for h in data.get("history", []):
 		if typeof(h) == TYPE_DICTIONARY:
 			history.append(h)
+
+
+func _on_break_ended(_minutes: int, totonoi_min: int) -> void:
+	if totonoi_min > 0:
+		add_feat("totonoi")
+
+
+## イベントの結果を功績として数える
+func _on_event_ended(def: Dictionary, result: String) -> void:
+	if def.get("kind", "") == "guest" and result in ["welcomed", "auto"]:
+		add_feat("welcomed")
+	elif def.get("kind", "") == "animal" and result in ["chased", "guarded", "auto"]:
+		add_feat("chased")
+	elif result == "tamed":
+		add_feat("chased", 3.0)
 
 
 # ---------------------------------------------------------------- オート（おまかせ）
@@ -1189,7 +1219,7 @@ const QUEST_LOG_MAX := 6
 
 ## 遠征の能力 {attack, defense, speed, dig, eye}
 func combat(member: Dictionary) -> Dictionary:
-	var lv := 1.0 + 0.04 * (int(member["level"]) - 1)
+	var lv := (1.0 + 0.04 * (int(member["level"]) - 1)) * (1.0 + kakun_sum("quest_power"))
 	var it: String = member.get("item", "")
 	var hunt := float(Quests.ROLE_HUNT.get(member["role"], 1.0))
 	var dig := float(Quests.ROLE_DIG.get(member["role"], 1.0))
@@ -1325,6 +1355,8 @@ func _finish_quest(id: String, party: Array) -> void:
 	var def := Quests.get_def(id)
 	var est := quest_estimate(id, party)
 	var ok := _rng.randf() < float(est["chance"])
+	if ok:
+		add_feat("hunts" if def["type"] == "hunt" else "digs")
 	var share := 1.0 if ok else Quests.FAIL_REWARD
 	var coins_got := float(def.get("coins", 0)) * share * (nerve_multiplier() if def["type"] == "hunt" else 1.0)
 	earn(coins_got)
@@ -1368,6 +1400,8 @@ func _load_expeditions(data: Dictionary) -> void:
 # ---------------------------------------------------------------- セーブ／ロード
 
 func save_game() -> void:
+	if no_save:
+		return
 	var data := {
 		"coins": coins,
 		"baths": baths,
@@ -1386,8 +1420,9 @@ func save_game() -> void:
 		"ingredients": ingredients,
 		"total_earned": total_earned,
 		"generation": generation,
-		"kaku": kaku,
-		"kakun": kakun,
+		"house_rules": house_rules,
+		"feats": feats,
+		"rule_choices": _rule_choices,
 		"legends": legends,
 		"history": history,
 		"expeditions": expeditions,
