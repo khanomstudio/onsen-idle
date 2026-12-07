@@ -120,7 +120,7 @@ func welcome() -> void:
 	var def := current()
 	if def.is_empty() or def["kind"] != "guest":
 		return
-	GameState.earn(GameState.rate() * float(def["reward_sec"]) * (1.0 + GameState.skill_sum("guest_reward")))
+	GameState.earn(GameState.rate() * float(def["reward_sec"]) * (1.0 + GameState.skill_sum("guest_reward")) * GameState.food_multiplier())
 	_finish("welcomed")
 	if _rng.randf() < 0.4:
 		GameState.give_item()
@@ -195,6 +195,6 @@ func _start(id: String) -> void:
 func _finish(result: String) -> void:
 	var def: Dictionary = DEFS[active["id"]]
 	active = {}
-	_next = _rng.randf_range(GAP.x, GAP.y) * (1.0 - GameState.skill_sum("event_gap"))
+	_next = _rng.randf_range(GAP.x, GAP.y) * (1.0 - GameState.skill_sum("event_gap")) * GameState.inn_gap_multiplier()
 	GameState.save_game()
 	ended.emit(def, result)
