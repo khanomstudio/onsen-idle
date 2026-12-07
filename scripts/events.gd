@@ -92,6 +92,8 @@ func chase() -> void:
 		return
 	GameState.earn(GameState.rate() * float(current()["reward_sec"]))
 	_finish("chased")
+	if _rng.randf() < 0.3:
+		GameState.give_item()
 
 
 func feed_cost() -> int:
@@ -120,6 +122,8 @@ func welcome() -> void:
 		return
 	GameState.earn(GameState.rate() * float(def["reward_sec"]) * (1.0 + GameState.skill_sum("guest_reward")))
 	_finish("welcomed")
+	if _rng.randf() < 0.4:
+		GameState.give_item()
 
 
 # ---------------------------------------------------------------- 留守中

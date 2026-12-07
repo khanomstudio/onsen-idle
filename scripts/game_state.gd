@@ -6,8 +6,10 @@ signal changed
 signal staff_leveled(member: Dictionary)
 signal spring_found(spring: Dictionary)
 signal reputation_up(total: int)
+signal item_found(item: Dictionary)
 
 const Skills := preload("res://scripts/skills.gd")
+const Items := preload("res://scripts/items.gd")
 
 const SAVE_PATH := "user://save.json"
 const OFFLINE_CAP_SEC := 8 * 3600   # 留守中に進むのは最大8時間ぶん
@@ -51,6 +53,7 @@ var drilling: bool = false
 var springs: Array = []             # 見つけた源泉の id
 var skills: Array = []              # 覚えたスキルの id
 var total_earned: float = 0.0       # これまでに稼いだ合計（評判ポイントのもと）
+var items: Dictionary = {}          # 持っているアイテム（装備していないもの）: id → 個数
 var _last_rep := 0
 
 # 起動時に計算した「留守中の出来事」
@@ -97,8 +100,11 @@ func rate() -> float:
 	var bath_bonus := 0.0
 	var desk := 0.0
 	var cook := 0.0
+	var item_income := 0.0
 	for member in staff:
-		var lv: int = member["level"]
+		var it: String = member.get("item", "")
+		var lv: float = member["level"] * (1.0 + Items.effect(it, "role"))
+		item_income += Items.effect(it, "income")
 		match member["role"]:
 			"湯番":
 				bath_bonus += 0.10 * lv
@@ -107,7 +113,7 @@ func rate() -> float:
 			"料理人":
 				cook += 0.05 * lv
 	var base := (baths * 1.0 * (1.0 + bath_bonus) + desk) * (1.0 + cook)
-	return base * (1.0 + skill_sum("income")) * spring_multiplier() * Events.income_multiplier()
+	return base * (1.0 + skill_sum("income") + item_income) * spring_multiplier() * Events.income_multiplier()
 
 
 # ---------------------------------------------------------------- 湯船
@@ -153,6 +159,7 @@ func hire() -> bool:
 		"trait": _pick_trait(),
 		"level": 1,
 		"xp": 0.0,
+		"item": "",
 	})
 	save_game()
 	changed.emit()
@@ -165,7 +172,7 @@ func xp_to_next(level: int) -> float:
 
 
 func _gain_xp(member: Dictionary, seconds: float) -> int:
-	member["xp"] += seconds * TRAITS.get(member["trait"], 1.0)
+	member["xp"] += seconds * TRAITS.get(member["trait"], 1.0) * (1.0 + Items.effect(member.get("item", ""), "xp"))
 	var ups := 0
 	while member["xp"] >= xp_to_next(member["level"]):
 		member["xp"] -= xp_to_next(member["level"])
@@ -256,9 +263,43 @@ func _drill(seconds: float) -> Dictionary:
 		drilling = false
 		springs.append(target["id"])
 		spring_found.emit(target)
+		give_item("yudama" if target["id"] == "kinsen" else "")
 		save_game()
 		return target
 	return {}
+
+
+# ---------------------------------------------------------------- アイテム
+
+## アイテムを1つ手に入れる（id が空ならランダム）
+func give_item(id: String = "") -> Dictionary:
+	if id == "":
+		id = Items.roll(_rng)
+	items[id] = int(items.get(id, 0)) + 1
+	var def := Items.get_def(id)
+	item_found.emit(def)
+	changed.emit()
+	return def
+
+
+## 従業員にアイテムを装備させる。id が空なら外す。前に付けていた物は持ち物に戻る
+func equip(member_index: int, id: String) -> bool:
+	if member_index < 0 or member_index >= staff.size():
+		return false
+	if id != "" and int(items.get(id, 0)) <= 0:
+		return false
+	var member: Dictionary = staff[member_index]
+	var old: String = member.get("item", "")
+	if old != "":
+		items[old] = int(items.get(old, 0)) + 1
+	if id != "":
+		items[id] = int(items[id]) - 1
+		if items[id] <= 0:
+			items.erase(id)
+	member["item"] = id
+	save_game()
+	changed.emit()
+	return true
 
 
 # ---------------------------------------------------------------- お金の出入り
@@ -333,6 +374,7 @@ func save_game() -> void:
 		"drilling": drilling,
 		"springs": springs,
 		"skills": skills,
+		"items": items,
 		"total_earned": total_earned,
 		"saved_at": Time.get_unix_time_from_system(),
 	}
@@ -364,6 +406,7 @@ func load_game() -> void:
 			"trait": str(m.get("trait", "ふつう")),
 			"level": int(m.get("level", 1)),
 			"xp": float(m.get("xp", 0.0)),
+			"item": str(m.get("item", "")),
 		})
 
 	depth = float(data.get("depth", 0.0))
@@ -377,6 +420,12 @@ func load_game() -> void:
 		if not Skills.get_def(str(id)).is_empty():
 			skills.append(str(id))
 	total_earned = float(data.get("total_earned", coins))
+	items = {}
+	var item_data = data.get("items", {})
+	if typeof(item_data) == TYPE_DICTIONARY:
+		for id in item_data:
+			if not Items.get_def(str(id)).is_empty() and int(item_data[id]) > 0:
+				items[str(id)] = int(item_data[id])
 
 	Events.tame = {}
 	var tame_data = data.get("tame", {})

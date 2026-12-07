@@ -261,6 +261,28 @@ def make_staff_parts():
         from_rows(rows).save(OUT / f"hat_{name}.png")
 
 
+# ---------------------------------------------------------------- 装備（体の上に重ねる 10x16）
+
+EQUIP_PIXELS = {
+    "tenugui": {"w": [(6, 7), (7, 7), (7, 8), (8, 8), (8, 9), (8, 10)]},
+    "happi": {"n": [(1, 8), (1, 9), (1, 10), (2, 11), (2, 12), (2, 13), (8, 8), (8, 9), (8, 10), (7, 11), (7, 12), (7, 13)],
+              "w": [(2, 12), (7, 12)]},
+    "geta": {"o": [(2, 14), (3, 14), (6, 14), (7, 14)], "d": [(2, 15), (3, 15), (6, 15), (7, 15)]},
+    "apron": {"w": [(x, y) for x in range(3, 7) for y in range(10, 14)], "G": [(3, 10), (6, 10)]},
+    "omamori": {"r": [(6, 9), (7, 9), (6, 10), (7, 10)], "y": [(6, 8)]},
+    "yudama": {"y": [(8, 0), (9, 1), (8, 1), (7, 1), (8, 2)], "w": [(8, 1)]},
+}
+
+
+def make_equipment():
+    for name, pixels in EQUIP_PIXELS.items():
+        img = Image.new("RGBA", (10, 16), (0, 0, 0, 0))
+        for ch, pts in pixels.items():
+            for (x, y) in pts:
+                img.putpixel((x, y), PALETTE[ch] + (255,))
+        img.save(OUT / f"equip_{name}.png")
+
+
 def from_rows(rows, swap=None):
     swap = swap or {}
     h, w = len(rows), max(len(r) for r in rows)
@@ -372,6 +394,7 @@ def main():
     make_steam()
     make_drill()
     make_staff_parts()
+    make_equipment()
     print("書き出し先:", OUT)
 
 
