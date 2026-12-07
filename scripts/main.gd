@@ -1013,6 +1013,7 @@ func _make_candidate_card(m: Dictionary, i: int) -> Button:
 	col.add_child(top)
 	var face := TextureRect.new()
 	face.texture = _face_texture(m)
+	face.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	face.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	face.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	face.custom_minimum_size = Vector2(44, 44)
@@ -2399,6 +2400,7 @@ func _refresh_staff() -> void:
 		var row := HBoxContainer.new()
 		var face := TextureRect.new()
 		face.texture = _face_texture(m)
+		face.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 		face.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		face.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 		face.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
@@ -2448,6 +2450,7 @@ func _refresh_staff() -> void:
 		if face.get_meta("look", "") != look:   # 役割が変わると服が変わる
 			face.set_meta("look", look)
 			face.texture = _face_texture(m)
+			face.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 		var row: Button = _staff_list.get_child(i).get_child(1)
 		var apt: String = GameState.StaffTraits.rank(GameState.StaffTraits.aptitude(m, m["role"]))
 		row.text = "%s　%s%s　Lv%d（%d%%）" % [m["name"], m["role"], apt, m["level"], progress]
@@ -2770,6 +2773,7 @@ func _refresh_cards() -> void:
 		var b := Button.new()
 		b.custom_minimum_size = Vector2(110, INN_SIZE.y - 16)
 		b.icon = _face_texture(m)
+		b.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 		b.expand_icon = true
 		b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		b.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
@@ -2945,6 +2949,7 @@ func _opening_staff_page() -> void:
 		card.add_child(h)
 		var face := TextureRect.new()
 		face.texture = _face_texture(m)
+		face.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 		face.custom_minimum_size = Vector2(54, 54)
 		face.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		face.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
@@ -3311,10 +3316,26 @@ func _pulse_coins() -> void:
 	tw.tween_property(_coin_label, "scale", Vector2.ONE, 0.25).set_trans(Tween.TRANS_BACK)
 
 
-## 従業員の立ち絵（役割で服が変わる）
+## 水彩の立ち絵（art/portraits_wc/<名前>_<服>.png）。服は4つで、ほかの役割はいちばん近い服を使う
+const WC_DIR := "res://art/portraits_wc/"
+const OUTFITS := ["desk", "bath", "cook", "work"]
+const OUTFIT := {
+	"desk": "desk", "nakai": "desk", "okami": "desk", "banto": "desk", "shihainin": "desk", "oodanna": "desk",
+	"pr": "desk", "bard": "desk", "zashiki": "desk",
+	"bath": "bath", "yumori": "bath", "yunokami": "bath", "niwashi": "bath",
+	"cook": "cook", "itacho": "cook", "houchougami": "cook",
+}
+
+
+## 従業員の立ち絵。水彩の絵があればそれ（その役割の服 → なければその人のほかの服）、なければ仮の絵
 func _portrait_path(member: Dictionary) -> String:
 	var art: Array = GameState.role_art(member["role"])
 	var art_name: String = GameState.NAME_ART.get(member["name"], "taro")
+	var outfit: String = OUTFIT.get(art[0], "work")
+	for o in [outfit] + OUTFITS:
+		var wc := "%s%s_%s.png" % [WC_DIR, art_name, o]
+		if ResourceLoader.exists(wc):
+			return wc
 	var path := "res://art/portraits/%s_%s.png" % [art_name, art[0]]
 	if not ResourceLoader.exists(path):
 		path = "res://art/portraits/%s_desk.png" % art_name   # その役割の絵がなければ受付の絵を使う
@@ -3323,20 +3344,26 @@ func _portrait_path(member: Dictionary) -> String:
 
 ## 一覧用の顔アイコン：立ち絵の顔のまわりを切り抜く（絵の大きさに合わせて割合で）
 func _face_texture(member: Dictionary) -> Texture2D:
-	var src: Texture2D = load(_portrait_path(member))
+	var path := _portrait_path(member)
+	var src: Texture2D = load(path)
 	var w := float(src.get_width())
 	var h := float(src.get_height())
 	var face := AtlasTexture.new()
 	face.atlas = src
-	face.region = Rect2(w * 40.0 / 240.0, h * 20.0 / 300.0, w * 160.0 / 240.0, w * 160.0 / 240.0)
+	if path.begins_with(WC_DIR):
+		face.region = Rect2(w * 0.25, h * 0.14, w * 0.5, w * 0.5)   # 水彩：胸から上の絵。顔は上の真ん中
+	else:
+		face.region = Rect2(w * 40.0 / 240.0, h * 20.0 / 300.0, w * 160.0 / 240.0, w * 160.0 / 240.0)
 	return face
 
 
 ## 立ち絵を出す枠（重ねる画面の左側）
 func _make_portrait_frame(parent: Control) -> TextureRect:
 	var frame := Panel.new()
-	var style := StyleBoxFlat.new()
-	style.bg_color = Color(0.93, 0.89, 0.82)
+	var style := StyleBoxFlat.new()   # 和紙のカード：水彩の白い紙と地続きに見えるよう、生成りに茶の縁
+	style.bg_color = Color(0.97, 0.96, 0.93)
+	style.border_color = Color(0.62, 0.48, 0.32)
+	style.set_border_width_all(2)
 	style.set_corner_radius_all(8)
 	frame.add_theme_stylebox_override("panel", style)
 	frame.position = Vector2(8, 8)
