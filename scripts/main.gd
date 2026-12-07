@@ -2,11 +2,11 @@ extends Node2D
 ## 画面の下に横長の透明ウィンドウを出し、その右側に小さな温泉宿（仮の四角）を置く。
 ## 宿の部分だけクリックでき、それ以外の透明な部分はクリックが後ろのアプリに抜ける。
 
-const BAR_HEIGHT := 280      # 画面下の帯の高さ（px）
+const BAR_HEIGHT := 310      # 画面下の帯の高さ（px）
 const INN_SIZE := Vector2(660, 196)
 const INN_MARGIN := 24       # 画面右端からの余白
 const LEFT_WIDTH := 300      # 宿パネル左側（お金・湯船）の幅
-const EVENT_HEIGHT := 44     # 宿の上に出るイベント帯の高さ
+const EVENT_HEIGHT := 64     # 宿の上に出るイベント帯の高さ（左にイベントの絵）
 const EVENT_GAP := 8
 
 var _inn: Panel
@@ -33,11 +33,18 @@ var _rating_panel: Panel
 var _rating_header: Label
 var _rating_rows: Dictionary = {}     # "inn" / "onsen" / "food" → {bar, label, button}
 var _equip_panel: Panel
+var _staff_skill_panel: Panel
+var _staff_skill_header: Label
+var _staff_skill_cols: HBoxContainer
+var _staff_skill_target := -1          # スキル画面を開いている従業員の番号
+var _staff_skill_hover := ""
+var _staff_skill_buttons: Dictionary = {}   # スキルid → Button
 var _equip_header: Label
 var _equip_list: VBoxContainer
 var _equip_target := -1                # 装備させる従業員の番号
 var _event_panel: Panel
 var _event_label: Label
+var _event_picture: TextureRect
 var _welcome_button: Button
 var _chase_button: Button
 var _feed_button: Button
@@ -51,7 +58,7 @@ func _ready() -> void:
 	GameState.changed.connect(_refresh)
 	GameState.staff_leveled.connect(_on_staff_leveled)
 	GameState.item_found.connect(func(it): _show_notice("%sを手に入れた！（%s）従業員の「装備」から付けられます" % [it["name"], it["desc"]]))
-	GameState.reputation_up.connect(func(_n): _show_notice("評判が上がった！ スキルポイント +1（「スキル」から使えます）"))
+	GameState.reputation_up.connect(func(_n): _show_notice("評判が上がった！ 評判ポイント +1（「宿スキル」から使えます）"))
 	GameState.spring_found.connect(func(sp): _show_notice("%sを掘り当てました！ 収入が×%.2fになります" % [sp["name"], sp["mult"]]))
 	Events.started.connect(func(_ev): _refresh(); _update_click_area())
 	Events.ended.connect(_on_event_ended)
@@ -165,6 +172,7 @@ func _build_ui() -> void:
 	_build_event_bar()
 	_build_skill_panel()
 	_build_equip_panel()
+	_build_staff_skill_panel()
 	_build_rating_panel()
 
 	_notice_label = Label.new()
@@ -312,13 +320,106 @@ func _on_equip_pressed(id: String) -> void:
 	_rebuild_equip_list()
 
 
+## 従業員ひとりのスキル画面（宿のスキルとは別）
+func _build_staff_skill_panel() -> void:
+	_staff_skill_panel = Panel.new()
+	_staff_skill_panel.size = INN_SIZE
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(0.16, 0.19, 0.25, 0.97)
+	style.set_corner_radius_all(10)
+	_staff_skill_panel.add_theme_stylebox_override("panel", style)
+	_staff_skill_panel.visible = false
+	add_child(_staff_skill_panel)
+
+	var box := VBoxContainer.new()
+	box.position = Vector2(12, 8)
+	box.size = INN_SIZE - Vector2(24, 16)
+	box.add_theme_constant_override("separation", 4)
+	_staff_skill_panel.add_child(box)
+
+	var header := HBoxContainer.new()
+	box.add_child(header)
+	_staff_skill_header = Label.new()
+	_staff_skill_header.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_staff_skill_header.clip_text = true
+	_staff_skill_header.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	header.add_child(_staff_skill_header)
+	var back := Button.new()
+	back.text = "戻る"
+	back.pressed.connect(func(): _open_staff_skills(-1))
+	header.add_child(back)
+
+	_staff_skill_cols = HBoxContainer.new()
+	_staff_skill_cols.add_theme_constant_override("separation", 12)
+	box.add_child(_staff_skill_cols)
+
+	var hint := Label.new()
+	hint.text = "技ポイントはレベルが1つ上がるごとに1つ。ほかの従業員には使えません"
+	hint.add_theme_font_size_override("font_size", 12)
+	hint.modulate = Color(1, 1, 1, 0.7)
+	box.add_child(hint)
+
+
+## index 番目の従業員のスキル画面を開く（-1 で閉じる）
+func _open_staff_skills(index: int) -> void:
+	_staff_skill_target = index
+	_staff_skill_hover = ""
+	for c in _staff_skill_cols.get_children():
+		c.queue_free()
+	_staff_skill_buttons.clear()
+	if index >= 0 and index < GameState.staff.size():
+		var role: String = GameState.staff[index]["role"]
+		for branch in GameState.StaffSkills.branches(role):
+			var col := VBoxContainer.new()
+			col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			col.add_theme_constant_override("separation", 3)
+			_staff_skill_cols.add_child(col)
+			var title := Label.new()
+			title.text = branch
+			title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			title.add_theme_font_size_override("font_size", 13)
+			col.add_child(title)
+			for def in GameState.StaffSkills.in_branch(role, branch):
+				var b := Button.new()
+				b.add_theme_font_size_override("font_size", 12)
+				b.custom_minimum_size = Vector2(0, 24)
+				b.tooltip_text = def["desc"]
+				var id: String = def["id"]
+				b.pressed.connect(func(): GameState.staff_learn(_staff_skill_target, id))
+				b.mouse_entered.connect(func(): _staff_skill_hover = "%s：%s（%dポイント）" % [def["name"], def["desc"], def["cost"]]; _refresh_staff_skills())
+				b.mouse_exited.connect(func(): _staff_skill_hover = ""; _refresh_staff_skills())
+				col.add_child(b)
+				_staff_skill_buttons[id] = b
+	_open_overlay(_staff_skill_panel, index >= 0)
+
+
+func _refresh_staff_skills() -> void:
+	_staff_skill_panel.position = _inn.position
+	if not _staff_skill_panel.visible or _staff_skill_target >= GameState.staff.size():
+		return
+	var m: Dictionary = GameState.staff[_staff_skill_target]
+	if _staff_skill_hover != "":
+		_staff_skill_header.text = _staff_skill_hover
+	else:
+		_staff_skill_header.text = "%s（%s・Lv%d）のスキル　技ポイント 残り %d" % [m["name"], m["role"], m["level"], GameState.StaffSkills.points_free(m)]
+	for id in _staff_skill_buttons:
+		var def := GameState.StaffSkills.get_def(id)
+		var b: Button = _staff_skill_buttons[id]
+		if m["skills"].has(id):
+			b.text = "✓ %s　%s" % [def["name"], def["desc"]]
+			b.disabled = true
+		else:
+			b.text = "%s（%d）　%s" % [def["name"], def["cost"], def["desc"]]
+			b.disabled = not GameState.staff_can_learn(_staff_skill_target, id)
+
+
 func _set_skills_open(open: bool) -> void:
 	_open_overlay(_skill_panel, open)
 
 
 ## 宿パネルの上に重ねる画面（スキル・装備・評価）を1つだけ開く。open=false で閉じる
 func _open_overlay(panel: Panel, open: bool) -> void:
-	for p in [_skill_panel, _equip_panel, _rating_panel]:
+	for p in [_skill_panel, _equip_panel, _rating_panel, _staff_skill_panel]:
 		p.visible = open and p == panel
 	_inn.visible = not open
 	_refresh()
@@ -420,7 +521,7 @@ func _refresh_rating() -> void:
 
 func _refresh_skills() -> void:
 	var free_pts := GameState.reputation_free()
-	_skill_button.text = "スキル（%d）" % free_pts if free_pts > 0 else "スキル"
+	_skill_button.text = "宿スキル（%d）" % free_pts if free_pts > 0 else "宿スキル"
 	_skill_panel.position = _inn.position
 	_equip_panel.position = _inn.position
 	_rating_panel.position = _inn.position
@@ -430,7 +531,7 @@ func _refresh_skills() -> void:
 	if _skill_hover != "":
 		_skill_header.text = _skill_hover
 	else:
-		_skill_header.text = "評判ポイント 残り %d　・　次の1ポイントまで あと %s 円" % [free_pts, _format(next_at - GameState.total_earned)]
+		_skill_header.text = "宿のスキル　評判ポイント 残り %d　・　次の1ポイントまで あと %s 円" % [free_pts, _format(next_at - GameState.total_earned)]
 	for id in _skill_buttons:
 		var def := GameState.Skills.get_def(id)
 		var b: Button = _skill_buttons[id]
@@ -454,13 +555,23 @@ func _build_event_bar() -> void:
 	add_child(_event_panel)
 
 	var row := HBoxContainer.new()
-	row.position = Vector2(14, 6)
-	row.size = Vector2(INN_SIZE.x - 28, EVENT_HEIGHT - 12)
+	row.position = Vector2(6, 5)
+	row.size = Vector2(INN_SIZE.x - 20, EVENT_HEIGHT - 10)
+	row.add_theme_constant_override("separation", 10)
 	_event_panel.add_child(row)
+
+	# イベントの一枚絵（32x18 のドット絵を3倍で）
+	_event_picture = TextureRect.new()
+	_event_picture.custom_minimum_size = Vector2(96, 54)
+	_event_picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_event_picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	_event_picture.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	row.add_child(_event_picture)
 
 	_event_label = Label.new()
 	_event_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_event_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_event_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	row.add_child(_event_label)
 
 	_welcome_button = Button.new()
@@ -529,6 +640,7 @@ func _refresh() -> void:
 	_refresh_staff()
 	_refresh_skills()
 	_refresh_rating()
+	_refresh_staff_skills()
 	_refresh_event()
 
 
@@ -560,6 +672,9 @@ func _refresh_event() -> void:
 		return
 	var left := int(ceil(float(Events.active["remaining"])))
 	var kind: String = def["kind"]
+	var pic := "res://art/placeholder/event_%s.png" % Events.active["id"]
+	if ResourceLoader.exists(pic):
+		_event_picture.texture = load(pic)
 	_event_label.text = "%s（あと%d秒）" % [def["title"], left]
 	_welcome_button.visible = kind == "guest"
 	_chase_button.visible = kind == "animal"
@@ -630,9 +745,14 @@ func _refresh_staff() -> void:
 		text.clip_text = true
 		text.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		row.add_child(text)
+		var index := _staff_list.get_child_count()
+		var skill := Button.new()
+		skill.add_theme_font_size_override("font_size", 11)
+		skill.tooltip_text = "この従業員のスキル"
+		skill.pressed.connect(func(): _open_staff_skills(index))
+		row.add_child(skill)
 		var gear := Button.new()
 		gear.add_theme_font_size_override("font_size", 11)
-		var index := _staff_list.get_child_count()
 		gear.pressed.connect(func(): _open_equip(index))
 		row.add_child(gear)
 		_staff_list.add_child(row)
@@ -644,7 +764,10 @@ func _refresh_staff() -> void:
 	for i in staff.size():
 		var m: Dictionary = staff[i]
 		var progress := int(100.0 * m["xp"] / GameState.xp_to_next(m["level"]))
-		var gear: Button = _staff_list.get_child(i).get_child(2)
+		var skill: Button = _staff_list.get_child(i).get_child(2)
+		var pts := GameState.StaffSkills.points_free(m)
+		skill.text = "技（%d）" % pts if pts > 0 else "技"
+		var gear: Button = _staff_list.get_child(i).get_child(3)
 		var it: String = m.get("item", "")
 		gear.text = GameState.Items.get_def(it)["name"] if it != "" else "装備"
 		gear.tooltip_text = GameState.Items.get_def(it)["desc"] if it != "" else "アイテムを装備する"
@@ -653,7 +776,7 @@ func _refresh_staff() -> void:
 
 
 func _on_staff_leveled(member: Dictionary) -> void:
-	_show_notice("%s（%s）が Lv%d になりました" % [member["name"], member["role"], member["level"]])
+	_show_notice("%s（%s）が Lv%d になりました。技ポイント +1（名前の横の「技」から）" % [member["name"], member["role"], member["level"]])
 
 
 func _show_offline_notice() -> void:

@@ -90,14 +90,14 @@ func can_chase() -> bool:
 func chase() -> void:
 	if not can_chase():
 		return
-	GameState.earn(GameState.rate() * float(current()["reward_sec"]))
+	GameState.earn(GameState.rate() * float(current()["reward_sec"]) * (1.0 + GameState.bonus("chase_reward")))
 	_finish("chased")
 	if _rng.randf() < 0.3:
 		GameState.give_item()
 
 
 func feed_cost() -> int:
-	return int(GameState.rate() * FEED_COST_SEC * (1.0 - GameState.skill_sum("feed_discount")))
+	return int(GameState.rate() * FEED_COST_SEC * (1.0 - GameState.bonus("feed_discount")))
 
 
 func can_feed() -> bool:
@@ -120,7 +120,7 @@ func welcome() -> void:
 	var def := current()
 	if def.is_empty() or def["kind"] != "guest":
 		return
-	GameState.earn(GameState.rate() * float(def["reward_sec"]) * (1.0 + GameState.skill_sum("guest_reward")) * GameState.food_multiplier())
+	GameState.earn(GameState.rate() * float(def["reward_sec"]) * (1.0 + GameState.bonus("guest_reward")) * GameState.food_multiplier())
 	_finish("welcomed")
 	if _rng.randf() < 0.4:
 		GameState.give_item()
@@ -183,6 +183,11 @@ func _start(id: String) -> void:
 		GameState.earn(GameState.rate() * float(def["reward_sec"]))
 		_finish("guarded")
 		return
+	# 従業員スキル「見張り番」「山の主」
+	if def["kind"] == "animal" and GameState.is_guarded(id):
+		GameState.earn(GameState.rate() * float(def["reward_sec"]) * (1.0 + GameState.bonus("chase_reward")))
+		_finish("guarded")
+		return
 	# 湯番が育っていれば、サルは自動で追い払う
 	if id == "monkey":
 		for m in GameState.staff:
@@ -195,6 +200,6 @@ func _start(id: String) -> void:
 func _finish(result: String) -> void:
 	var def: Dictionary = DEFS[active["id"]]
 	active = {}
-	_next = _rng.randf_range(GAP.x, GAP.y) * (1.0 - GameState.skill_sum("event_gap")) * GameState.inn_gap_multiplier()
+	_next = _rng.randf_range(GAP.x, GAP.y) * (1.0 - GameState.bonus("event_gap")) * GameState.inn_gap_multiplier()
 	GameState.save_game()
 	ended.emit(def, result)

@@ -10,6 +10,7 @@ signal item_found(item: Dictionary)
 
 const Skills := preload("res://scripts/skills.gd")
 const Items := preload("res://scripts/items.gd")
+const StaffSkills := preload("res://scripts/staff_skills.gd")
 
 const SAVE_PATH := "user://save.json"
 const OFFLINE_CAP_SEC := 8 * 3600   # 留守中に進むのは最大8時間ぶん
@@ -47,7 +48,7 @@ const DRILL_SPEED := 0.5            # 1秒に掘り進む深さ（m）。従業�
 
 var coins: float = 0.0
 var baths: int = 1
-var staff: Array = []               # [{name, role, trait, level, xp}, ...]
+var staff: Array = []               # [{name, role, trait, level, xp, item, skills}, ...]
 var depth: float = 0.0              # いま掘れている深さ（m）
 var drilling: bool = false
 var springs: Array = []             # 見つけた源泉の id
@@ -105,7 +106,7 @@ func rate() -> float:
 	var item_income := 0.0
 	for member in staff:
 		var it: String = member.get("item", "")
-		var lv: float = member["level"] * (1.0 + Items.effect(it, "role"))
+		var lv: float = member["level"] * (1.0 + Items.effect(it, "role")) * (1.0 + StaffSkills.member_sum(member, "power"))
 		item_income += Items.effect(it, "income")
 		match member["role"]:
 			"湯番":
@@ -162,6 +163,7 @@ func hire() -> bool:
 		"level": 1,
 		"xp": 0.0,
 		"item": "",
+		"skills": [],
 	})
 	save_game()
 	changed.emit()
@@ -174,7 +176,7 @@ func xp_to_next(level: int) -> float:
 
 
 func _gain_xp(member: Dictionary, seconds: float) -> int:
-	member["xp"] += seconds * TRAITS.get(member["trait"], 1.0) * (1.0 + Items.effect(member.get("item", ""), "xp"))
+	member["xp"] += seconds * TRAITS.get(member["trait"], 1.0) * (1.0 + Items.effect(member.get("item", ""), "xp") + StaffSkills.member_sum(member, "xp"))
 	var ups := 0
 	while member["xp"] >= xp_to_next(member["level"]):
 		member["xp"] -= xp_to_next(member["level"])
@@ -234,7 +236,7 @@ func next_spring() -> Dictionary:
 
 
 func drill_speed() -> float:
-	return DRILL_SPEED * (1.0 + 0.1 * staff.size()) * (1.0 + skill_sum("drill_speed"))
+	return DRILL_SPEED * (1.0 + 0.1 * staff.size()) * (1.0 + bonus("drill_speed"))
 
 
 func can_start_drill() -> bool:
@@ -289,16 +291,25 @@ func _role_levels(role: String) -> int:
 	return n
 
 
+## 役割ごとの、従業員スキルによる評価の上乗せ
+func _role_rating(role: String) -> int:
+	var n := 0
+	for m in staff:
+		if m["role"] == role:
+			n += int(StaffSkills.member_sum(m, "rating"))
+	return n
+
+
 func param_inn() -> int:
-	return 10 + inn_level * 12 + _role_levels("受付") * 3
+	return 10 + inn_level * 12 + _role_levels("受付") * 3 + _role_rating("受付")
 
 
 func param_onsen() -> int:
-	return 10 + baths * 2 + springs.size() * 12 + _role_levels("湯番") * 3
+	return 10 + baths * 2 + springs.size() * 12 + _role_levels("湯番") * 3 + _role_rating("湯番")
 
 
 func param_food() -> int:
-	return 10 + kitchen_level * 12 + _role_levels("料理人") * 3
+	return 10 + kitchen_level * 12 + _role_levels("料理人") * 3 + _role_rating("料理人")
 
 
 func stars() -> int:
@@ -447,6 +458,49 @@ func learn(id: String) -> bool:
 	return true
 
 
+# ---------------------------------------------------------------- 従業員のスキル
+
+## 宿のスキルと従業員のスキルを足した効果（宿全体に効くもの）。上限つき
+const BONUS_CAP := {"event_gap": 0.6, "feed_discount": 0.9}
+
+func bonus(key: String) -> float:
+	var total := skill_sum(key)
+	for m in staff:
+		total += StaffSkills.member_sum(m, key)
+	return minf(total, float(BONUS_CAP.get(key, 100.0)))
+
+
+## この動物を自動で追い払える従業員がいるか
+func is_guarded(animal: String) -> bool:
+	for m in staff:
+		for id in m.get("skills", []):
+			if animal in StaffSkills.get_def(id).get("effect", {}).get("guard", []):
+				return true
+	return false
+
+
+func staff_can_learn(index: int, id: String) -> bool:
+	if index < 0 or index >= staff.size():
+		return false
+	var m: Dictionary = staff[index]
+	var def := StaffSkills.get_def(id)
+	if def.is_empty() or m["skills"].has(id) or not StaffSkills.tree(m["role"]).has(def):
+		return false
+	var pre := StaffSkills.prerequisite(m["role"], id)
+	if pre != "" and not m["skills"].has(pre):
+		return false
+	return StaffSkills.points_free(m) >= int(def["cost"])
+
+
+func staff_learn(index: int, id: String) -> bool:
+	if not staff_can_learn(index, id):
+		return false
+	staff[index]["skills"].append(id)
+	save_game()
+	changed.emit()
+	return true
+
+
 func offline_cap_sec() -> float:
 	return OFFLINE_CAP_SEC + skill_sum("offline_hours") * 3600.0
 
@@ -498,6 +552,7 @@ func load_game() -> void:
 			"level": int(m.get("level", 1)),
 			"xp": float(m.get("xp", 0.0)),
 			"item": str(m.get("item", "")),
+			"skills": _load_staff_skills(m.get("skills", [])),
 		})
 
 	depth = float(data.get("depth", 0.0))
@@ -541,6 +596,16 @@ func load_game() -> void:
 	var found := _drill(away)
 	if not found.is_empty():
 		offline_spring = found["name"]
+
+
+func _load_staff_skills(list) -> Array:
+	var out := []
+	if typeof(list) != TYPE_ARRAY:
+		return out
+	for id in list:
+		if not StaffSkills.get_def(str(id)).is_empty():
+			out.append(str(id))
+	return out
 
 
 func _notification(what: int) -> void:

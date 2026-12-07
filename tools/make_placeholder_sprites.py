@@ -70,6 +70,8 @@ HEADWEAR = {
     "band": {2: ".kwwwwwwk."},                                  # はちまき
     "cook": {0: "...kkkk...", 1: "..kwwwwk..", 2: ".kwwwwwwk."},  # 白い帽子
     "beret": {0: "..kkkkk...", 1: ".krrrrrk..", 2: ".khhhhhhk."},  # ベレー帽
+    "towel": {0: "...wwww...", 1: "..wwwwww..", 2: ".kqqqqqqk."},  # 頭に手ぬぐい（白髪）
+    "flag": {0: "...kkkk...", 1: "..kyyyyk..", 2: ".khhhhhhk."},   # 添乗員の帽子
 }
 
 PEOPLE = {
@@ -81,6 +83,8 @@ PEOPLE = {
     "guest_yukata": {"X": "n", "Y": "p"},
     "guest_yukata2": {"X": "p", "Y": "n"},
     "guest_painter": {"X": "g", "Y": "y", "hat": "beret"},
+    "guest_regular": {"X": "G", "Y": "n", "hat": "towel"},
+    "guest_guide": {"X": "y", "Y": "r", "hat": "flag"},
 }
 
 # ---------------------------------------------------------------- 動物
@@ -383,6 +387,138 @@ def make_drill():
     img.save(OUT / "drill.png")
 
 
+# ---------------------------------------------------------------- イベントの絵
+# 突発イベントが起きたとき、イベントの帯の左に出す小さな一枚絵（32x18）。
+
+CARD_W, CARD_H = 32, 18
+
+
+def _card_bg(top, bottom, ground=None):
+    img = Image.new("RGBA", (CARD_W, CARD_H), (0, 0, 0, 0))
+    for y in range(CARD_H):
+        t = y / (CARD_H - 1)
+        c = tuple(int(top[i] + (bottom[i] - top[i]) * t) for i in range(3))
+        for x in range(CARD_W):
+            img.putpixel((x, y), c + (255,))
+    d = ImageDraw.Draw(img)
+    if ground:
+        d.rectangle([0, CARD_H - 3, CARD_W - 1, CARD_H - 1], fill=ground)
+    return img, d
+
+
+def _person(spec, frame=0):
+    rows = list(PERSON)
+    for i, row in HEADWEAR.get(spec.get("hat"), {}).items():
+        rows[i] = row
+    if frame:
+        rows = rows[:-2] + LEGS_STEP
+    return from_rows(rows, {"X": spec["X"], "Y": spec["Y"]})
+
+
+def _paste(img, sprite, x, y_bottom):
+    img.alpha_composite(sprite, (x, y_bottom - sprite.height))
+
+
+def _steam(d, x, y):
+    white = (255, 255, 255)
+    for (dx, dy) in [(0, 0), (1, -2), (0, -4)]:
+        d.point((x + dx, y + dy), fill=white)
+
+
+def make_event_cards():
+    sky, dusk, night = (150, 200, 235), (240, 170, 120), (40, 46, 80)
+    grass = PALETTE["g"]
+    cards = {}
+
+    # 旅の画家：青空の下でイーゼルに向かう
+    img, d = _card_bg(sky, (210, 230, 240), grass)
+    d.polygon([(0, 15), (8, 7), (16, 15)], fill=(120, 150, 170))       # 遠くの山
+    d.polygon([(10, 15), (20, 5), (31, 15)], fill=(100, 130, 155))
+    d.line([(19, 6), (21, 4), (23, 6)], fill=PALETTE["w"])             # 雪
+    d.line([(22, 15), (24, 7)], fill=PALETTE["d"])                      # イーゼル
+    d.line([(28, 15), (26, 7)], fill=PALETTE["d"])
+    d.rectangle([21, 6, 29, 12], fill=PALETTE["w"], outline=PALETTE["k"])
+    d.point((24, 9), fill=PALETTE["r"]); d.point((26, 8), fill=PALETTE["b"]); d.point((25, 10), fill=PALETTE["y"])
+    _paste(img, _person(PEOPLE["guest_painter"]), 8, 17)
+    cards["painter"] = img
+
+    # 常連さん：夕暮れ、のれんの前で手ぬぐいを頭にのせたおじいさん
+    img, d = _card_bg(dusk, (250, 210, 160), PALETTE["t"])
+    d.rectangle([2, 2, 16, 15], fill=PALETTE["o"], outline=PALETTE["k"])
+    d.rectangle([4, 4, 14, 9], fill=PALETTE["r"])
+    d.line([(9, 4), (9, 9)], fill=PALETTE["k"])
+    d.rectangle([4, 10, 14, 15], fill=PALETTE["d"])
+    d.rectangle([19, 3, 20, 6], fill=PALETTE["r"])                      # ちょうちん
+    _paste(img, _person(PEOPLE["guest_regular"]), 18, 17)
+    d = ImageDraw.Draw(img)
+    for (x, y) in [(29, 4), (30, 3), (30, 5)]:                         # ♪
+        d.point((x, y), fill=PALETTE["k"])
+    cards["regular"] = img
+
+    # 団体客：旗を持った添乗員と浴衣の客たち、紙吹雪
+    img, d = _card_bg((255, 236, 170), (250, 210, 120), PALETTE["t"])
+    for i, (x, y) in enumerate([(3, 3), (12, 2), (20, 4), (28, 2), (7, 7), (25, 8)]):
+        d.point((x, y), fill=[PALETTE["r"], PALETTE["b"], PALETTE["g"], PALETTE["p"]][i % 4])
+    d.line([(9, 1), (9, 10)], fill=PALETTE["k"])                        # 旗
+    d.rectangle([3, 1, 8, 4], fill=PALETTE["r"], outline=PALETTE["k"])
+    _paste(img, _person(PEOPLE["guest_guide"]), 1, 17)
+    _paste(img, _person(PEOPLE["guest_yukata"], 1), 11, 17)
+    _paste(img, _person(PEOPLE["guest_yukata2"]), 17, 17)
+    _paste(img, _person(PEOPLE["guest_yukata"]), 23, 17)
+    cards["group"] = img
+
+    # サル：湯船につかってくつろぐ
+    img, d = _card_bg((190, 210, 220), (230, 235, 235), None)
+    d.rounded_rectangle([1, 9, 30, 17], radius=2, fill=PALETTE["o"], outline=PALETTE["k"])
+    d.rectangle([3, 10, 28, 14], fill=PALETTE["c"])
+    monkey = from_rows(ANIMALS["monkey"])
+    img.alpha_composite(monkey.crop((0, 0, 10, 7)), (11, 5))
+    d = ImageDraw.Draw(img)
+    d.rectangle([3, 12, 28, 14], fill=PALETTE["c"])
+    d.line([(4, 13), (27, 13)], fill=PALETTE["C"])
+    for x in (5, 24, 28):
+        _steam(d, x, 7)
+    d.point((17, 3), fill=PALETTE["w"]); d.point((18, 2), fill=PALETTE["w"])   # 湯気（頭の上）
+    cards["monkey"] = img
+
+    # イノシシ：庭を掘り返す
+    img, d = _card_bg(sky, (200, 225, 210), grass)
+    for x in (3, 7, 26):                                                # 草
+        d.line([(x, 15), (x, 12)], fill=(60, 110, 50))
+    d.ellipse([2, 13, 10, 17], fill=PALETTE["d"])                       # 掘った穴
+    d.ellipse([22, 14, 29, 17], fill=PALETTE["d"])
+    for (x, y) in [(4, 11), (9, 10), (24, 11)]:                         # 土くれ
+        d.point((x, y), fill=PALETTE["o"])
+    _paste(img, from_rows(ANIMALS["boar"]), 10, 16)
+    cards["boar"] = img
+
+    # タヌキ：夜、だんごをねらう
+    img, d = _card_bg(night, (70, 70, 110), (60, 80, 60))
+    d.ellipse([24, 2, 28, 6], fill=(250, 240, 190))                     # 月
+    for (x, y) in [(4, 3), (12, 2), (19, 5)]:
+        d.point((x, y), fill=(255, 255, 220))
+    d.rectangle([2, 12, 12, 13], fill=PALETTE["w"], outline=PALETTE["k"])   # お皿
+    for x in (4, 7, 10):                                                # だんご
+        d.ellipse([x - 1, 9, x + 1, 11], fill=PALETTE["p"] if x != 7 else PALETTE["w"], outline=PALETTE["k"])
+    _paste(img, from_rows(ANIMALS["tanuki"]), 16, 16)
+    cards["tanuki"] = img
+
+    # クマ：赤い警報の中に大きなクマ
+    img, d = _card_bg((200, 70, 60), (120, 40, 40), (60, 40, 30))
+    d.polygon([(1, 15), (5, 3), (9, 15)], fill=(40, 70, 40))
+    d.polygon([(22, 15), (27, 4), (31, 15)], fill=(40, 70, 40))
+    _paste(img, from_rows(ANIMALS["bear"]), 10, 16)
+    d = ImageDraw.Draw(img)
+    for x in (3, 28):                                                   # ！
+        d.line([(x, 1), (x, 4)], fill=PALETTE["y"])
+        d.point((x, 6), fill=PALETTE["y"])
+    cards["bear"] = img
+
+    for name, img in cards.items():
+        ImageDraw.Draw(img).rectangle([0, 0, CARD_W - 1, CARD_H - 1], outline=PALETTE["k"])
+        img.save(OUT / f"event_{name}.png")
+
+
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     for name, spec in PEOPLE.items():
@@ -395,6 +531,7 @@ def main():
     make_drill()
     make_staff_parts()
     make_equipment()
+    make_event_cards()
     print("書き出し先:", OUT)
 
 

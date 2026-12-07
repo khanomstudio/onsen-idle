@@ -159,14 +159,19 @@ func _sync_event() -> void:
 	if def.is_empty():
 		return
 	var id: String = Events.active["id"]
+	if id == "group":
+		_spawn_group()
+		return
 	var tex := ""
 	if def["kind"] == "animal":
 		tex = id
 	elif id == "painter":
 		tex = "guest_painter"
+	elif id == "regular":
+		tex = "guest_regular"
 	if tex == "":
 		return
-	_event_animal = _sprite(tex, 2 if tex == "guest_painter" else 1)
+	_event_animal = _sprite(tex, 2 if tex.begins_with("guest_") else 1)
 	var h := _event_animal.texture.get_height() * SCALE
 	if id == "monkey" and not _tubs.is_empty():
 		_event_animal.position = _tubs[0].position + Vector2(18, -h + 12)   # 湯船につかるサル
@@ -205,8 +210,11 @@ func _wander(sp: Sprite2D) -> void:
 
 
 ## 入口から湯船まで歩き、しばらく入って、入口に戻って消える客
-func _spawn_guest() -> void:
-	var sp := _sprite(GUEST_TEX[_rng.randi_range(0, GUEST_TEX.size() - 1)], 2)
+func _spawn_guest(tex := "", delay := 0.0) -> void:
+	if tex == "":
+		tex = GUEST_TEX[_rng.randi_range(0, GUEST_TEX.size() - 1)]
+	var sp := _sprite(tex, 2)
+	sp.visible = delay <= 0.0
 	var door := _inn.position.x + 28 * SCALE - 15
 	var y := _ground - sp.texture.get_height() * SCALE
 	sp.position = Vector2(door, y)
@@ -215,12 +223,24 @@ func _spawn_guest() -> void:
 	var tub: Sprite2D = _tubs[_rng.randi_range(0, _tubs.size() - 1)]
 	var spot := tub.position.x + 20
 	var tw := create_tween()
+	if delay > 0.0:
+		tw.tween_interval(delay)
+		tw.tween_callback(func(): sp.visible = true)
 	tw.tween_method(func(x): _step(sp, x), door, spot, absf(spot - door) / 50.0)
 	tw.tween_callback(func(): sp.frame = 0)
 	tw.tween_interval(_rng.randf_range(4.0, 8.0))
 	tw.tween_callback(func(): _set_flip(sp, true))
 	tw.tween_method(func(x): _step(sp, x), spot, door, absf(spot - door) / 50.0)
 	tw.tween_callback(_remove_guest.bind(sp))
+
+
+## 団体客：旗を持った添乗員のあとに、浴衣の客がぞろぞろ続く
+func _spawn_group() -> void:
+	if _tubs.is_empty():
+		return
+	_spawn_guest("guest_guide")
+	for i in 3:
+		_spawn_guest("", 0.7 * (i + 1))
 
 
 func _remove_guest(sp: Sprite2D) -> void:
