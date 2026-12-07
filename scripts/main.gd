@@ -157,6 +157,11 @@ var _quest_log: Label
 var _profile_combat: Label
 var _journal_button: Button          # 宿の日誌（留守番日誌・土産話）
 var _ad_panel: Panel                 # 宣伝と知名度
+var _pet_panel: Panel                # ペット
+var _pet_summary: Label
+var _pet_rows: Array = []            # 飼っている子1匹ごと {box, label, bar, name, pet, feed, release}
+var _pet_adopt_row: HBoxContainer    # 迎えられる子のボタン
+var _pet_button: Button
 var _ad_button: Button
 var _ad_fame: Label
 var _ad_bar: ProgressBar
@@ -196,6 +201,7 @@ func _ready() -> void:
 	# レベルアップ・アイテム・資格・遠征の結果などは日誌にまとめる。珍しいものだけ知らせる
 	GameState.journal_added.connect(_on_journal_added)
 	GameState.bustle_changed.connect(_on_bustle_changed)
+	GameState.stray_arrived.connect(func(id): _show_notice("%s。ペットの画面で迎えられます" % GameState.Pets.STRAY_LINES.get(id, "迷い子が来た")))
 	GameState.raid_changed.connect(_on_raid_changed)
 	GameState.festival_started.connect(func(def): _show_notice("湯の勢いが戻った！ 復活祭「%s」：%s" % [def["name"], def["desc"]]))
 	GameState.reputation_up.connect(func(_n): _show_notice("評判が上がった！ 評判ポイント +1（「宿スキル」から使えます）"))
@@ -321,6 +327,11 @@ func _build_ui() -> void:
 	post_button.tooltip_text = "従業員を湯・食事・宿泊・お土産屋・見張りに配置する"
 	post_button.pressed.connect(func(): _open_overlay(_post_panel, not _post_panel.visible))
 	hire_row.add_child(post_button)
+	_pet_button = Button.new()
+	_pet_button.text = "ペット"
+	_pet_button.tooltip_text = "ペット：懐いた動物や迷い子を飼って、名前をつけてかわいがる"
+	_pet_button.pressed.connect(func(): _open_overlay(_pet_panel, not _pet_panel.visible))
+	hire_row.add_child(_pet_button)
 
 	var drill_row := HBoxContainer.new()
 	left.add_child(drill_row)
@@ -410,10 +421,11 @@ func _build_ui() -> void:
 	_build_policy_panel()
 	_build_post_panel()
 	_build_ad_panel()
+	_build_pet_panel()
 	_build_opening_panel()
 	_build_big_ui()
 	var theme := _make_theme()
-	for c in [_inn, _skill_panel, _equip_panel, _staff_skill_panel, _profile_panel, _office_panel, _rest_panel, _career_panel, _rating_panel, _era_panel, _quest_panel, _auto_panel, _journal_panel, _system_panel, _title_panel, _skin_panel, _spring_panel, _policy_panel, _post_panel, _ad_panel, _open_panel, _bar, _big_ui, _event_panel]:
+	for c in [_inn, _skill_panel, _equip_panel, _staff_skill_panel, _profile_panel, _office_panel, _rest_panel, _career_panel, _rating_panel, _era_panel, _quest_panel, _auto_panel, _journal_panel, _system_panel, _title_panel, _skin_panel, _spring_panel, _policy_panel, _post_panel, _ad_panel, _pet_panel, _open_panel, _bar, _big_ui, _event_panel]:
 		c.theme = theme
 
 	_notice_label = Label.new()
@@ -1409,7 +1421,7 @@ func _set_skills_open(open: bool) -> void:
 
 ## 宿パネルの上に重ねる画面（スキル・装備・評価）を1つだけ開く。open=false で閉じる
 func _open_overlay(panel: Panel, open: bool) -> void:
-	for p in [_skill_panel, _equip_panel, _rating_panel, _staff_skill_panel, _profile_panel, _office_panel, _rest_panel, _career_panel, _era_panel, _quest_panel, _auto_panel, _journal_panel, _system_panel, _title_panel, _skin_panel, _spring_panel, _policy_panel, _post_panel, _ad_panel, _open_panel]:
+	for p in [_skill_panel, _equip_panel, _rating_panel, _staff_skill_panel, _profile_panel, _office_panel, _rest_panel, _career_panel, _era_panel, _quest_panel, _auto_panel, _journal_panel, _system_panel, _title_panel, _skin_panel, _spring_panel, _policy_panel, _post_panel, _ad_panel, _pet_panel, _open_panel]:
 		p.visible = open and p == panel
 	# 画面を閉じたら、帳場を開いていたなら帳場へ、景色だったなら小さな帳場へ戻る
 	_inn.visible = not open and _desk_open
@@ -2366,6 +2378,7 @@ func _refresh() -> void:
 	_refresh_policy()
 	_refresh_posts()
 	_refresh_ads()
+	_refresh_pets()
 	_refresh_event()
 
 
@@ -2682,6 +2695,8 @@ func _do_step(action: String) -> void:
 			_open_overlay(_post_panel, true)
 		"ads":
 			_open_overlay(_ad_panel, true)
+		"pets":
+			_open_overlay(_pet_panel, true)
 		"policy":
 			_open_overlay(_policy_panel, true)
 
@@ -2699,6 +2714,8 @@ func _on_scene_clicked(what: String) -> void:
 			_open_overlay(_office_panel, true)
 		"shop":
 			_open_overlay(_skin_panel, true)
+		"pets":
+			_open_overlay(_pet_panel, true)
 		"pool":
 			_open_overlay(_spring_panel, true)
 
@@ -3206,6 +3223,149 @@ func _refresh_ads() -> void:
 		var tail := "あと%d秒" % ceili(wait) if wait > 0.0 else "%s 円" % _format(GameState.ad_cost(def))
 		b.text = "%s\n知名度 +%d\n%s" % [def["name"], int(def["fame"]), tail]
 		b.disabled = not GameState.can_advertise(i)
+
+
+# ---------------------------------------------------------------- ペット
+
+func _build_pet_panel() -> void:
+	_pet_panel = Panel.new()
+	_pet_panel.size = INN_SIZE
+	_pet_panel.add_theme_stylebox_override("panel", _panel_style(Color(0.24, 0.24, 0.18, 0.97)))
+	_pet_panel.visible = false
+	add_child(_pet_panel)
+
+	var box := VBoxContainer.new()
+	box.position = Vector2(14, 6)
+	box.size = INN_SIZE - Vector2(28, 12)
+	box.add_theme_constant_override("separation", 3)
+	_pet_panel.add_child(box)
+	var header := HBoxContainer.new()
+	box.add_child(header)
+	var title := Label.new()
+	title.text = "ペット"
+	title.add_theme_font_size_override("font_size", 18)
+	header.add_child(title)
+	_pet_summary = Label.new()
+	_pet_summary.add_theme_font_size_override("font_size", 12)
+	_pet_summary.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_pet_summary.clip_text = true
+	header.add_child(_pet_summary)
+	var back := Button.new()
+	back.text = "戻る"
+	back.pressed.connect(func(): _open_overlay(_pet_panel, false))
+	header.add_child(back)
+	for i in GameState.Pets.MAX:
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 4)
+		box.add_child(row)
+		var name_edit := LineEdit.new()
+		name_edit.custom_minimum_size = Vector2(84, 0)
+		name_edit.max_length = 8
+		name_edit.add_theme_font_size_override("font_size", 12)
+		name_edit.tooltip_text = "名前を変えられます（Enter で決定）"
+		name_edit.text_submitted.connect(func(t):
+			GameState.rename_pet(i, t)
+			name_edit.release_focus())
+		name_edit.focus_exited.connect(func(): GameState.rename_pet(i, name_edit.text))
+		row.add_child(name_edit)
+		var col := VBoxContainer.new()
+		col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		col.add_theme_constant_override("separation", 0)
+		row.add_child(col)
+		var label := Label.new()
+		label.add_theme_font_size_override("font_size", 11)
+		label.clip_text = true
+		col.add_child(label)
+		var bar := ProgressBar.new()
+		bar.custom_minimum_size = Vector2(0, 7)
+		bar.show_percentage = false
+		bar.max_value = GameState.Pets.BOND_MAX
+		var fill := StyleBoxFlat.new()
+		fill.bg_color = Color(1.0, 0.6, 0.7)
+		fill.set_corner_radius_all(3)
+		bar.add_theme_stylebox_override("fill", fill)
+		col.add_child(bar)
+		var pet_b := Button.new()
+		pet_b.add_theme_font_size_override("font_size", 12)
+		pet_b.pressed.connect(func(): GameState.pet_pet(i))
+		row.add_child(pet_b)
+		var feed_b := Button.new()
+		feed_b.add_theme_font_size_override("font_size", 12)
+		feed_b.pressed.connect(func(): GameState.feed_pet(i))
+		row.add_child(feed_b)
+		var rel := Button.new()
+		rel.text = "見送る"
+		rel.add_theme_font_size_override("font_size", 11)
+		rel.tooltip_text = "里に帰す（懐いた動物はまた迎えられ、迷い子は先の代でまた来ることがあります）"
+		rel.pressed.connect(func(): GameState.release_pet(i))
+		row.add_child(rel)
+		_pet_rows.append({"box": row, "label": label, "bar": bar, "name": name_edit, "pet": pet_b, "feed": feed_b})
+	_pet_adopt_row = HBoxContainer.new()
+	_pet_adopt_row.add_theme_constant_override("separation", 6)
+	box.add_child(_pet_adopt_row)
+	var hint := Label.new()
+	hint.text = "なでる・ごはんで、なつき度が上がり、その子の得意な助けが強くなります（下がりません）。代を譲っても宿に残ります。景色の中の子をクリックしてもなでられます"
+	hint.add_theme_font_size_override("font_size", 11)
+	hint.autowrap_mode = TextServer.AUTOWRAP_ARBITRARY
+	hint.modulate = Color(1, 1, 1, 0.75)
+	box.add_child(hint)
+
+
+func _refresh_pets() -> void:
+	var waiting := GameState.adoptable().size()
+	_pet_button.text = "ペット！" if waiting > 0 and GameState.pets.size() < GameState.Pets.MAX else "ペット"
+	_pet_panel.position = _inn.position
+	if not _pet_panel.visible:
+		return
+	_pet_summary.text = "　%d / %d 匹" % [GameState.pets.size(), GameState.Pets.MAX]
+	for i in _pet_rows.size():
+		var r: Dictionary = _pet_rows[i]
+		r["box"].visible = i < GameState.pets.size()
+		if not r["box"].visible:
+			continue
+		var pet: Dictionary = GameState.pets[i]
+		var def := GameState.Pets.get_def(pet["species"])
+		if not r["name"].has_focus():
+			r["name"].text = pet["name"]
+		r["label"].text = "%s・%s　%s +%d%%" % [def["name"], GameState.Pets.bond_word(float(pet["bond"])), def["text"], int(round(GameState.Pets.effect_value(pet) * 100.0))]
+		r["bar"].value = float(pet["bond"])
+		var pw := float(pet["pet_wait"])
+		r["pet"].text = "なでる" if pw <= 0.0 else "なでる %d分" % ceili(pw / 60.0)
+		r["pet"].disabled = not GameState.can_pet(i)
+		var fw := float(pet["feed_wait"])
+		r["feed"].text = "ごはん %s円" % _format(GameState.pet_feed_cost()) if fw <= 0.0 else "ごはん %d分" % ceili(fw / 60.0)
+		r["feed"].disabled = not GameState.can_feed_pet(i)
+	# 迎えられる子（数が変わったときだけ作り直す）
+	var list := GameState.adoptable()
+	var sig := "%s|%d" % [",".join(list), GameState.pets.size()]
+	if _pet_adopt_row.get_meta("sig", "") == sig:
+		return
+	_pet_adopt_row.set_meta("sig", sig)
+	for c in _pet_adopt_row.get_children():
+		c.queue_free()
+	if list.is_empty():
+		var none := Label.new()
+		none.text = "餌づけで懐いた動物や、時代ごとに軒下へ来る迷い子を迎えられます"
+		none.add_theme_font_size_override("font_size", 11)
+		none.modulate = Color(1, 1, 1, 0.6)
+		_pet_adopt_row.add_child(none)
+		return
+	for id in list:
+		var def := GameState.Pets.get_def(id)
+		var b := Button.new()
+		b.add_theme_font_size_override("font_size", 12)
+		b.text = "%sを迎える（%s）" % [def["name"], def["text"]]
+		b.disabled = GameState.pets.size() >= GameState.Pets.MAX
+		if b.disabled:
+			b.tooltip_text = "いっぱいです。だれかを見送ると迎えられます"
+		b.pressed.connect(func(): GameState.adopt(id))
+		_pet_adopt_row.add_child(b)
+		if id == GameState.stray:
+			var no := Button.new()
+			no.text = "見送る"
+			no.add_theme_font_size_override("font_size", 11)
+			no.pressed.connect(func(): GameState.decline_stray())
+			_pet_adopt_row.add_child(no)
 
 
 # ---------------------------------------------------------------- 施設への配置

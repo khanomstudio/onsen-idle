@@ -8,6 +8,7 @@ signal spring_found(spring: Dictionary)
 signal blend_made(def: Dictionary, first: bool)   # 湯を混ぜた（first は図鑑にはじめて載ったとき）
 signal married(a: Dictionary, b: Dictionary)
 signal raid_changed(phase: String)               # 襲撃："warn" / "wave" / "won" / "lost" / "clear"
+signal stray_arrived(species: String)            # 時代の珍しい子が軒下に来た（迎えるまで待っている）
 signal bustle_changed(on: bool)                   # 大繁盛が始まった／終わった
 signal festival_started(def: Dictionary)          # 湯の勢いが戻って復活祭が始まった
 signal reputation_up(total: int)
@@ -35,6 +36,7 @@ const Blends := preload("res://scripts/blends.gd")
 const Policies := preload("res://scripts/policies.gd")
 const Raids := preload("res://scripts/raids.gd")
 const Ads := preload("res://scripts/ads.gd")
+const Pets := preload("res://scripts/pets.gd")
 
 const SAVE_PATH := "user://save.json"
 const OFFLINE_CAP_SEC := 8 * 3600   # 留守中に進むのは最大8時間ぶん
@@ -99,6 +101,10 @@ var bonds: Dictionary = {}          # 従業員どうしの縁（その代だけ
 var spouses: Dictionary = {}        # 夫婦（その代だけ）：名前 → 相手の名前
 var _bond_tick := 0.0
 var fame: float = 0.0               # 知名度（0〜Ads.MAX）。宣伝で上がり、少しずつ下がる。代を越えて半分残る
+var pets: Array = []                # 飼っている子 {species, name, bond, pet_wait, feed_wait}。代を越えて残る
+var stray: String = ""              # 軒下で待っている迷い子（species）。迎えるか見送るまで残る
+var stray_done: bool = false        # この代の迷い子はもう来た
+var _stray_wait: float = -1.0       # 迷い子が来るまでの秒数
 var _ad_ready: Dictionary = {}      # 宣伝の名前 → また打てるまでの秒数（セーブしない）
 var bustle_left: float = 0.0        # 大繁盛の残り秒数（0 ならふだん）
 var _bustle_wait: float = 0.0       # 次の大繁盛までの秒数（起動のたびに決め直す。セーブしない）
@@ -175,6 +181,7 @@ func _process(delta: float) -> void:
 	_tick_bustle(delta)
 	_tick_raid(delta)
 	_tick_fame(delta)
+	_tick_pets(delta)
 	_tick_ingredients(delta)
 	_tick_expeditions()
 	_auto_tick += delta
@@ -243,7 +250,7 @@ var _payments: Array = []   # これから払われる [{left: 秒, facility, am
 ## 客が来る間隔（秒）。宿の★が高いほどよく来る
 func visit_gap() -> float:
 	var gap := clampf(4.0 / (1.0 + 0.15 * (stars() - 1)), 1.2, 4.0)
-	return gap / ((1.0 + blend_effect("visit")) * festival_multiplier("odori", 2.0) * (BUSTLE_MULT if bustle_left > 0.0 else 1.0) * (1.0 + fame_visit()))
+	return gap / ((1.0 + blend_effect("visit") + pet_effect("visit")) * festival_multiplier("odori", 2.0) * (BUSTLE_MULT if bustle_left > 0.0 else 1.0) * (1.0 + fame_visit()))
 
 
 ## いま客が使える施設（湯といつでもあるお土産屋のほか、台所や改装があれば食事・宿泊）
@@ -363,7 +370,7 @@ func defense_power() -> float:
 		if m.get("post", "") == "defense" and not is_away(m):
 			var cb := combat(m)
 			v += (float(cb["attack"]) + float(cb["defense"])) / 2.0
-	return v
+	return v * (1.0 + pet_effect("defense"))
 
 
 ## 見張りの力（知恵とレベル）。相手の勢いを削る割合
@@ -372,7 +379,7 @@ func watch_cut() -> float:
 	for m in staff:
 		if m.get("post", "") == "guard" and not is_away(m):
 			v += float(StaffTraits.stat(m, "知恵")) * (1.0 + 0.05 * (int(m["level"]) - 1))
-	return minf(Raids.WATCH_CUT_MAX, v / 400.0)
+	return minf(Raids.WATCH_CUT_MAX, v / 400.0 + pet_effect("watch"))
 
 
 func has_watch() -> bool:
@@ -456,6 +463,139 @@ func _tick_fame(delta: float) -> void:
 			_ad_ready.erase(k)
 
 
+# ---------------------------------------------------------------- ペット
+
+func _tick_pets(delta: float) -> void:
+	for p in pets:
+		p["pet_wait"] = maxf(0.0, float(p["pet_wait"]) - delta)
+		p["feed_wait"] = maxf(0.0, float(p["feed_wait"]) - delta)
+	# この時代の迷い子：まだ飼っていなければ、代のうちに一度だけ軒下に来る
+	if stray != "" or stray_done:
+		return
+	var id := Pets.stray_for_era(str(era()["name"]))
+	if id == "" or has_pet(id):
+		return
+	if _stray_wait < 0.0:
+		_stray_wait = randf_range(Pets.STRAY_GAP.x, Pets.STRAY_GAP.y)
+	_stray_wait -= delta
+	if _stray_wait <= 0.0:
+		stray = id
+		stray_done = true
+		jot(Pets.STRAY_LINES.get(id, "迷い子が来た"))
+		stray_arrived.emit(id)
+		changed.emit()
+
+
+## 飼っている子の助けの合計（effect の種類ごと）
+func pet_effect(kind: String) -> float:
+	var v := 0.0
+	for p in pets:
+		if Pets.get_def(p["species"]).get("effect", "") == kind:
+			v += Pets.effect_value(p)
+	return v
+
+
+func has_pet(species: String) -> bool:
+	return pets.any(func(p): return p["species"] == species)
+
+
+## いま迎えられる子：餌づけで懐いた動物と、軒下で待っている迷い子（飼っていない子だけ）
+func adoptable() -> Array:
+	var out := []
+	for id in ["tanuki", "monkey", "boar"]:
+		if Events.is_tamed(id) and not has_pet(id):
+			out.append(id)
+	if stray != "" and not has_pet(stray):
+		out.append(stray)
+	return out
+
+
+func adopt(species: String) -> bool:
+	if pets.size() >= Pets.MAX or not species in adoptable():
+		return false
+	var def := Pets.get_def(species)
+	var names: Array = def["names"]
+	pets.append({"species": species, "name": names[randi() % names.size()], "bond": 0.0, "pet_wait": 0.0, "feed_wait": 0.0})
+	if species == stray:
+		stray = ""
+	jot("%sを宿で飼うことにした" % def["name"])
+	save_game()
+	changed.emit()
+	return true
+
+
+## 軒下の迷い子を見送る（次の代で、また来ることがある）
+func decline_stray() -> void:
+	if stray == "":
+		return
+	stray = ""
+	stray_done = false   # この代のうちに、もう一度来ることもある
+	_stray_wait = -1.0
+	changed.emit()
+
+
+## 飼っている子を里に帰す（懐いた動物はまた迎えられ、迷い子は先の代でまた来ることがある）
+func release_pet(i: int) -> void:
+	if i < 0 or i >= pets.size():
+		return
+	var p: Dictionary = pets[i]
+	pets.remove_at(i)
+	jot("%sの%sを見送った" % [Pets.get_def(p["species"])["name"], p["name"]])
+	save_game()
+	changed.emit()
+
+
+func rename_pet(i: int, new_name: String) -> void:
+	new_name = new_name.strip_edges().left(8)
+	if i < 0 or i >= pets.size() or new_name == "":
+		return
+	pets[i]["name"] = new_name
+	save_game()
+	changed.emit()
+
+
+func pet_feed_cost() -> int:
+	return maxi(5, int(rate() * Pets.FEED_COST_SEC))
+
+
+func can_pet(i: int) -> bool:
+	return i >= 0 and i < pets.size() and float(pets[i]["pet_wait"]) <= 0.0
+
+
+func can_feed_pet(i: int) -> bool:
+	return i >= 0 and i < pets.size() and float(pets[i]["feed_wait"]) <= 0.0 and coins >= pet_feed_cost()
+
+
+## なでる（ただ）。なつき度が少し上がる
+func pet_pet(i: int) -> bool:
+	if not can_pet(i):
+		return false
+	_add_pet_bond(pets[i], Pets.PET_GAIN)
+	pets[i]["pet_wait"] = Pets.PET_SEC
+	changed.emit()
+	return true
+
+
+## ごはん（お金がいる）。なつき度がたくさん上がる
+func feed_pet(i: int) -> bool:
+	if not can_feed_pet(i):
+		return false
+	coins -= pet_feed_cost()
+	_add_pet_bond(pets[i], Pets.FEED_GAIN)
+	pets[i]["feed_wait"] = Pets.FEED_SEC
+	save_game()
+	changed.emit()
+	return true
+
+
+func _add_pet_bond(p: Dictionary, gain: float) -> void:
+	var before := Pets.bond_word(float(p["bond"]))
+	p["bond"] = minf(Pets.BOND_MAX, float(p["bond"]) + gain)
+	var after := Pets.bond_word(float(p["bond"]))
+	if after != before:
+		jot("%sが「%s」になった" % [p["name"], after])
+
+
 ## 知名度で客がよく来る割合（0.25 なら +25%）
 func fame_visit() -> float:
 	return Ads.VISIT_MAX * fame / Ads.MAX
@@ -463,7 +603,7 @@ func fame_visit() -> float:
 
 ## 知名度で名物客が来やすくなる倍率
 func fame_famous() -> float:
-	return 1.0 + Ads.FAMOUS_MAX * fame / Ads.MAX
+	return (1.0 + Ads.FAMOUS_MAX * fame / Ads.MAX) * (1.0 + pet_effect("famous"))
 
 
 func ad_methods() -> Array:
@@ -491,7 +631,7 @@ func advertise(i: int) -> bool:
 		return false
 	var def: Dictionary = ad_methods()[i]
 	coins -= ad_cost(def)
-	fame = minf(Ads.MAX, fame + float(def["fame"]))
+	fame = minf(Ads.MAX, fame + float(def["fame"]) * (1.0 + pet_effect("fame")))
 	_ad_ready[def["name"]] = Ads.COOLDOWN
 	jot("%s。知名度が %d になった" % [def["line"], int(fame)])
 	save_game()
@@ -1576,6 +1716,8 @@ func _reset_generation() -> void:
 	gen_famous = []
 	bonds = {}
 	spouses = {}
+	stray_done = false
+	_stray_wait = -1.0
 	fame *= 0.5   # 新しい代にも、宿の名前は半分くらい覚えられている
 	policy = ""
 	policy_changes = 0
@@ -1648,7 +1790,7 @@ func inn_effect(kind: String) -> float:
 	for def in [Policies.policy_def(policy), Policies.dish_def(dish)]:
 		if def.get("effect", "") == kind:
 			v += float(def["value"])
-	return v
+	return v + pet_effect(kind)
 
 
 func policy_unlocked() -> bool:
@@ -1811,6 +1953,16 @@ func _load_generations(data: Dictionary) -> void:
 		for k in bd:
 			bonds[str(k)] = clampf(float(bd[k]), 0.0, BOND_MAX)
 	fame = clampf(float(data.get("fame", 0.0)), 0.0, Ads.MAX)
+	pets = []
+	for p in data.get("pets", []):
+		if typeof(p) == TYPE_DICTIONARY and not Pets.get_def(str(p.get("species", ""))).is_empty() and pets.size() < Pets.MAX:
+			pets.append({"species": str(p["species"]), "name": str(p.get("name", "")), "bond": clampf(float(p.get("bond", 0.0)), 0.0, Pets.BOND_MAX),
+				"pet_wait": maxf(0.0, float(p.get("pet_wait", 0.0))), "feed_wait": maxf(0.0, float(p.get("feed_wait", 0.0)))})
+	stray = str(data.get("stray", ""))
+	if Pets.get_def(stray).is_empty():
+		stray = ""
+	stray_done = bool(data.get("stray_done", false))
+	_stray_wait = float(data.get("stray_wait", -1.0))
 	policy = str(data.get("policy", ""))
 	if Policies.policy_def(policy).is_empty():
 		policy = ""
@@ -2051,6 +2203,9 @@ func next_step() -> Dictionary:
 		return {"text": "名物料理を決めましょう", "sub": "台所が広がりました。看板メニューを1つ選べます", "action": "policy", "button": "名物を選ぶ"}
 	if springs.size() >= 2 and blend == "" and coins >= blend_cost(springs.slice(0, 2)):
 		return {"text": "湯を混ぜてみましょう", "sub": "源泉を2つか3つ混ぜると、名前のついた湯ができるかも", "action": "spring", "button": "湯の帳面へ"}
+	if pets.is_empty() and not adoptable().is_empty():
+		var sp := Pets.get_def(adoptable()[0])
+		return {"text": "%sを飼ってみましょう" % sp["name"], "sub": "名前をつけてかわいがると、%sが上がります" % sp["text"], "action": "pets", "button": "ペットへ"}
 	if fame < 5.0 and staff.size() >= 3 and coins >= ad_cost(ad_methods()[0]) * 4:
 		return {"text": "宿を宣伝してみましょう", "sub": "%sで知名度を上げると、客がよく来ます" % ad_methods()[0]["name"], "action": "ads", "button": "宣伝へ"}
 	if expeditions.is_empty() and staff.size() >= 2:
@@ -2616,6 +2771,10 @@ func save_game() -> void:
 		"legends": legends,
 		"bonds": bonds,
 		"fame": fame,
+		"pets": pets,
+		"stray": stray,
+		"stray_done": stray_done,
+		"stray_wait": _stray_wait,
 		"policy": policy,
 		"policy_changes": policy_changes,
 		"dish": dish,
@@ -2673,6 +2832,9 @@ func new_game() -> void:
 	journal = []
 	journal_unread = 0
 	quest_log = []
+	pets = []
+	stray = ""
+	fame = 0.0
 	auto_mode = false
 	auto = {}
 	for k in AUTO_KINDS:
@@ -2779,6 +2941,9 @@ func load_game() -> void:
 		offline_spring = found["name"]
 	offline_away = away
 	fame *= pow(0.5, away / Ads.HALF_LIFE)
+	for p in pets:
+		p["pet_wait"] = maxf(0.0, float(p["pet_wait"]) - away)
+		p["feed_wait"] = maxf(0.0, float(p["feed_wait"]) - away)
 	if away >= 60.0:   # 留守の間に湯はひと休みする（損はしない。復活祭は起きない）
 		vigor = 1.0
 		_vigor_low = 1.0
