@@ -145,6 +145,23 @@ func _sync_tubs() -> void:
 func _sync_staff() -> void:
 	var staff: Array = GameState.staff
 	var want := mini(staff.size(), MAX_STAFF_SHOWN)
+	# 役割が変わった人は、服を替えた絵に描き直す
+	for i in mini(_staff_sprites.size(), staff.size()):
+		var old := _staff_sprites[i]
+		var look := "%s/%s" % [staff[i]["name"], staff[i]["role"]]
+		if old.get_meta("look", look) == look:
+			old.set_meta("look", look)
+			continue
+		var sp := _staff_sprite(staff[i])
+		sp.set_meta("look", look)
+		sp.position = old.position
+		add_child(sp)
+		_staff_sprites[i] = sp
+		var old_tw = old.get_meta("tween", null)
+		if old_tw is Tween:
+			old_tw.kill()
+		old.queue_free()
+		_wander(sp)
 	while _staff_sprites.size() < want:
 		var m: Dictionary = staff[_staff_sprites.size()]
 		var sp := _staff_sprite(m)
@@ -229,6 +246,7 @@ func _wander(sp: Sprite2D) -> void:
 		return
 	var target := _area_x(_rng.randf())
 	var tw := create_tween()
+	sp.set_meta("tween", tw)   # 描き直すときに止める
 	_walk(tw, sp, sp.position.x, target, 40.0)
 	tw.tween_callback(func():
 		if _rng.randf() < 0.25:
@@ -383,7 +401,7 @@ func _short(v: float) -> String:
 
 ## 従業員の絵：役割の体の上に、その人の頭と、役割の帽子を重ねる
 func _staff_sprite(member: Dictionary) -> Sprite2D:
-	var art: Array = GameState.ROLE_ART.get(member["role"], ["desk", ""])
+	var art: Array = GameState.role_art(member["role"])
 	var body := _sprite("body_" + art[0], PERSON_FRAMES)
 	var head := Sprite2D.new()
 	head.texture = load(ART + "head_" + GameState.NAME_ART.get(member["name"], "taro") + ".png")
@@ -401,6 +419,8 @@ func _staff_sprite(member: Dictionary) -> Sprite2D:
 
 ## 左右の向き。重ねた絵（頭・帽子・装備）も一緒に向きを変える
 func _set_flip(sp: Sprite2D, flip: bool) -> void:
+	if not is_instance_valid(sp):
+		return
 	sp.flip_h = flip
 	for c in sp.get_children():
 		if c is Sprite2D:
