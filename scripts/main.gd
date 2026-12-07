@@ -41,10 +41,7 @@ var _big_stats: Label
 var _goal_rows: Array = []   # 大きな画面の「目標」3段：{label, bar, action}
 var _tab := ""                       # 大きな画面で開いている下のボタン（宿・温泉・従業員・お店・設定）
 var _tab_buttons: Dictionary = {}
-var _staff_hub: Panel
-var _staff_hub_title: Label
-var _cards_box: HBoxContainer
-var _cards_sig := ""
+var _staff_hub   # 従業員名簿（Panel、scripts/staff_roster.gd）
 var _big_step: Label
 var _big_step_button: Button              # 帳場を開いているか（閉じていると景色が主役）
 var _open_panel: Panel              # 開業（宿の名前とのれん → 最初の泉 → 最初の従業員）
@@ -517,6 +514,7 @@ func _build_ui() -> void:
 	for c in [_inn, _skill_panel, _equip_panel, _staff_skill_panel, _profile_panel, _office_panel, _rest_panel, _career_panel, _rating_panel, _era_panel, _quest_panel, _auto_panel, _journal_panel, _system_panel, _title_panel, _skin_panel, _shop_panel, _staff_hub, _spring_panel, _policy_panel, _post_panel, _ad_panel, _pet_panel, _req_panel, _book_panel, _story_panel, _open_panel, _bar, _big_ui, _event_panel]:
 		c.theme = theme
 		c.z_index = UI_Z   # 景色（湯船の客・浮かぶ金額などは z_index が上がる）より手前に
+	_staff_hub.z_index = UI_Z + 1   # 名簿は画面いっぱいなので、お知らせの帯よりも手前に
 
 	_notice_label = Label.new()
 	_notice_label.size = Vector2(INN_SIZE.x, 24)
@@ -1185,7 +1183,8 @@ func _make_candidate_card(m: Dictionary, i: int) -> Button:
 	top.add_child(face)
 	var who := Label.new()
 	var rare: bool = m.get("rare_role", "") != ""
-	who.text = "%s\n%s%s %s" % [m["name"], "◆" if rare else "", m["role"], traits.rank(traits.aptitude(m, m["role"]))]
+	who.text = "%s %s\n%s%s %s" % [m["name"], "★".repeat(traits.rarity(m)), "◆" if rare else "", m["role"], traits.rank(traits.aptitude(m, m["role"]))]
+	card.tooltip_text = "★%d・性格：%s（%s）。押すと詳しい能力" % [traits.rarity(m), m.get("trait", "ふつう"), traits.personality(m)["desc"]]
 	if m.get("lineage", "") != "":
 		card.tooltip_text = "伝説の%s。押すと詳しい能力" % m["lineage"]
 	who.add_theme_font_size_override("font_size", 13)
@@ -1210,7 +1209,7 @@ func _make_candidate_card(m: Dictionary, i: int) -> Button:
 		col.add_child(kin)
 	for name_ in traits.talent_names(m):
 		var t := Label.new()
-		t.text = "★" + name_
+		t.text = "特技：" + name_   # ★はレア度に使うので、特技は言葉で
 		t.add_theme_font_size_override("font_size", 12)
 		t.add_theme_color_override("font_color", Color(0.62, 0.3, 0.12))
 		col.add_child(t)
@@ -3065,43 +3064,12 @@ func _build_big_ui() -> void:
 	_build_staff_hub()
 
 
-## 従業員：カードを並べ、雇用所・配置・遠征へ
+## 従業員：名簿（カードの一覧と、選んだ人の詳しい能力）。雇用所・配置・遠征へも（scripts/staff_roster.gd）
 func _build_staff_hub() -> void:
-	_staff_hub = Panel.new()
-	_staff_hub.size = INN_SIZE
-	_staff_hub.add_theme_stylebox_override("panel", _panel_style(Color(0.24, 0.2, 0.17, 0.97)))
-	_staff_hub.visible = false
+	_staff_hub = preload("res://scripts/staff_roster.gd").new()
+	_staff_hub.main = self
 	add_child(_staff_hub)
-	var box := VBoxContainer.new()
-	box.position = Vector2(12, 6)
-	box.size = INN_SIZE - Vector2(24, 12)
-	box.add_theme_constant_override("separation", 4)
-	_staff_hub.add_child(box)
-	var header := HBoxContainer.new()
-	header.add_theme_constant_override("separation", 6)
-	box.add_child(header)
-	_staff_hub_title = Label.new()
-	_staff_hub_title.add_theme_font_size_override("font_size", 18)
-	_staff_hub_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	header.add_child(_staff_hub_title)
-	for pair in [["雇用所", "_office_panel", "人を雇う・雇用所を広げる"], ["配置", "_post_panel", "従業員を湯・食事・宿泊・お土産屋・見張りに置く"], ["遠征", "_quest_panel", "従業員を遠征に出す"]]:
-		var b := Button.new()
-		b.text = pair[0]
-		b.tooltip_text = pair[2]
-		var pname: String = pair[1]
-		b.pressed.connect(func(): _open_overlay(get(pname), true))
-		header.add_child(b)
-	var back := Button.new()
-	back.text = "戻る"
-	back.pressed.connect(func(): _open_overlay(_staff_hub, false))
-	header.add_child(back)
-	var scroll := ScrollContainer.new()
-	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	box.add_child(scroll)
-	_cards_box = HBoxContainer.new()
-	_cards_box.add_theme_constant_override("separation", 8)
-	scroll.add_child(_cards_box)
+	_staff_hub.build()
 
 
 ## 下のボタンを押した：同じボタンならしまう。宿は帳場のパネル、ほかはそれぞれの画面
@@ -3317,44 +3285,11 @@ func _refresh_big() -> void:
 		if p.visible:
 			panel_open = true
 	_big_ui.get_node("Step").visible = not panel_open
-	_staff_hub.position = _inn.position
-	_staff_hub_title.text = "従業員　%d / %d 人" % [GameState.staff.size(), GameState.max_staff()]
-	_refresh_cards()
-
-
-## 従業員カード（顔・名前・レベルと役割・いまの様子）。押すとその人の画面
-func _refresh_cards() -> void:
-	var sig := ""
-	for m in GameState.staff:
-		sig += "%s/%s/%d/%s/%s|" % [m["name"], m["role"], int(m["level"]), GameState.is_away(m), m.get("post", "")]
-	if sig == _cards_sig:
-		return
-	_cards_sig = sig
-	for c in _cards_box.get_children():
-		c.queue_free()
-	var card_style := _panel_style(Color(0.97, 0.94, 0.86, 1.0))
-	for i in GameState.staff.size():
-		var m: Dictionary = GameState.staff[i]
-		var b := Button.new()
-		b.custom_minimum_size = Vector2(110, INN_SIZE.y - 56)
-		b.icon = _face_texture(m)
-		b.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
-		b.expand_icon = true
-		b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		b.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
-		b.text = "%s\nLv%d %s\n%s" % [m["name"], int(m["level"]), m["role"], "遠征中" if GameState.is_away(m) else "%sで仕事中" % GameState.POSTS.get(m.get("post", ""), {"name": "宿"})["name"]]
-		b.add_theme_font_size_override("font_size", 12)
-		b.add_theme_color_override("font_color", Color(0.3, 0.2, 0.12))
-		b.add_theme_color_override("font_hover_color", Color(0.5, 0.25, 0.12))
-		for st in ["normal", "hover", "pressed", "focus"]:
-			b.add_theme_stylebox_override(st, card_style)
-		b.pressed.connect(_open_profile.bind(i))
-		_cards_box.add_child(b)
-	if GameState.staff.is_empty():
-		var l := Label.new()
-		l.text = "まだ従業員がいません。雇用所で雇いましょう"
-		l.add_theme_color_override("font_color", Color(0.3, 0.2, 0.12))
-		_cards_box.add_child(l)
+	# 名簿は景色の所いっぱいに（下の大きなボタンの段の上まで）
+	var win := Vector2(get_window().size)
+	_staff_hub.position = Vector2(12, 12)
+	_staff_hub.size = Vector2(win.x - 24, win.y - MENU_H - 36)
+	_staff_hub.refresh()
 
 
 # ---------------------------------------------------------------- 開業
@@ -3531,7 +3466,7 @@ func _opening_staff_page() -> void:
 		v.add_child(name_label)
 		var info := Label.new()
 		var tals: Array = GameState.StaffTraits.talent_names(m)
-		info.text = "%s・%s\n%s" % [m["role"], m["trait"], "★" + "・".join(tals) if not tals.is_empty() else ""]
+		info.text = "%s・%s\n%s" % [m["role"], m["trait"], "特技：" + "・".join(tals) if not tals.is_empty() else ""]
 		info.add_theme_font_size_override("font_size", 12)
 		info.modulate = Color(1, 1, 1, 0.85)
 		v.add_child(info)
