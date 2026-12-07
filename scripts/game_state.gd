@@ -7,6 +7,7 @@ signal staff_leveled(member: Dictionary)
 signal spring_found(spring: Dictionary)
 signal blend_made(def: Dictionary, first: bool)   # 湯を混ぜた（first は図鑑にはじめて載ったとき）
 signal married(a: Dictionary, b: Dictionary)
+signal raid_changed(phase: String)               # 襲撃："warn" / "wave" / "won" / "lost" / "clear"
 signal bustle_changed(on: bool)                   # 大繁盛が始まった／終わった
 signal festival_started(def: Dictionary)          # 湯の勢いが戻って復活祭が始まった
 signal reputation_up(total: int)
@@ -32,6 +33,7 @@ const Famous := preload("res://scripts/famous.gd")
 const Skins := preload("res://scripts/skins.gd")
 const Blends := preload("res://scripts/blends.gd")
 const Policies := preload("res://scripts/policies.gd")
+const Raids := preload("res://scripts/raids.gd")
 
 const SAVE_PATH := "user://save.json"
 const OFFLINE_CAP_SEC := 8 * 3600   # 留守中に進むのは最大8時間ぶん
@@ -168,6 +170,7 @@ func _process(delta: float) -> void:
 	_tick_vigor(delta)
 	_tick_bonds(delta)
 	_tick_bustle(delta)
+	_tick_raid(delta)
 	_tick_ingredients(delta)
 	_tick_expeditions()
 	_auto_tick += delta
@@ -279,12 +282,164 @@ func _new_visit(spend: float) -> void:
 		uses.erase("bath")   # 休ませている湯には入れない（その分の入浴料は入らない）
 	for f in uses:
 		var amount := spend * float(FACILITIES[f]["weight"]) / total_w
-		amount *= 1.0 + inn_effect("pay_" + f)
+		amount *= (1.0 + inn_effect("pay_" + f)) * (1.0 + post_bonus(f))
 		if f == "bath":
 			amount *= vigor
 			_use_vigor()
 		_payments.append({"left": float(FACILITIES[f]["at"]), "facility": f, "amount": amount})
 	guest_visit.emit({"uses": uses, "party": 1 if _rng.randf() < 0.7 else _rng.randi_range(2, 3)})
+
+
+# ---------------------------------------------------------------- 施設への配置
+# 従業員を湯・食事・宿泊・お土産屋・見張り・裏方のどこかに置く。置いた人の能力（施設ごとに効く能力）と
+# レベルで、その施設の支払いが上がる（見張りは動物を追い払ったご褒美。防衛でも使う）。裏方は配置の効果なし（役割の仕事だけ）。
+# 雇ったときは、役割に合った所に置かれる。遠征に出ている人は数えない。
+
+const POSTS := {
+	"bath": {"name": "湯", "stat": "体力", "desc": "入浴料"},
+	"food": {"name": "食事", "stat": "器用", "desc": "お食事"},
+	"stay": {"name": "宿泊", "stat": "愛想", "desc": "宿泊"},
+	"shop": {"name": "お土産屋", "stat": "知恵", "desc": "お土産"},
+	"guard": {"name": "見張り", "stat": "知恵", "desc": "襲撃を早く見つけて勢いを削る・動物のご褒美"},
+	"defense": {"name": "防衛", "stat": "胆力", "desc": "襲撃を迎え撃つ（攻撃と守り）"},
+	"back": {"name": "裏方", "stat": "", "desc": "役割の仕事だけ"},
+}
+const POST_PER := 0.025      # 能力50・Lv1の人1人ぶんの上乗せ
+const POST_CAP := 0.6        # 1つの施設の上乗せの上限
+# 役割の絵 → 雇ったときの配置
+const POST_BY_ART := {
+	"desk": "stay", "nakai": "stay", "okami": "stay", "shihainin": "stay", "oodanna": "stay", "zashiki": "stay",
+	"bath": "bath", "yumori": "bath", "yunokami": "bath", "niwashi": "bath",
+	"cook": "food", "itacho": "food", "houchougami": "food",
+	"banto": "shop", "pr": "shop", "bard": "shop",
+	"ninja": "guard", "onmyouji": "guard",
+	"guard": "defense", "matagi": "defense", "hunter": "defense", "ookami": "defense",
+}
+
+
+func default_post(m: Dictionary) -> String:
+	return POST_BY_ART.get(role_art(str(m.get("role", "")))[0], "back")
+
+
+## 1人がその配置で出す上乗せ
+func post_power(m: Dictionary, post: String) -> float:
+	var stat: String = POSTS.get(post, {}).get("stat", "")
+	if stat == "" or post == "defense" or is_away(m):
+		return 0.0
+	return POST_PER * (StaffTraits.stat(m, stat) / 50.0) * (1.0 + 0.05 * (int(m["level"]) - 1))
+
+
+## 施設の上乗せの合計（0.2 なら +20%）
+func post_bonus(post: String) -> float:
+	var v := 0.0
+	for m in staff:
+		if m.get("post", "") == post:
+			v += post_power(m, post)
+	return minf(v, POST_CAP)
+
+
+func set_post(index: int, post: String) -> void:
+	if index < 0 or index >= staff.size() or not POSTS.has(post):
+		return
+	staff[index]["post"] = post
+	save_game()
+	changed.emit()
+
+
+# ---------------------------------------------------------------- 襲撃と防衛（決まりは raids.gd）
+
+var raid: Dictionary = {}           # 襲撃の最中なら {enemy, phase: "warn"/"wave", wave, left, power}
+var _raid_wait: float = 0.0         # 次の襲撃までの秒数（セーブしない）
+
+
+## 防衛に配置した人の力（攻撃と守りの平均の合計）
+func defense_power() -> float:
+	var v := 0.0
+	for m in staff:
+		if m.get("post", "") == "defense" and not is_away(m):
+			var cb := combat(m)
+			v += (float(cb["attack"]) + float(cb["defense"])) / 2.0
+	return v
+
+
+## 見張りの力（知恵とレベル）。相手の勢いを削る割合
+func watch_cut() -> float:
+	var v := 0.0
+	for m in staff:
+		if m.get("post", "") == "guard" and not is_away(m):
+			v += float(StaffTraits.stat(m, "知恵")) * (1.0 + 0.05 * (int(m["level"]) - 1))
+	return minf(Raids.WATCH_CUT_MAX, v / 400.0)
+
+
+func has_watch() -> bool:
+	return staff.any(func(m): return m.get("post", "") == "guard" and not is_away(m))
+
+
+## 波の相手の強さ
+func raid_strength(wave: int) -> float:
+	var s := Raids.BASE * (1.0 + Raids.STAR_STEP * (stars() - 1)) * pow(Raids.ERA_STEP, generation - 1) * float(Raids.WAVE_MULT[wave])
+	if has_watch():
+		s *= 1.0 - watch_cut()
+	else:
+		s *= Raids.NO_WATCH_PENALTY
+	return s
+
+
+func _tick_raid(delta: float) -> void:
+	if raid.is_empty():
+		if _raid_wait <= 0.0:
+			_raid_wait = _rng.randf_range(Raids.GAP[0], Raids.GAP[1])
+		_raid_wait -= delta
+		if _raid_wait <= 0.0 and opening == "" and staff.size() >= 2:
+			start_raid()
+		return
+	raid["left"] = float(raid["left"]) - delta
+	if raid["left"] > 0.0:
+		return
+	if raid["phase"] == "warn":
+		raid["phase"] = "wave"
+		raid["wave"] = 0
+		raid["left"] = Raids.WAVE_SEC
+		raid_changed.emit("wave")
+		return
+	# 1波の勝ち負け
+	var wave: int = raid["wave"]
+	var need := raid_strength(wave)
+	var mine := defense_power() * _rng.randf_range(0.85, 1.15)
+	var name_: String = raid["enemy"]["name"]
+	if mine >= need:
+		earn(rate() * Raids.WIN_SEC * (wave + 1))
+		add_feat("chased", 2.0)
+		if wave + 1 >= Raids.WAVES:
+			earn(rate() * Raids.CLEAR_SEC)
+			jot("%sを%d波とも追い返した！" % [name_, Raids.WAVES], true)
+			if _rng.randf() < Raids.CLEAR_ITEM:
+				give_item()   # 落とし物（日誌には give_item が書く）
+			raid = {}
+			raid_changed.emit("clear")
+			return
+		raid_changed.emit("won")
+		raid["wave"] = wave + 1
+		raid["left"] = Raids.WAVE_SEC
+		raid_changed.emit("wave")
+	else:
+		var loss := minf(coins, rate() * Raids.LOSS_SEC)
+		coins -= loss
+		jot("%sの%d波目に押し切られた。売上が%d円へった" % [name_, wave + 1, int(loss)])
+		raid = {}
+		raid_changed.emit("lost")
+
+
+func start_raid() -> void:
+	var enemy := Raids.pick(era()["name"], _rng)
+	var watch := has_watch()
+	raid = {"enemy": enemy, "phase": "warn", "wave": 0, "left": Raids.WARN_SEC if watch else Raids.WARN_SEC_NONE}
+	_raid_wait = 0.0
+	if watch:
+		jot("見張りが%sを見つけた！ 防衛に人を回して迎え撃とう" % enemy["name"])
+	else:
+		jot("%sが襲ってきた！（見張りがいなかった）" % enemy["name"])
+	raid_changed.emit("warn")
 
 
 # ---------------------------------------------------------------- 大繁盛
@@ -364,6 +519,7 @@ func hire(index: int = 0) -> bool:
 	candidates.remove_at(index)
 	if _name_taken(m["name"]):
 		m["name"] = _pick_name()
+	m["post"] = default_post(m)
 	staff.append(m)
 	add_feat("hires")
 	save_game()
@@ -1180,7 +1336,7 @@ func best_nerve() -> int:
 
 ## 胆力で、動物を追い払ったご褒美が上がる（胆力 60 で +30%）
 func nerve_multiplier() -> float:
-	return (1.0 + best_nerve() / 200.0) * (1.0 + inn_effect("nerve"))
+	return (1.0 + best_nerve() / 200.0) * (1.0 + inn_effect("nerve")) * (1.0 + post_bonus("guard"))
 
 
 ## 「怪力」の人がいれば1人でクマを追い払える
@@ -1742,6 +1898,7 @@ func opening_hire(i: int) -> void:
 	var m: Dictionary = opening_choices[i]
 	if _name_taken(m["name"]):
 		m["name"] = _pick_name()
+	m["post"] = default_post(m)
 	staff.append(m)
 	add_feat("hires")
 	opening_choices = []
@@ -1810,6 +1967,8 @@ func rumor_text() -> String:
 
 ## 女将の「次にやること」。{text, sub, action, button}。action は main.gd が受け取って動く
 func next_step() -> Dictionary:
+	if not raid.is_empty() and raid["phase"] == "warn":
+		return {"text": "%sが来ます！" % raid["enemy"]["name"], "sub": "防衛に人を回しましょう（相手の強さ %d・こちら %d）" % [int(raid_strength(0)), int(defense_power())], "action": "posts", "button": "配置へ"}
 	if era_goal_met():
 		return {"text": "この代の目標を達成しました", "sub": "代を譲って、次の時代へ進めます", "action": "era", "button": "代々を見る"}
 	var target := next_spring()
@@ -2580,6 +2739,9 @@ func _load_member(m: Dictionary) -> Dictionary:
 		out["lineage"] = str(m["lineage"])
 	if m.has("heir"):
 		out["heir"] = str(m["heir"])
+	out["post"] = str(m.get("post", ""))
+	if not POSTS.has(out["post"]):
+		out["post"] = default_post(out)
 	if not Roles.is_rare(out["rare_role"]):
 		out["rare_role"] = ""
 	if Roles.get_def(out["role"]).is_empty():
