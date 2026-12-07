@@ -2,6 +2,7 @@ extends Node2D
 ## 画面の下に横長の透明ウィンドウを出し、その右側に小さな温泉宿（仮の四角）を置く。
 ## 宿の部分だけクリックでき、それ以外の透明な部分はクリックが後ろのアプリに抜ける。
 
+const Settings := preload("res://scripts/settings.gd")
 const BAR_HEIGHT := 310      # 画面下の帯の高さ（px）
 const INN_SIZE := Vector2(660, 196)
 const INN_MARGIN := 24       # 画面右端からの余白
@@ -113,6 +114,13 @@ var _quest_log: Label
 var _profile_combat: Label
 var _journal_button: Button          # 宿の日誌（留守番日誌・土産話）
 var _journal_panel: Panel
+var _system_panel: Panel             # システム（セーブ・TOPへ・最初から・設定・終了）
+var _save_label: Label
+var _title_panel: Panel              # TOP画面
+var _title_main: VBoxContainer       # TOP画面の題字（設定を開くと設定に入れ替わる）
+var _title_settings: VBoxContainer
+var _continue_button: Button
+var _setting_checks: Array = []      # 設定のチェック（TOP画面とシステム画面の両方）
 var _journal_text: RichTextLabel
 var _journal_shown := -1
 var _auto_button: Button             # オート（おまかせ）
@@ -139,10 +147,22 @@ func _ready() -> void:
 	Events.started.connect(func(_ev): _refresh(); _update_click_area())
 	Events.ended.connect(_on_event_ended)
 	Events.rewarded.connect(func(_a): _pulse_coins())
+	get_window().always_on_top = Settings.get_value("always_on_top")
 	_refresh()
+	if Settings.get_value("show_title"):
+		_show_title(true)
+	else:
+		_enter_game()
+
+
+## TOP画面から宿へ入るとき（起動時にTOP画面を出さない設定なら、すぐここ）
+func _enter_game() -> void:
+	_show_title(false)
 	_show_offline_notice()
-	if GameState.offline_away >= GameState.OFFLINE_JOURNAL_SEC:
+	if GameState.offline_away >= GameState.OFFLINE_JOURNAL_SEC and Settings.get_value("open_diary"):
 		_open_overlay(_journal_panel, true)   # 戻ってきたら留守番日誌から
+	GameState.offline_away = 0.0           # TOPへ戻って入り直したときに、もう一度開かないように
+	GameState.offline_earned = 0.0
 
 
 ## ウィンドウを、いまの画面の作業領域（タスクバーやDockを除いた範囲）の一番下に置く
@@ -269,11 +289,11 @@ func _build_ui() -> void:
 	_skill_button.pressed.connect(func(): _set_skills_open(not _skill_panel.visible))
 	header.add_child(_skill_button)
 
-	var quit_button := Button.new()
-	quit_button.text = "×"
-	quit_button.tooltip_text = "セーブして終了"
-	quit_button.pressed.connect(_on_quit_pressed)
-	header.add_child(quit_button)
+	var system_button := Button.new()
+	system_button.text = "≡"
+	system_button.tooltip_text = "システム（セーブ・TOPへ戻る・最初から・設定・終了）"
+	system_button.pressed.connect(func(): _open_overlay(_system_panel, not _system_panel.visible))
+	header.add_child(system_button)
 
 	var scroll := ScrollContainer.new()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -298,8 +318,10 @@ func _build_ui() -> void:
 	_build_quest_panel()
 	_build_auto_panel()
 	_build_journal_panel()
+	_build_system_panel()
+	_build_title_panel()
 	var theme := _make_theme()
-	for c in [_inn, _skill_panel, _equip_panel, _staff_skill_panel, _profile_panel, _office_panel, _rest_panel, _career_panel, _rating_panel, _era_panel, _quest_panel, _auto_panel, _journal_panel, _event_panel]:
+	for c in [_inn, _skill_panel, _equip_panel, _staff_skill_panel, _profile_panel, _office_panel, _rest_panel, _career_panel, _rating_panel, _era_panel, _quest_panel, _auto_panel, _journal_panel, _system_panel, _title_panel, _event_panel]:
 		c.theme = theme
 
 	_notice_label = Label.new()
@@ -1283,7 +1305,7 @@ func _set_skills_open(open: bool) -> void:
 
 ## 宿パネルの上に重ねる画面（スキル・装備・評価）を1つだけ開く。open=false で閉じる
 func _open_overlay(panel: Panel, open: bool) -> void:
-	for p in [_skill_panel, _equip_panel, _rating_panel, _staff_skill_panel, _profile_panel, _office_panel, _rest_panel, _career_panel, _era_panel, _quest_panel, _auto_panel, _journal_panel]:
+	for p in [_skill_panel, _equip_panel, _rating_panel, _staff_skill_panel, _profile_panel, _office_panel, _rest_panel, _career_panel, _era_panel, _quest_panel, _auto_panel, _journal_panel, _system_panel, _title_panel]:
 		p.visible = open and p == panel
 	_inn.visible = not open
 	_refresh()
@@ -2192,6 +2214,7 @@ func _refresh() -> void:
 	_refresh_quests()
 	_refresh_auto()
 	_refresh_journal()
+	_refresh_system()
 	_refresh_event()
 
 
@@ -2215,7 +2238,7 @@ func _refresh_drill() -> void:
 
 func _refresh_event() -> void:
 	var def := Events.current()
-	var has_event := not def.is_empty()
+	var has_event := not def.is_empty() and not _title_panel.visible
 	if _event_panel.visible != has_event:
 		_event_panel.visible = has_event
 		_update_click_area()
@@ -2392,6 +2415,228 @@ func _hide_notice() -> void:
 func _on_quit_pressed() -> void:
 	GameState.save_game()
 	get_tree().quit()
+
+
+# ---------------------------------------------------------------- システム画面とTOP画面
+
+func _build_system_panel() -> void:
+	_system_panel = Panel.new()
+	_system_panel.size = INN_SIZE
+	_system_panel.add_theme_stylebox_override("panel", _panel_style(Color(0.2, 0.18, 0.16, 0.97)))
+	_system_panel.visible = false
+	add_child(_system_panel)
+
+	var box := VBoxContainer.new()
+	box.position = Vector2(14, 8)
+	box.size = INN_SIZE - Vector2(28, 16)
+	box.add_theme_constant_override("separation", 6)
+	_system_panel.add_child(box)
+
+	var header := HBoxContainer.new()
+	box.add_child(header)
+	var title := Label.new()
+	title.text = "システム"
+	title.add_theme_font_size_override("font_size", 18)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	header.add_child(title)
+	var back := Button.new()
+	back.text = "戻る"
+	back.pressed.connect(func(): _open_overlay(_system_panel, false))
+	header.add_child(back)
+
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 8)
+	box.add_child(row)
+	var save := Button.new()
+	save.text = "セーブ"
+	save.pressed.connect(_on_save_pressed)
+	row.add_child(save)
+	var top := Button.new()
+	top.text = "TOP画面に戻る"
+	top.pressed.connect(_on_top_pressed)
+	row.add_child(top)
+	var reset := Button.new()
+	reset.text = "最初から"
+	reset.tooltip_text = "家訓・伝説・宿帳・日誌もすべて消えます（湯治の記録と設定は残ります）"
+	reset.pressed.connect(_confirm.bind(reset, _on_new_game))
+	row.add_child(reset)
+	var quit := Button.new()
+	quit.text = "ゲームを終了"
+	quit.tooltip_text = "セーブして終了"
+	quit.pressed.connect(_on_quit_pressed)
+	row.add_child(quit)
+
+	_save_label = Label.new()
+	_save_label.add_theme_font_size_override("font_size", 12)
+	_save_label.modulate = Color(1, 1, 1, 0.75)
+	box.add_child(_save_label)
+
+	_add_settings(box)
+
+
+## 設定のチェックを並べる（TOP画面とシステム画面で同じものを使う）
+func _add_settings(box: Container) -> void:
+	for key in Settings.DEFAULTS:
+		var cb := CheckBox.new()
+		cb.text = Settings.LABELS[key]
+		cb.add_theme_font_size_override("font_size", 13)
+		cb.button_pressed = Settings.get_value(key)
+		cb.set_meta("key", key)
+		cb.toggled.connect(_on_setting_toggled.bind(key))
+		box.add_child(cb)
+		_setting_checks.append(cb)
+
+
+func _on_setting_toggled(on: bool, key: String) -> void:
+	Settings.set_value(key, on)
+	if key == "always_on_top":
+		get_window().always_on_top = on
+	for cb in _setting_checks:   # もう片方の画面のチェックもそろえる
+		if cb.get_meta("key") == key:
+			cb.set_pressed_no_signal(on)
+
+
+func _refresh_system() -> void:
+	_system_panel.position = _inn.position
+	_title_panel.position = _inn.position
+	if _system_panel.visible:
+		if GameState.last_saved > 0.0:
+			var t := Time.get_datetime_dict_from_unix_time(int(GameState.last_saved) + _tz_offset_sec())
+			_save_label.text = "最後のセーブ：%d:%02d:%02d（30秒ごとに自動でセーブしています）" % [t["hour"], t["minute"], t["second"]]
+		else:
+			_save_label.text = "まだセーブしていません（30秒ごとに自動でセーブします）"
+	if _title_panel.visible:
+		_refresh_title()
+
+
+func _tz_offset_sec() -> int:
+	return int(Time.get_time_zone_from_system().get("bias", 0)) * 60
+
+
+## 消える操作は2回押しで確かめる（ダイアログを出さない）。4秒たつと元に戻る
+func _confirm(button: Button, action: Callable) -> void:
+	if button.has_meta("armed"):
+		button.remove_meta("armed")
+		button.text = button.get_meta("label")
+		action.call()
+		return
+	button.set_meta("label", button.text)
+	button.set_meta("armed", true)
+	button.text = "本当に消す？ もう一度押す"
+	get_tree().create_timer(4.0).timeout.connect(_disarm.bind(button))
+
+
+func _disarm(button: Button) -> void:
+	if button.has_meta("armed"):
+		button.remove_meta("armed")
+		button.text = button.get_meta("label")
+
+
+func _on_save_pressed() -> void:
+	GameState.save_game()
+	_show_notice("セーブしました")
+	_refresh()
+
+
+func _on_top_pressed() -> void:
+	GameState.save_game()
+	_show_title(true)
+
+
+func _on_new_game() -> void:
+	GameState.new_game()
+	_enter_game()
+	_open_overlay(_system_panel, false)
+	_show_notice("最初から始めました。まずは湯船を増やしてみましょう")
+
+
+func _build_title_panel() -> void:
+	_title_panel = Panel.new()
+	_title_panel.size = INN_SIZE
+	_title_panel.add_theme_stylebox_override("panel", _panel_style(Color(0.15, 0.17, 0.24, 0.97)))
+	_title_panel.visible = false
+	add_child(_title_panel)
+
+	var row := HBoxContainer.new()
+	row.position = Vector2(20, 12)
+	row.size = INN_SIZE - Vector2(40, 24)
+	row.add_theme_constant_override("separation", 20)
+	_title_panel.add_child(row)
+
+	_title_main = VBoxContainer.new()
+	_title_main.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_title_main.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_child(_title_main)
+	var name_label := Label.new()
+	name_label.text = ProjectSettings.get_setting("application/config/name")
+	name_label.add_theme_font_size_override("font_size", 34)
+	_title_main.add_child(name_label)
+	var sub := Label.new()
+	sub.text = "百年つづく湯の宿を、あなたの画面の下で"
+	sub.modulate = Color(1, 1, 1, 0.75)
+	_title_main.add_child(sub)
+
+	_title_settings = VBoxContainer.new()
+	_title_settings.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_title_settings.alignment = BoxContainer.ALIGNMENT_CENTER
+	_title_settings.visible = false
+	row.add_child(_title_settings)
+	var st := Label.new()
+	st.text = "設定"
+	st.add_theme_font_size_override("font_size", 18)
+	_title_settings.add_child(st)
+	_add_settings(_title_settings)
+
+	var buttons := VBoxContainer.new()
+	buttons.custom_minimum_size = Vector2(250, 0)
+	buttons.alignment = BoxContainer.ALIGNMENT_CENTER
+	buttons.add_theme_constant_override("separation", 6)
+	row.add_child(buttons)
+	_continue_button = Button.new()
+	_continue_button.pressed.connect(_enter_game)
+	buttons.add_child(_continue_button)
+	var fresh := Button.new()
+	fresh.text = "はじめから"
+	fresh.tooltip_text = "いまのデータ（家訓・伝説・宿帳も）は消えます"
+	fresh.pressed.connect(_on_title_new_game.bind(fresh))
+	buttons.add_child(fresh)
+	var settings := Button.new()
+	settings.text = "設定"
+	settings.pressed.connect(_toggle_title_settings)
+	buttons.add_child(settings)
+	var quit := Button.new()
+	quit.text = "終了"
+	quit.pressed.connect(_on_quit_pressed)
+	buttons.add_child(quit)
+
+
+func _toggle_title_settings() -> void:
+	_title_settings.visible = not _title_settings.visible
+	_title_main.visible = not _title_settings.visible
+
+
+func _on_title_new_game(button: Button) -> void:
+	if GameState.has_save():
+		_confirm(button, _on_new_game)
+	else:
+		_on_new_game()
+
+
+func _refresh_title() -> void:
+	var has := GameState.has_save()
+	_continue_button.visible = has
+	if has:
+		_continue_button.text = "続きから（%s・%s ★%d）" % [_gen_name(GameState.generation), GameState.era()["name"], GameState.stars()]
+
+
+## TOP画面を出す／しまう。出ているあいだはイベントを止める（宿のお金と時間は進む）
+func _show_title(on: bool) -> void:
+	_open_overlay(_title_panel, on)
+	Events.process_mode = Node.PROCESS_MODE_DISABLED if on else Node.PROCESS_MODE_INHERIT
+	if on:
+		_title_settings.visible = false
+		_title_main.visible = true
+	_update_click_area()
 
 
 ## 1234567 → "1,234,567"
