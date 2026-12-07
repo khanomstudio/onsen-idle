@@ -8,6 +8,8 @@ const DEFAULTS := {
 	"open_diary": true,        # 留守から戻ったら留守番日誌を開く
 	"sound": true,             # 効果音を鳴らす
 	"day_night": true,         # 時刻で景色の明るさを変える
+	"ambient": true,           # 湯の流れる音・夜の虫の声
+	"bgm": true,               # BGM（art/bgm/main.ogg があるとき）
 }
 const LABELS := {
 	"always_on_top": "いつも手前に表示する",
@@ -15,6 +17,8 @@ const LABELS := {
 	"open_diary": "留守から戻ったら留守番日誌を開く",
 	"sound": "効果音を鳴らす",
 	"day_night": "昼と夜で景色の明るさを変える",
+	"ambient": "環境音（湯の音・夜の虫の声）を流す",
+	"bgm": "BGMを流す（曲のファイルがあるとき）",
 }
 
 
