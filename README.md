@@ -61,8 +61,16 @@
 - `python3 tools/prepare_scene.py single 露天風呂.webp pool_iwa`：湯船（見た目ごとに pool_iwa / pool_hinoki / pool_ishi）
 - `python3 tools/prepare_scene.py noren 藍ののれん.webp`：藍ののれんから4色（ai・shu・wakaba・fuji）を作る
 - `python3 tools/prepare_scene.py background 背景.webp`：大きな画面の景色の形（3:1）に切る
-- まだ水彩がないもの：雇用所、採掘のやぐら、湯船の hinoki / ishi、景色を歩く人（二頭身）
+- `python3 tools/prepare_scene.py single 雇用所.webp office`：雇用所（単体の建物も single で切る）
+- まだ水彩がないもの：採掘のやぐら、湯船の hinoki / ishi、客・襲撃の相手・動物
 - 景色の中の大きさは `scripts/inn_scene.gd` の `WC_WIDTH`、のれんを掛ける位置は `NOREN_AT`
+
+## 水彩の二頭身（景色を歩く従業員）
+
+`art/chibi_wc/<名前>.png`（名前は `NAME_ART`）があると、景色を歩く従業員がドット絵の代わりにその絵になる（背の高さ `CHIBI_H`、歩くときはぴょこぴょこ跳ねる）。ドット絵の装備は重ねない。
+- `python3 tools/prepare_chibi.py 元の絵.webp yuzu --check`：白い紙と、まわりのにじみ・飛び散りを消して高さ256pxで書き出す（`--check` で暗い地に置いた確認用の絵を /tmp に出す）
+- 体から離れた飛び散りは消えるが、体にくっついたうすいにじみは少し残る。にじみのない絵ほどきれいに切れる
+- 二世など NAME_ART にない名前の人は、今までどおりドット絵
 
 ## 水彩の立ち絵
 
