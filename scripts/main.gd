@@ -270,6 +270,13 @@ func _build_ui() -> void:
 	_build_big_bg()
 	_scene = preload("res://scripts/inn_scene.gd").new()
 	add_child(_scene)
+	# 昼と夜：パソコンの時刻で景色の色を少しずつ変える（30秒ごと）
+	var light_timer := Timer.new()
+	light_timer.wait_time = 30.0
+	light_timer.autostart = true
+	light_timer.timeout.connect(_apply_daylight)
+	add_child(light_timer)
+	_apply_daylight.call_deferred()
 	_scene.clicked.connect(_on_scene_clicked)
 	_build_bar()
 
@@ -3283,6 +3290,42 @@ func _refresh_ads() -> void:
 		b.disabled = not GameState.can_advertise(i)
 
 
+# ---------------------------------------------------------------- 昼と夜
+
+## 時刻（0〜24）→ 景色にかける色。あいだは線でつなぐ
+const DAYLIGHT := [
+	[0.0, Color(0.58, 0.62, 0.84)],    # 夜
+	[4.5, Color(0.58, 0.62, 0.84)],
+	[6.0, Color(1.0, 0.86, 0.8)],      # 朝焼け
+	[8.0, Color(1, 1, 1)],             # 昼
+	[16.0, Color(1, 1, 1)],
+	[17.5, Color(1.0, 0.84, 0.68)],    # 夕焼け
+	[19.0, Color(0.74, 0.7, 0.88)],    # 夕暮れ
+	[20.5, Color(0.58, 0.62, 0.84)],
+	[24.0, Color(0.58, 0.62, 0.84)],
+]
+
+
+static func daylight_at(hour: float) -> Color:
+	for i in DAYLIGHT.size() - 1:
+		var a: Array = DAYLIGHT[i]
+		var b: Array = DAYLIGHT[i + 1]
+		if hour >= float(a[0]) and hour <= float(b[0]):
+			var t := (hour - float(a[0])) / maxf(0.001, float(b[0]) - float(a[0]))
+			return (a[1] as Color).lerp(b[1], t)
+	return Color(1, 1, 1)
+
+
+func _apply_daylight() -> void:
+	var c := Color(1, 1, 1)
+	if Settings.get_value("day_night"):
+		var t := Time.get_time_dict_from_system()
+		c = daylight_at(float(t["hour"]) + float(t["minute"]) / 60.0)
+	_scene.modulate = c
+	if _big_bg:
+		_big_bg.modulate = c
+
+
 # ---------------------------------------------------------------- 女将の日記
 
 const KANJI_NUM := ["一", "二", "三", "四", "五", "六", "七"]
@@ -4181,6 +4224,8 @@ func _on_bustle_changed(on: bool) -> void:
 
 func _on_setting_toggled(on: bool, key: String) -> void:
 	Settings.set_value(key, on)
+	if key == "day_night":
+		_apply_daylight()
 	if key == "sound":
 		Sfx.set_enabled(on)
 	if key == "always_on_top":
