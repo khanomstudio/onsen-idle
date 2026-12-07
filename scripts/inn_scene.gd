@@ -16,6 +16,12 @@ const STEAMS := 3
 const MAX_STAFF_SHOWN := 6
 const MAX_GUESTS := 10         # 一度に景色に出る客の上限（湯船の数で増える）
 const ART := "res://art/placeholder/"
+# 水彩の景色（tools/prepare_scene.py で作る）。あれば仮のドット絵の代わりに使う。
+# 幅は景色の中での大きさ（拡大後のpx）。高さは絵の縦横比のまま
+const WC := "res://art/scene_wc/"
+const WC_WIDTH := {"inn": 160.0, "shop": 100.0, "pool": 210.0}
+const NOREN_AT := Vector2(0.63, 0.655)   # 水彩の宿で、のれんを掛ける位置（宿の絵の幅・高さに対する割合、のれんの上の真ん中）
+const NOREN_WIDTH := 0.15               # のれんの幅（宿の絵の幅に対する割合）
 const PERSON_FRAMES := 3      # 従業員の絵のコマ：0 = 正面、1・2 = 横向きで歩く
 const GUEST_FRAMES := 4       # 客の絵のコマ：従業員と同じ3つ ＋ 3 = 湯につかる（肩から上）
 const SOAK_FRAME := 3
@@ -31,6 +37,7 @@ var _inn: Sprite2D
 var _office: Sprite2D
 var _shop: Sprite2D
 var _pool: Sprite2D
+var _noren: Sprite2D          # 水彩の宿の入口に掛けるのれん（ドット絵の宿では隠す）
 var _steams: Array[Sprite2D] = []
 var _staff_sprites: Array[Sprite2D] = []
 var _guests: Array[Sprite2D] = []
@@ -60,6 +67,11 @@ func _ready() -> void:
 	add_child(_drill)
 	_pool = _sprite("pool_" + GameState.skin("bath"))
 	add_child(_pool)
+	_noren = Sprite2D.new()
+	_noren.centered = false
+	_noren.visible = false
+	add_child(_noren)
+	_sync_skins()
 	_hover = Label.new()
 	_hover.add_theme_font_size_override("font_size", 13)
 	_hover.add_theme_color_override("font_outline_color", Color(0.2, 0.12, 0.08))
@@ -90,10 +102,14 @@ func place(bottom_right: Vector2) -> void:
 	_left = bottom_right.x - WIDTH
 	for pair in [[_office, OFFICE_X], [_inn, INN_X], [_shop, SHOP_X], [_pool, POOL_X]]:
 		var sp: Sprite2D = pair[0]
-		sp.position = Vector2(_left + float(pair[1]), _ground - sp.texture.get_height() * SCALE)
+		sp.position = Vector2(_left + float(pair[1]), _ground - _size(sp).y)
 	_drill.position = Vector2(_left + WIDTH - 16 * SCALE, _ground - _drill.texture.get_height() * SCALE - 12)
+	_place_noren()
 	for i in _steams.size():
-		_steams[i].position = _pool.position + Vector2(30 + i * 75, -30)
+		if _is_wc(_pool):
+			_steams[i].position = _pool.position + Vector2(_size(_pool).x * (0.2 + 0.22 * i), _size(_pool).y * 0.15 - 30)
+		else:
+			_steams[i].position = _pool.position + Vector2(30 + i * 75, -30)
 	_sync()
 	_sync_tamed()
 	_sync_event()
@@ -127,9 +143,11 @@ func _process(delta: float) -> void:
 func outline_points() -> PackedVector2Array:
 	var bottom := _ground + 8
 	var inn_x0 := _left + INN_X
-	var inn_x1 := inn_x0 + _inn.texture.get_width() * SCALE
-	var inn_h := _inn.texture.get_height() * SCALE + 4
+	var inn_x1 := inn_x0 + _size(_inn).x
+	var inn_h := _size(_inn).y + 4
 	var strip := 104.0                                  # 人・建物・湯気・浮かぶ文字が収まる高さ
+	for sp in [_office, _shop, _pool]:                 # 水彩の建物や湯船が高いときは、そのぶん上げる
+		strip = maxf(strip, _size(sp).y + 30.0)
 	var right := _left + WIDTH
 	return PackedVector2Array([
 		Vector2(_left, bottom),
@@ -188,8 +206,54 @@ func _update_hover() -> void:
 
 ## 絵が描かれている四角（拡大後、ウィンドウ内の座標）
 func _rect(sp: Sprite2D) -> Rect2:
-	var size := Vector2(sp.texture.get_width() / float(sp.hframes), sp.texture.get_height()) * SCALE
-	return Rect2(sp.position + sp.offset * SCALE, size)
+	return Rect2(sp.position + sp.offset * sp.scale, _size(sp))
+
+
+## 絵の大きさ（拡大後）。ドット絵は SCALE 倍、水彩は WC_WIDTH に合わせた倍率
+func _size(sp: Sprite2D) -> Vector2:
+	return Vector2(sp.texture.get_width() / float(sp.hframes), sp.texture.get_height()) * sp.scale
+
+
+func _is_wc(sp: Sprite2D) -> bool:
+	return sp.texture.resource_path.begins_with(WC)
+
+
+## 水彩の絵があればそれを、なければドット絵を使う
+func _set_tex(sp: Sprite2D, wc_name: String, wc_width: float, pixel_name: String) -> void:
+	var wc_path := WC + wc_name + ".png"
+	var path := wc_path if ResourceLoader.exists(wc_path) else ART + pixel_name + ".png"
+	if sp.texture == null or sp.texture.resource_path != path:
+		sp.texture = load(path)
+	var s := wc_width / float(sp.texture.get_width()) if path == wc_path else SCALE
+	sp.scale = Vector2(s, s)
+
+
+func _place_noren() -> void:
+	if not _noren.visible:
+		return
+	var size := _size(_inn)
+	var s := size.x * NOREN_WIDTH / float(_noren.texture.get_width())
+	_noren.scale = Vector2(s, s)
+	_noren.position = _inn.position + Vector2(size.x * NOREN_AT.x - _noren.texture.get_width() * s / 2.0, size.y * NOREN_AT.y)
+
+
+## 湯につかる人・サルの頭の上の y（h はその絵の高さ）
+func _water_y(h: float) -> float:
+	if _is_wc(_pool):
+		return _pool.position.y + _size(_pool).y * 0.58 - h * 0.55
+	return _pool.position.y - 5 * SCALE   # ドット絵：湯船の後ろに沈んで、肩から上が出る
+
+
+## 湯につかるサルの y
+func _monkey_y(h: float) -> float:
+	return _water_y(h) if _is_wc(_pool) else _pool.position.y - h + 15
+
+
+## 湯につかる横位置（t は 0〜1）
+func _water_x(t: float) -> float:
+	if _is_wc(_pool):
+		return _pool.position.x + _size(_pool).x * lerpf(0.18, 0.72, t)
+	return _pool.position.x + lerpf(6.0, _size(_pool).x - 36.0, t)
 
 
 # ---------------------------------------------------------------- 同期
@@ -203,12 +267,19 @@ func _sync() -> void:
 
 ## のれんと湯船の見た目（お土産屋で選ぶ）
 func _sync_skins() -> void:
-	var inn_tex := ART + "inn_" + GameState.skin("noren") + ".png"
-	if _inn.texture.resource_path != inn_tex:
-		_inn.texture = load(inn_tex)
-	var pool_tex := ART + "pool_" + GameState.skin("bath") + ".png"
-	if _pool.texture.resource_path != pool_tex:
-		_pool.texture = load(pool_tex)
+	var noren := GameState.skin("noren")
+	var before := _size(_inn)
+	_set_tex(_inn, "inn", WC_WIDTH["inn"], "inn_" + noren)
+	_set_tex(_shop, "shop", WC_WIDTH["shop"], "shop")
+	_set_tex(_pool, "pool_" + GameState.skin("bath"), WC_WIDTH["pool"], "pool_" + GameState.skin("bath"))
+	# 水彩の宿には、のれんを別の絵として掛ける（ドット絵の宿は、のれんが描きこんである）
+	var noren_path := WC + "noren_" + noren + ".png"
+	_noren.visible = _is_wc(_inn) and ResourceLoader.exists(noren_path)
+	if _noren.visible and (_noren.texture == null or _noren.texture.resource_path != noren_path):
+		_noren.texture = load(noren_path)
+	if _size(_inn) != before and _ground > 0.0:
+		place(Vector2(_left + WIDTH, _ground))   # 絵が替わって大きさが変わったら並べ直す
+	_place_noren()
 
 
 ## 景色を歩く客の絵：宿の浴衣（お土産屋で選ぶ）で、髪の色ちがい。たまにおじいさん
@@ -301,7 +372,7 @@ func _sync_event() -> void:
 	_pop_in(_event_animal)
 	var h := _event_animal.texture.get_height() * SCALE
 	if id == "monkey":
-		_event_animal.position = _pool.position + Vector2(40, -h + 15)   # 湯につかるサル
+		_event_animal.position = Vector2(_water_x(0.1), _monkey_y(h))   # 湯につかるサル
 	else:
 		_event_animal.position = Vector2(_area_x(0.6), _ground - h)
 	add_child(_event_animal)
@@ -313,7 +384,7 @@ func _sync_tamed() -> void:
 			var sp := _sprite(id)
 			var h := sp.texture.get_height() * SCALE
 			if id == "monkey":
-				sp.position = _pool.position + Vector2(190, -h + 15)
+				sp.position = Vector2(_water_x(0.95), _monkey_y(h))
 			else:
 				sp.position = Vector2(_left + 4 + 40 * _tamed.size(), _ground - h)
 			add_child(sp)
@@ -363,7 +434,7 @@ func _on_facility_paid(facility: String, amount: float) -> void:
 	var at := _inn.position + Vector2(_rng.randf_range(20, 110), -16)
 	match facility:
 		"bath":
-			at = _pool.position + Vector2(_rng.randf_range(20, 180), -44)
+			at = Vector2(_water_x(_rng.randf()), _pool.position.y - 44)
 		"shop":
 			at = _shop.position + Vector2(10, -16)
 	_float_text("+%s円 %s" % [_short(total), GameState.FACILITIES[facility]["name"]], at, Color(1.0, 0.86, 0.35), 13)
@@ -375,7 +446,7 @@ func _spawn_guest(tex := "", delay := 0.0, soak := false, shop := false) -> void
 		tex = _guest_tex()
 	var sp := _sprite(tex, GUEST_FRAMES)
 	sp.visible = delay <= 0.0
-	var door := _inn.position.x + 28 * SCALE - 15
+	var door := _inn.position.x + _size(_inn).x * (NOREN_AT.x if _is_wc(_inn) else 0.5) - 15
 	var y := _ground - sp.texture.get_height() * SCALE
 	sp.position = Vector2(door + _rng.randf_range(-6, 6), y)
 	add_child(sp)
@@ -387,10 +458,10 @@ func _spawn_guest(tex := "", delay := 0.0, soak := false, shop := false) -> void
 		tw.tween_callback(func(): sp.visible = true)
 	if soak or _rng.randf() < 0.5:
 		# 湯船につかる：湯船の後ろに沈んで、肩から上だけ見える
-		var spot := _pool.position.x + _rng.randf_range(6.0, _pool.texture.get_width() * SCALE - 36.0)
+		var spot := _water_x(_rng.randf())
 		_walk(tw, sp, sp.position.x, spot, speed)
-		tw.tween_callback(func(): sp.z_index = -1; _pose(sp, SOAK_FRAME))
-		tw.tween_property(sp, "position:y", _pool.position.y - 5 * SCALE, 0.4).set_ease(Tween.EASE_OUT)
+		tw.tween_callback(func(): sp.z_index = 1 if _is_wc(_pool) else -1; _pose(sp, SOAK_FRAME))   # 水彩の湯船は湯の面ごと描いてあるので、その手前に
+		tw.tween_property(sp, "position:y", _water_y(_size(sp).y), 0.4).set_ease(Tween.EASE_OUT)
 		tw.tween_callback(func(): _say(sp, GUEST_LINES[_rng.randi_range(0, GUEST_LINES.size() - 1)]))
 		tw.tween_interval(_rng.randf_range(5.0, 10.0))
 		tw.tween_property(sp, "position:y", y, 0.4).set_ease(Tween.EASE_IN)
