@@ -203,11 +203,11 @@ func _refresh() -> void:
 
 func _refresh_event() -> void:
 	var def := Events.current()
-	var show := not def.is_empty()
-	if _event_panel.visible != show:
-		_event_panel.visible = show
+	var has_event := not def.is_empty()
+	if _event_panel.visible != has_event:
+		_event_panel.visible = has_event
 		_update_click_area()
-	if not show:
+	if not has_event:
 		return
 	var left := int(ceil(float(Events.active["remaining"])))
 	var kind: String = def["kind"]
