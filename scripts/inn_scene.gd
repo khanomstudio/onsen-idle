@@ -37,10 +37,10 @@ var _guests: Array[Sprite2D] = []
 var _event_animal: Sprite2D
 var _drill: Sprite2D
 var _tamed: Dictionary = {}   # 動物id → Sprite2D
-var _guest_timer := 3.0
+var _paid_wait: Dictionary = {}     # 施設 → 次に「+○円」を出せるまでの秒数（たくさん出すぎないように）
+var _paid_sum: Dictionary = {}      # 施設 → まだ出していない支払いの合計
+const PAID_EVERY := 0.8
 var _steam_timer := 0.0
-var _coin_timer := 0.0
-const COIN_EVERY := 2.5       # 湯船の上に「+○円」を出す間隔（秒）
 var _rng := RandomNumberGenerator.new()
 var _hover: Label             # マウスを乗せた建物・客の名前
 const HOVER_NAMES := {"office": "雇用所", "inn": "帳場を開く", "shop": "お土産屋（見た目）", "pool": "露天風呂（評価）"}
@@ -73,6 +73,8 @@ func _ready() -> void:
 		add_child(steam)
 		_steams.append(steam)
 	GameState.changed.connect(_sync)
+	GameState.guest_visit.connect(_on_guest_visit)
+	GameState.facility_paid.connect(_on_facility_paid)
 	Events.started.connect(func(_ev): _sync_event())
 	Events.ended.connect(func(_ev, _r): _sync_event(); _sync_tamed())
 	Events.rewarded.connect(_on_rewarded)
@@ -105,23 +107,8 @@ func _process(delta: float) -> void:
 		for s in _steams:
 			s.frame = (s.frame + 1) % 3
 
-	# 湯船の上に、稼いだお金をふわっと出す
-	_coin_timer += delta
-	if _coin_timer >= COIN_EVERY:
-		_coin_timer = 0.0
-		_float_text("+%s円" % _short(GameState.rate() * COIN_EVERY), _pool.position + Vector2(_rng.randf_range(20, 180), -44), Color(1.0, 0.86, 0.35), 14)
-
-	# 客をどんどん入口から送り出す（湯船が多いほど、宿の★が高いほどにぎやか）
-	_guest_timer -= delta
-	if _guest_timer <= 0.0:
-		_guest_timer = _rng.randf_range(1.5, 4.0) / (1.0 + 0.15 * (GameState.stars() - 1))
-		if _guests.size() < _max_guests():
-			if _rng.randf() < 0.3:   # 2〜3人連れ
-				var tex := _guest_tex()
-				for i in _rng.randi_range(2, 3):
-					_spawn_guest(tex if i == 0 else "", 0.5 * i)
-			else:
-				_spawn_guest()
+	for f in _paid_wait.keys():
+		_paid_wait[f] = float(_paid_wait[f]) - delta
 
 	# 事件中の動物はぴょこぴょこ動かす
 	if _drill.visible and GameState.drilling:
@@ -350,8 +337,36 @@ func _wander(sp: Sprite2D) -> void:
 	tw.tween_callback(func(): _wander(sp))
 
 
-## 入口から出てくる客。湯船につかる客と、ぶらぶら歩いて景色を眺める客がいる
-func _spawn_guest(tex := "", delay := 0.0) -> void:
+## 客が来た（GameState が決める）。1組を景色に出す。多すぎるときは絵だけ省く（支払いは同じ）
+func _on_guest_visit(visit: Dictionary) -> void:
+	if _guests.size() >= _max_guests():
+		return
+	var shop: bool = visit["uses"].has("shop")
+	var tex := _guest_tex()
+	_spawn_guest(tex, 0.0, true, shop)
+	for i in range(1, int(visit.get("party", 1))):   # 連れ（いっしょに歩くだけ）
+		_spawn_guest("", 0.5 * i)
+
+
+## 客が施設を使って払った：その建物の上に「+○円 入浴料」
+func _on_facility_paid(facility: String, amount: float) -> void:
+	_paid_sum[facility] = float(_paid_sum.get(facility, 0.0)) + amount
+	if float(_paid_wait.get(facility, 0.0)) > 0.0:
+		return
+	_paid_wait[facility] = PAID_EVERY
+	var total: float = _paid_sum[facility]
+	_paid_sum[facility] = 0.0
+	var at := _inn.position + Vector2(_rng.randf_range(20, 110), -16)
+	match facility:
+		"bath":
+			at = _pool.position + Vector2(_rng.randf_range(20, 180), -44)
+		"shop":
+			at = _shop.position + Vector2(10, -16)
+	_float_text("+%s円 %s" % [_short(total), GameState.FACILITIES[facility]["name"]], at, Color(1.0, 0.86, 0.35), 13)
+
+
+## 入口から出てくる客。湯につかる客（soak）と、ぶらぶら歩いて景色を眺める客がいる。shop ならお土産屋に寄って帰る
+func _spawn_guest(tex := "", delay := 0.0, soak := false, shop := false) -> void:
 	if tex == "":
 		tex = _guest_tex()
 	var sp := _sprite(tex, GUEST_FRAMES)
@@ -366,7 +381,7 @@ func _spawn_guest(tex := "", delay := 0.0) -> void:
 	if delay > 0.0:
 		tw.tween_interval(delay)
 		tw.tween_callback(func(): sp.visible = true)
-	if _rng.randf() < 0.65:
+	if soak or _rng.randf() < 0.5:
 		# 湯船につかる：湯船の後ろに沈んで、肩から上だけ見える
 		var spot := _pool.position.x + _rng.randf_range(6.0, _pool.texture.get_width() * SCALE - 36.0)
 		_walk(tw, sp, sp.position.x, spot, speed)
@@ -376,7 +391,13 @@ func _spawn_guest(tex := "", delay := 0.0) -> void:
 		tw.tween_interval(_rng.randf_range(5.0, 10.0))
 		tw.tween_property(sp, "position:y", y, 0.4).set_ease(Tween.EASE_IN)
 		tw.tween_callback(func(): sp.z_index = 0; _pose(sp, 0))
-		_walk(tw, sp, spot, door, speed)
+		if shop:
+			var shop_x := _shop.position.x + 30
+			_walk(tw, sp, spot, shop_x, speed)
+			tw.tween_interval(_rng.randf_range(1.0, 2.0))
+			_walk(tw, sp, shop_x, door, speed)
+		else:
+			_walk(tw, sp, spot, door, speed)
 	else:
 		# ぶらぶら：2か所くらい寄り道して、立ち止まって眺める
 		var x := sp.position.x

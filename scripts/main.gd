@@ -2230,7 +2230,7 @@ func _update_click_area() -> void:
 
 func _refresh() -> void:
 	_coin_label.text = "%s 円" % _format(GameState.coins)
-	_rate_label.text = "毎秒 %.1f 円　・　湯船 %d" % [GameState.rate(), GameState.baths]
+	_rate_label.text = "1分で約 %s 円　・　湯船 %d" % [_format(GameState.rate() * 60.0), GameState.baths]
 	var best := GameState.best_spring_name()
 	if best != "":
 		_rate_label.text += "　・　%s" % best
@@ -2538,7 +2538,7 @@ func _refresh_bar() -> void:
 	if not _bar.visible:
 		return
 	_bar_coins.text = "♨ %s 円" % _format(GameState.coins)
-	var info := "毎秒 %s円・★%d・%s" % [_format(GameState.rate()), GameState.stars(), "オート" if GameState.auto_mode else "手動"]
+	var info := "1分で約%s円・★%d・%s" % [_format(GameState.rate() * 60.0), GameState.stars(), "オート" if GameState.auto_mode else "手動"]
 	var rumor := GameState.rumor_text()
 	if rumor != "":
 		info += "・噂「%s」" % rumor
