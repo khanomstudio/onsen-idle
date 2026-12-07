@@ -249,6 +249,7 @@ func _ready() -> void:
 	GameState.book_milestone.connect(func(lv): _show_notice("宿の図鑑が%d件に！ 収入がずっと +%d%%" % [lv * GameState.BOOK_STEP, int(round(GameState.BOOK_BONUS * 100.0 * lv))]))
 	GameState.stray_arrived.connect(func(id): _show_notice("%s。ペットの画面で迎えられます" % GameState.Pets.STRAY_LINES.get(id, "迷い子が来た")))
 	GameState.raid_changed.connect(_on_raid_changed)
+	GameState.bout_ended.connect(func(won, up): _show_notice(("湯比べに勝った！ 番付が%sに上がった" % GameState.Banzuke.RANKS[GameState.banzuke_rank] if up else "湯比べに勝った！ %sの座を守った" % GameState.Banzuke.RANKS[GameState.banzuke_rank]) if won else "湯比べは「%s」の勝ち。次の湯比べがはじまる（何も減りません）" % GameState.Banzuke.rival(GameState.era()["name"])))
 	GameState.shard_found.connect(func(def): _show_notice("幻の湯のかけら「%s」を見つけた！（%d/%d）収入がずっと +%d%%" % [def["name"], GameState.shards.size(), GameState.Maboroshi.SHARDS.size(), int(round(GameState.Maboroshi.SHARD_BONUS * 100.0))]))
 	GameState.maboroshi_revived.connect(func(): _show_notice("幻の湯がよみがえった！ 復活祭のはじまり。収入がずっと ×%.1f" % GameState.Maboroshi.REVIVED_MULT))
 	GameState.festival_started.connect(func(def): _show_notice("湯の勢いが戻った！ 復活祭「%s」：%s" % [def["name"], def["desc"]]))
@@ -2976,7 +2977,7 @@ func _build_big_ui() -> void:
 	g_box.name = "Box"
 	g_box.add_theme_constant_override("separation", 2)
 	goals.add_child(g_box)
-	var tier_colors := [Color(0.75, 0.38, 0.22), Color(0.3, 0.45, 0.62), Color(0.45, 0.32, 0.55), Color(0.62, 0.5, 0.18)]
+	var tier_colors := [Color(0.75, 0.38, 0.22), Color(0.3, 0.45, 0.62), Color(0.45, 0.32, 0.55), Color(0.62, 0.5, 0.18), Color(0.3, 0.5, 0.35)]
 	for i in tier_colors.size():
 		var btn := Button.new()
 		btn.flat = true
