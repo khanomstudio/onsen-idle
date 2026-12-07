@@ -13,6 +13,8 @@ signal career_up(member: Dictionary, role: String, rank: String)
 signal succeeded(generation: int, rule: Dictionary)
 signal quest_done(result: Dictionary)
 signal journal_added(entry: Dictionary)
+signal guest_visit(visit: Dictionary)           # 客が来た {uses: [施設の id], party: 人数}（景色の演出用）
+signal facility_paid(facility: String, amount: float)   # 客が施設を使って払った（景色の演出用）
 
 const Skills := preload("res://scripts/skills.gd")
 const Items := preload("res://scripts/items.gd")
@@ -133,7 +135,7 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
-	earn(rate() * delta)
+	_tick_visits(delta)
 	var rep := reputation_total()
 	if rep > _last_rep:
 		_last_rep = rep
@@ -189,6 +191,68 @@ func role_sum(key: String) -> float:
 		if v != 0.0:
 			total += v * work_level(m)
 	return total
+
+
+# ---------------------------------------------------------------- 客と施設の利用
+# お金は時間で増えるのではなく、客が施設を使ったときに入る。
+# 客は VISIT_GAP 秒くらいごとに来て、湯（入浴料）→ 食事 → 宿泊 → お土産 の順に使い、そのたびに払う。
+# 1組の支払いの合計は「収入の目安（rate）× 客が来る間隔」なので、平均すると rate() 円／秒になる。
+# 留守中は、来た客の支払いをまとめて計算する（offline_earned）。
+
+const FACILITIES := {
+	"bath": {"name": "入浴料", "weight": 5.0, "at": 4.5},
+	"food": {"name": "お食事", "weight": 3.0, "at": 8.0},
+	"stay": {"name": "宿泊", "weight": 2.0, "at": 11.0},
+	"shop": {"name": "お土産", "weight": 1.0, "at": 15.0},
+}
+var _visit_timer := 2.0
+var _payments: Array = []   # これから払われる [{left: 秒, facility, amount}]
+
+
+## 客が来る間隔（秒）。宿の★が高いほどよく来る
+func visit_gap() -> float:
+	return clampf(4.0 / (1.0 + 0.15 * (stars() - 1)), 1.2, 4.0)
+
+
+## いま客が使える施設（湯といつでもあるお土産屋のほか、台所や改装があれば食事・宿泊）
+func open_facilities() -> Array:
+	var out := ["bath"]
+	if kitchen_level > 0 or role_sum("cook") > 0.0:
+		out.append("food")
+	if inn_level > 0:
+		out.append("stay")
+	out.append("shop")
+	return out
+
+
+func _tick_visits(delta: float) -> void:
+	_visit_timer -= delta
+	while _visit_timer <= 0.0:
+		var gap := visit_gap()
+		_visit_timer += gap * _rng.randf_range(0.6, 1.4)
+		_new_visit(rate() * gap)
+	var i := 0
+	while i < _payments.size():
+		var p: Dictionary = _payments[i]
+		p["left"] = float(p["left"]) - delta
+		if p["left"] <= 0.0:
+			earn(float(p["amount"]))
+			facility_paid.emit(p["facility"], float(p["amount"]))
+			_payments.remove_at(i)
+		else:
+			i += 1
+
+
+## 1組の客：使う施設を決めて、それぞれの支払いを予約する
+func _new_visit(spend: float) -> void:
+	var uses := open_facilities()
+	var total_w := 0.0
+	for f in uses:
+		total_w += float(FACILITIES[f]["weight"])
+	spend *= _rng.randf_range(0.7, 1.3)
+	for f in uses:
+		_payments.append({"left": float(FACILITIES[f]["at"]), "facility": f, "amount": spend * float(FACILITIES[f]["weight"]) / total_w})
+	guest_visit.emit({"uses": uses, "party": 1 if _rng.randf() < 0.7 else _rng.randi_range(2, 3)})
 
 
 # ---------------------------------------------------------------- 湯船
@@ -1081,6 +1145,7 @@ func _reset_generation() -> void:
 	feats = {}
 	_rule_choices = []
 	gen_famous = []
+	_payments = []
 	Events.tame = {}
 	_refill_candidates()
 	# 新しい代の最初は、伝説の子や孫が必ず1人来る
