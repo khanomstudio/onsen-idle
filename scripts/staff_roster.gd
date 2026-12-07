@@ -355,6 +355,28 @@ func _fill_detail(i: int) -> void:
 	var k := _label("技：%s　　%s" % ["、".join(learned) if not learned.is_empty() else "まだ覚えていない", place], 12)
 	k.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	sk.add_child(k)
+	# おすすめの配置先：効く能力がいちばん高い施設と、その次。いまと違えば、押してそこへ置ける
+	var rec: Array = GameState.recommended_posts(m)
+	var rec_row := HBoxContainer.new()
+	rec_row.add_theme_constant_override("separation", 6)
+	_detail.add_child(rec_row)
+	var best: String = rec[0][0]
+	var parts := []
+	for n in mini(2, rec.size()):
+		var p: String = rec[n][0]
+		var st: String = GameState.POSTS[p]["stat"]
+		parts.append("%s%s（%s%s）" % ["◎" if n == 0 else "○", GameState.POSTS[p]["name"], st, StaffTraits.rank(rec[n][1])])
+	var rl := _label("おすすめ配置：" + "　".join(parts), 13, Color(0.55, 0.25, 0.1))
+	rl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rec_row.add_child(rl)
+	if m.get("post", "") != best:
+		var put := Button.new()
+		put.text = "%sに置く" % GameState.POSTS[best]["name"]
+		put.add_theme_font_size_override("font_size", 12)
+		put.pressed.connect(func(): GameState.set_post(i, best))
+		rec_row.add_child(put)
+	else:
+		rec_row.add_child(_label("いまここ", 12, Color(0.3, 0.55, 0.3)))
 	var more := Button.new()
 	more.text = "役割・装備・技を見る"
 	more.pressed.connect(func(): main._open_profile(i))

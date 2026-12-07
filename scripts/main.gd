@@ -1189,7 +1189,7 @@ func _make_candidate_card(m: Dictionary, i: int) -> Button:
 	var who := Label.new()
 	var rare: bool = m.get("rare_role", "") != ""
 	who.text = "%s %s\n%s%s %s" % [m["name"], "★".repeat(traits.rarity(m)), "◆" if rare else "", m["role"], traits.rank(traits.aptitude(m, m["role"]))]
-	card.tooltip_text = "★%d・性格：%s（%s）。押すと詳しい能力" % [traits.rarity(m), m.get("trait", "ふつう"), traits.personality(m)["desc"]]
+	card.tooltip_text = "★%d・性格：%s（%s）・おすすめ配置：%s。押すと詳しい能力" % [traits.rarity(m), m.get("trait", "ふつう"), traits.personality(m)["desc"], GameState.POSTS[GameState.recommended_posts(m)[0][0]]["name"]]
 	if m.get("lineage", "") != "":
 		card.tooltip_text = "伝説の%s。押すと詳しい能力" % m["lineage"]
 	who.add_theme_font_size_override("font_size", 13)
@@ -4388,7 +4388,8 @@ func _refresh_posts() -> void:
 	for i in others:
 		var m: Dictionary = GameState.staff[i]
 		var now: String = GameState.POSTS.get(m.get("post", ""), {"name": "宿"})["name"]
-		_post_member_row(_post_others, i, "ここへ", _post_sel, "・いま%s%s" % [now, "・遠征中" if GameState.is_away(m) else ""])
+		var rec := "◎" if _post_sel != "back" and GameState.recommended_posts(m)[0][0] == _post_sel else ""   # ここがおすすめの人
+		_post_member_row(_post_others, i, "ここへ", _post_sel, "・いま%s%s%s" % [now, "・遠征中" if GameState.is_away(m) else "", "・◎おすすめ" if rec != "" else ""])
 
 
 # ---------------------------------------------------------------- 宿の方針と名物料理
