@@ -185,10 +185,11 @@ func _sync_staff() -> void:
 		_wander(sp)
 
 
-## 装備が変わった従業員の絵を付け替える
+## 装備が変わった従業員の絵を付け替える（遠征に出ている人は見えなくする）
 func _sync_equipment() -> void:
 	for i in _staff_sprites.size():
 		var sp := _staff_sprites[i]
+		sp.visible = not GameState.is_away(GameState.staff[i])
 		var item: String = GameState.staff[i].get("item", "")
 		if sp.get_meta("item", "") == item:
 			continue

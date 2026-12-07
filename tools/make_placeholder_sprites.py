@@ -412,6 +412,10 @@ EQUIP_PIXELS = {
     "apron": {"w": [(x, y) for x in range(3, 7) for y in range(10, 14)], "G": [(3, 10), (6, 10)]},
     "omamori": {"r": [(6, 9), (7, 9), (6, 10), (7, 10)], "y": [(6, 8)]},
     "yudama": {"y": [(8, 0), (9, 1), (8, 1), (7, 1), (8, 2)], "w": [(8, 1)]},
+    # 遠征の装備
+    "bokutou": {"o": [(9, 6), (9, 7), (9, 8), (9, 9), (9, 10)], "d": [(9, 11), (9, 12)]},
+    "tsuruhashi": {"G": [(7, 7), (8, 6), (9, 7)], "o": [(8, 7), (8, 8), (8, 9), (8, 10), (8, 11), (8, 12)]},
+    "kusari": {"G": [(x, y) for x in range(2, 8) for y in range(8, 12) if (x + y) % 2 == 0], "D": [(x, y) for x in range(2, 8) for y in range(8, 12) if (x + y) % 2 == 1]},
 }
 
 
@@ -423,6 +427,7 @@ EQUIP_SIDE_PIXELS = {
     "geta": {"o": [(2, 14), (3, 14), (7, 14), (8, 14)], "d": [(1, 15), (2, 15), (7, 15), (8, 15)]},
     "apron": {"w": [(x, y) for x in range(5, 8) for y in range(10, 14)], "G": [(7, 10)]},
     "omamori": {"r": [(5, 9), (6, 9), (5, 10), (6, 10)], "y": [(5, 8)]},
+    "kusari": {"G": [(x, y) for x in range(3, 8) for y in range(8, 12) if (x + y) % 2 == 0], "D": [(x, y) for x in range(3, 8) for y in range(8, 12) if (x + y) % 2 == 1]},
 }
 
 

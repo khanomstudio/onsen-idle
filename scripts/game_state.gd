@@ -11,6 +11,7 @@ signal license_got(member: Dictionary, license: Dictionary)
 signal license_failed(member: Dictionary, license: Dictionary)
 signal career_up(member: Dictionary, role: String, rank: String)
 signal succeeded(generation: int, kaku: int)
+signal quest_done(result: Dictionary)
 
 const Skills := preload("res://scripts/skills.gd")
 const Items := preload("res://scripts/items.gd")
@@ -19,6 +20,7 @@ const StaffTraits := preload("res://scripts/staff_traits.gd")
 const Roles := preload("res://scripts/roles.gd")
 const Licenses := preload("res://scripts/licenses.gd")
 const Eras := preload("res://scripts/eras.gd")
+const Quests := preload("res://scripts/quests.gd")
 
 const SAVE_PATH := "user://save.json"
 const OFFLINE_CAP_SEC := 8 * 3600   # 留守中に進むのは最大8時間ぶん
@@ -74,6 +76,8 @@ var generation: int = 1             # いまが何代目か（時代は Eras.era
 var kaku: int = 0                   # 宿の格（家訓に使う）
 var kakun: Array = []               # 覚えた家訓の id
 var legends: Array = []             # 伝説の従業員 [{name, role, stats, talents, generation}]
+var expeditions: Array = []        # 遠征中 [{quest, party: [名前], ends_at: unix秒, sec: かかる秒数, repeat}]
+var quest_log: Array = []           # 最近の遠征の結果（新しい順、最大 QUEST_LOG_MAX）
 var history: Array = []             # 代々の記録 [{generation, era, earned, stars, springs, legends}]
 
 # 起動時に計算した「留守中の出来事」
@@ -105,6 +109,7 @@ func _process(delta: float) -> void:
 		_work_time(member, delta)
 	_drill(delta)
 	_tick_ingredients(delta)
+	_tick_expeditions()
 	office_refresh_left -= delta
 	if office_refresh_left <= 0.0:
 		_refill_candidates()
@@ -319,6 +324,8 @@ func staff_set_role(index: int, role: String) -> bool:
 
 ## 役割の働きの強さ（レベル × 適性 × 装備 × 技・特技）
 func work_level(member: Dictionary) -> float:
+	if is_away(member):
+		return 0.0
 	var it: String = member.get("item", "")
 	return member["level"] * StaffTraits.aptitude_multiplier(member) * (1.0 + Items.effect(it, "role")) * (1.0 + member_bonus(member, "power"))
 
@@ -992,6 +999,7 @@ func _reset_generation() -> void:
 	inn_level = 0
 	kitchen_level = 0
 	ingredients = {}
+	expeditions = []
 	Events.tame = {}
 	_refill_candidates()
 	# 新しい代の最初は、伝説の子や孫が必ず1人来る
@@ -1076,6 +1084,189 @@ func _load_generations(data: Dictionary) -> void:
 			history.append(h)
 
 
+# ---------------------------------------------------------------- 遠征（採掘・討伐）
+
+const QUEST_LOG_MAX := 6
+
+
+## 遠征の能力 {attack, defense, speed, dig, eye}
+func combat(member: Dictionary) -> Dictionary:
+	var lv := 1.0 + 0.04 * (int(member["level"]) - 1)
+	var it: String = member.get("item", "")
+	var hunt := float(Quests.ROLE_HUNT.get(member["role"], 1.0))
+	var dig := float(Quests.ROLE_DIG.get(member["role"], 1.0))
+	var st := func(k): return float(StaffTraits.stat(member, k))
+	return {
+		"attack": (st.call("胆力") * 0.6 + st.call("体力") * 0.4) * lv * hunt * (1.0 + Items.effect(it, "attack")),
+		"defense": (st.call("体力") * 0.7 + st.call("胆力") * 0.3) * lv * hunt * (1.0 + Items.effect(it, "defense")),
+		"speed": (st.call("器用") * 0.5 + st.call("知恵") * 0.5) * lv,
+		"dig": (st.call("体力") * 0.5 + st.call("器用") * 0.5) * lv * dig * (1.0 + Items.effect(it, "dig")),
+		"eye": st.call("知恵") * lv,
+	}
+
+
+func is_away(member: Dictionary) -> bool:
+	for e in expeditions:
+		if e["party"].has(member["name"]):
+			return true
+	return false
+
+
+func quest_unlocked(def: Dictionary) -> bool:
+	return stars() >= int(def.get("stars", 1))
+
+
+func quest_running(id: String) -> Dictionary:
+	for e in expeditions:
+		if e["quest"] == id:
+			return e
+	return {}
+
+
+## この顔ぶれで行ったときの見込み {chance, sec, power: [主な能力, 相手], ...}
+func quest_estimate(id: String, members: Array) -> Dictionary:
+	var def := Quests.get_def(id)
+	var sum := {"attack": 0.0, "defense": 0.0, "speed": 0.0, "dig": 0.0, "eye": 0.0}
+	for m in members:
+		var c := combat(m)
+		for k in sum:
+			sum[k] += c[k]
+	var r := 0.0
+	if def.get("type", "") == "hunt":
+		r = (minf(sum["attack"] / float(def["hp"]), 2.0) + minf(sum["defense"] / float(def["atk"]), 2.0)) / 2.0
+	else:
+		r = minf(sum["dig"] / float(def["hard"]), 2.0)
+	var n := maxi(1, members.size())
+	var cut := minf(Quests.SPEED_CUT_MAX, sum["speed"] / n / 300.0)
+	return {
+		"chance": clampf(r * r * 0.8, 0.05, 0.97) if not members.is_empty() else 0.0,
+		"sec": float(def.get("min", 10)) * 60.0 * (1.0 - cut),
+		"attack": sum["attack"], "defense": sum["defense"], "dig": sum["dig"], "eye": sum["eye"],
+	}
+
+
+func _members_by_name(names: Array) -> Array:
+	var out := []
+	for m in staff:
+		if names.has(m["name"]):
+			out.append(m)
+	return out
+
+
+func can_start_quest(id: String, indices: Array) -> bool:
+	var def := Quests.get_def(id)
+	if def.is_empty() or not quest_unlocked(def) or not quest_running(id).is_empty():
+		return false
+	if indices.is_empty() or indices.size() > Quests.PARTY_MAX:
+		return false
+	for i in indices:
+		if int(i) < 0 or int(i) >= staff.size() or is_away(staff[int(i)]):
+			return false
+	return true
+
+
+## 遠征に出す。repeat なら帰ってきたら同じ顔ぶれでまた出る
+func start_quest(id: String, indices: Array, repeat: bool = false) -> bool:
+	if not can_start_quest(id, indices):
+		return false
+	var party := []
+	for i in indices:
+		party.append(staff[int(i)]["name"])
+	var est := quest_estimate(id, _members_by_name(party))
+	expeditions.append({"quest": id, "party": party, "sec": est["sec"],
+		"ends_at": Time.get_unix_time_from_system() + est["sec"], "repeat": repeat})
+	save_game()
+	changed.emit()
+	return true
+
+
+## 呼び戻す（ごほうびはなし）
+func recall_quest(id: String) -> void:
+	for e in expeditions:
+		if e["quest"] == id:
+			expeditions.erase(e)
+			break
+	save_game()
+	changed.emit()
+
+
+func set_quest_repeat(id: String, on: bool) -> void:
+	var e := quest_running(id)
+	if not e.is_empty():
+		e["repeat"] = on
+
+
+## 帰ってきた遠征を片づける（留守中のぶんも、くり返しを含めてまとめて）
+func _tick_expeditions() -> void:
+	if expeditions.is_empty():
+		return
+	var now := Time.get_unix_time_from_system()
+	var done := false
+	for e in expeditions.duplicate():
+		var guard := 0
+		while float(e["ends_at"]) <= now and guard < 50:
+			guard += 1
+			var party := _members_by_name(e["party"])
+			if party.is_empty():
+				expeditions.erase(e)
+				break
+			_finish_quest(e["quest"], party)
+			done = true
+			if not e["repeat"]:
+				expeditions.erase(e)
+				break
+			e["party"] = party.map(func(m): return m["name"])
+			e["sec"] = quest_estimate(e["quest"], party)["sec"]
+			e["ends_at"] = float(e["ends_at"]) + float(e["sec"])
+	if done:
+		save_game()
+		changed.emit()
+
+
+func _finish_quest(id: String, party: Array) -> void:
+	var def := Quests.get_def(id)
+	var est := quest_estimate(id, party)
+	var ok := _rng.randf() < float(est["chance"])
+	var share := 1.0 if ok else Quests.FAIL_REWARD
+	var coins_got := float(def.get("coins", 0)) * share * (nerve_multiplier() if def["type"] == "hunt" else 1.0)
+	earn(coins_got)
+	var meat := float(def.get("meat", 0)) * share
+	if meat > 0.0:
+		ingredients["meat"] = minf(Roles.INGREDIENT_CAP, float(ingredients.get("meat", 0.0)) + meat)
+	var item := {}
+	var item_chance := float(def.get("item", 0.0)) * share + float(est["eye"]) / party.size() / 500.0
+	if _rng.randf() < item_chance:
+		item = give_item(Items.roll(_rng, _rng.randf() < 0.6))
+	var xp := float(def.get("min", 10)) * Quests.XP_PER_MIN * share
+	for m in party:
+		m["xp"] += xp
+		_gain_xp(m, 0.0)
+	var result := {
+		"quest": id, "name": def["name"], "ok": ok, "coins": coins_got,
+		"item": item.get("display", ""), "party": party.map(func(m): return m["name"]),
+	}
+	quest_log.push_front(result)
+	if quest_log.size() > QUEST_LOG_MAX:
+		quest_log.resize(QUEST_LOG_MAX)
+	quest_done.emit(result)
+
+
+func _load_expeditions(data: Dictionary) -> void:
+	expeditions = []
+	for e in data.get("expeditions", []):
+		if typeof(e) != TYPE_DICTIONARY or Quests.get_def(str(e.get("quest", ""))).is_empty():
+			continue
+		var party := []
+		for n in e.get("party", []):
+			party.append(str(n))
+		expeditions.append({"quest": str(e["quest"]), "party": party, "sec": float(e.get("sec", 600.0)),
+			"ends_at": float(e.get("ends_at", 0.0)), "repeat": bool(e.get("repeat", false))})
+	quest_log = []
+	for r in data.get("quest_log", []):
+		if typeof(r) == TYPE_DICTIONARY:
+			quest_log.append(r)
+
+
 # ---------------------------------------------------------------- セーブ／ロード
 
 func save_game() -> void:
@@ -1101,6 +1292,8 @@ func save_game() -> void:
 		"kakun": kakun,
 		"legends": legends,
 		"history": history,
+		"expeditions": expeditions,
+		"quest_log": quest_log,
 		"saved_at": Time.get_unix_time_from_system(),
 	}
 	var f := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
@@ -1163,6 +1356,7 @@ func load_game() -> void:
 				items[k] = int(items.get(k, 0)) + int(item_data[id])
 
 	_load_generations(data)
+	_load_expeditions(data)
 
 	Events.tame = {}
 	var tame_data = data.get("tame", {})
@@ -1184,6 +1378,7 @@ func load_game() -> void:
 		_work_time(member, away)
 	offline_spring = ""
 	_tick_ingredients(away)
+	_tick_expeditions()
 	var found := _drill(away)
 	if not found.is_empty():
 		offline_spring = found["name"]
