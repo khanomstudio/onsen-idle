@@ -22,6 +22,10 @@ const LIST := [
 	{"id": "apron", "name": "名入りの前掛け", "desc": "役割の効果 +35%", "rarity": 1, "effect": {"role": 0.35}},
 	{"id": "omamori", "name": "招き猫のお守り", "desc": "宿全体の収入 +3%", "rarity": 2, "effect": {"income": 0.03}},
 	{"id": "yudama", "name": "金の湯玉", "desc": "役割の効果 +50%・経験値 +50%", "rarity": 2, "effect": {"role": 0.50, "xp": 0.50}},
+	# 遠征の装備（遠征でだけ手に入る）
+	{"id": "bokutou", "name": "木刀", "desc": "遠征の攻撃 +30%", "rarity": 1, "effect": {"attack": 0.30}, "quest": true},
+	{"id": "kusari", "name": "鎖かたびら", "desc": "遠征の守り +30%", "rarity": 1, "effect": {"defense": 0.30}, "quest": true},
+	{"id": "tsuruhashi", "name": "つるはし", "desc": "遠征の掘る力 +30%", "rarity": 1, "effect": {"dig": 0.30}, "quest": true},
 ]
 
 # 出やすさ（rarity 0 / 1 / 2）
@@ -74,7 +78,7 @@ static func describe(key: String) -> String:
 	var def := get_def(key)
 	var m := multiplier(key)
 	var parts := []
-	var names := {"xp": "経験値", "role": "役割の効果", "income": "宿全体の収入"}
+	var names := {"xp": "経験値", "role": "役割の効果", "income": "宿全体の収入", "attack": "攻撃", "defense": "守り", "dig": "掘る力"}
 	for k in def.get("effect", {}):
 		parts.append("%s +%d%%" % [names.get(k, k), int(round(float(def["effect"][k]) * m * 100.0))])
 	return "・".join(parts)
@@ -114,12 +118,14 @@ static func effect(item_key: String, key: String) -> float:
 	return float(get_def(item_key).get("effect", {}).get(key, 0.0)) * multiplier(item_key)
 
 
-static func roll(rng: RandomNumberGenerator) -> String:
+## ふつうに手に入るアイテムを1つ選ぶ（遠征の装備は quest=true のときだけ）
+static func roll(rng: RandomNumberGenerator, quest: bool = false) -> String:
+	var pool := LIST.filter(func(d): return d.get("quest", false) == quest)
 	var total := 0
-	for d in LIST:
+	for d in pool:
 		total += WEIGHTS[d["rarity"]]
 	var r := rng.randi_range(1, total)
-	for d in LIST:
+	for d in pool:
 		r -= WEIGHTS[d["rarity"]]
 		if r <= 0:
 			return d["id"]

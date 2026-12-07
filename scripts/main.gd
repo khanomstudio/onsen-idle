@@ -98,6 +98,19 @@ var _era_note: Label
 var _kakun_buttons: Dictionary = {}  # 家訓id → Button
 var _kakun_hover := ""
 var _kakun_hint: Label
+var _quest_button: Button            # 遠征（採掘・討伐）
+var _quest_panel: Panel
+var _quest_list: VBoxContainer
+var _quest_selected := "d_cave"
+var _quest_desc: Label
+var _quest_party_row: HFlowContainer
+var _quest_pick: Array = []          # 選んだ従業員の番号
+var _quest_party_shown := ""
+var _quest_estimate: Label
+var _quest_repeat: CheckBox
+var _quest_go: Button
+var _quest_log: Label
+var _profile_combat: Label
 var _event_panel: Panel
 var _event_label: Label
 var _event_picture: TextureRect
@@ -183,9 +196,17 @@ func _build_ui() -> void:
 	_upgrade_button.pressed.connect(func(): GameState.buy_bath())
 	left.add_child(_upgrade_button)
 
+	var hire_row := HBoxContainer.new()
+	left.add_child(hire_row)
 	_hire_button = Button.new()
+	_hire_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_hire_button.pressed.connect(func(): _open_overlay(_office_panel, true))
-	left.add_child(_hire_button)
+	hire_row.add_child(_hire_button)
+	_quest_button = Button.new()
+	_quest_button.custom_minimum_size = Vector2(92, 0)
+	_quest_button.tooltip_text = "遠征：採掘と討伐のクエスト"
+	_quest_button.pressed.connect(func(): _open_overlay(_quest_panel, not _quest_panel.visible))
+	hire_row.add_child(_quest_button)
 
 	var drill_row := HBoxContainer.new()
 	left.add_child(drill_row)
@@ -207,6 +228,9 @@ func _build_ui() -> void:
 
 	_staff_title = Label.new()
 	_staff_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_staff_title.clip_text = true   # ボタンが増えても見出しがはみ出さないように
+	_staff_title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_staff_title.custom_minimum_size = Vector2(40, 0)
 	header.add_child(_staff_title)
 
 	_rest_button = Button.new()
@@ -216,10 +240,12 @@ func _build_ui() -> void:
 	header.add_child(_rest_button)
 
 	_rating_button = Button.new()
+	_rating_button.add_theme_font_size_override("font_size", 12)
 	_rating_button.pressed.connect(func(): _open_overlay(_rating_panel, not _rating_panel.visible))
 	header.add_child(_rating_button)
 
 	_skill_button = Button.new()
+	_skill_button.add_theme_font_size_override("font_size", 12)
 	_skill_button.pressed.connect(func(): _set_skills_open(not _skill_panel.visible))
 	header.add_child(_skill_button)
 
@@ -249,8 +275,9 @@ func _build_ui() -> void:
 	_build_career_panel()
 	_build_rating_panel()
 	_build_era_panel()
+	_build_quest_panel()
 	var theme := _make_theme()
-	for c in [_inn, _skill_panel, _equip_panel, _staff_skill_panel, _profile_panel, _office_panel, _rest_panel, _career_panel, _rating_panel, _era_panel, _event_panel]:
+	for c in [_inn, _skill_panel, _equip_panel, _staff_skill_panel, _profile_panel, _office_panel, _rest_panel, _career_panel, _rating_panel, _era_panel, _quest_panel, _event_panel]:
 		c.theme = theme
 
 	_notice_label = Label.new()
@@ -644,6 +671,12 @@ func _build_profile_panel() -> void:
 		row.add_child(value)
 		_profile_stat_fill[s] = fill
 		_profile_stat_text[s] = value
+	_profile_combat = Label.new()
+	_profile_combat.add_theme_font_size_override("font_size", 12)
+	_profile_combat.modulate = Color(1, 1, 1, 0.8)
+	_profile_combat.tooltip_text = "遠征の能力（攻撃・守りは討伐、掘る力は採掘、素早さで早く帰る）"
+	_profile_combat.mouse_filter = Control.MOUSE_FILTER_PASS
+	stats.add_child(_profile_combat)
 
 	# 右：適性と特技
 	var right := VBoxContainer.new()
@@ -772,6 +805,8 @@ func _refresh_profile() -> void:
 		var label: Label = _profile_stat_text[s]
 		label.text = "%3d %s" % [v, r]
 		label.add_theme_color_override("font_color", _rank_color(r))
+	var cb := GameState.combat(m)
+	_profile_combat.text = "攻撃%d 守り%d 素早さ%d 掘る%d" % [cb["attack"], cb["defense"], cb["speed"], cb["dig"]]
 	_fill_role_options(m)
 	# 向いている役割（雇える役割の中で上から3つ）
 	var unlocked := GameState.unlocked_roles()
@@ -1229,7 +1264,7 @@ func _set_skills_open(open: bool) -> void:
 
 ## 宿パネルの上に重ねる画面（スキル・装備・評価）を1つだけ開く。open=false で閉じる
 func _open_overlay(panel: Panel, open: bool) -> void:
-	for p in [_skill_panel, _equip_panel, _rating_panel, _staff_skill_panel, _profile_panel, _office_panel, _rest_panel, _career_panel, _era_panel]:
+	for p in [_skill_panel, _equip_panel, _rating_panel, _staff_skill_panel, _profile_panel, _office_panel, _rest_panel, _career_panel, _era_panel, _quest_panel]:
 		p.visible = open and p == panel
 	_inn.visible = not open
 	_refresh()
@@ -1554,6 +1589,219 @@ func _refresh_era() -> void:
 		_era_page_kakun.queue_redraw()
 
 
+# ---------------------------------------------------------------- 遠征
+
+func _build_quest_panel() -> void:
+	_quest_panel = Panel.new()
+	_quest_panel.size = INN_SIZE
+	_quest_panel.add_theme_stylebox_override("panel", _panel_style(Color(0.2, 0.2, 0.26, 0.97)))
+	_quest_panel.visible = false
+	add_child(_quest_panel)
+
+	var box := VBoxContainer.new()
+	box.position = Vector2(12, 8)
+	box.size = INN_SIZE - Vector2(24, 16)
+	box.add_theme_constant_override("separation", 4)
+	_quest_panel.add_child(box)
+
+	var header := HBoxContainer.new()
+	box.add_child(header)
+	var title := Label.new()
+	title.text = "遠征　従業員を送り出して、採掘や討伐をしてもらう"
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title.clip_text = true
+	title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	header.add_child(title)
+	var back := Button.new()
+	back.text = "戻る"
+	back.pressed.connect(func(): _open_overlay(_quest_panel, false))
+	header.add_child(back)
+
+	var body := HBoxContainer.new()
+	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	body.add_theme_constant_override("separation", 10)
+	box.add_child(body)
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size = Vector2(250, 0)
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	body.add_child(scroll)
+	_quest_list = VBoxContainer.new()
+	_quest_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_quest_list.add_theme_constant_override("separation", 2)
+	scroll.add_child(_quest_list)
+	for d in GameState.Quests.LIST:
+		var b := Button.new()
+		b.add_theme_font_size_override("font_size", 12)
+		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		b.clip_text = true
+		b.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		b.toggle_mode = true
+		var id: String = d["id"]
+		b.set_meta("id", id)
+		b.pressed.connect(func(): _quest_selected = id; _quest_party_shown = ""; _refresh_quests())
+		_quest_list.add_child(b)
+
+	var right := VBoxContainer.new()
+	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	right.add_theme_constant_override("separation", 3)
+	body.add_child(right)
+	_quest_desc = Label.new()
+	_quest_desc.add_theme_font_size_override("font_size", 12)
+	_quest_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	right.add_child(_quest_desc)
+	var party_scroll := ScrollContainer.new()
+	party_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	party_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	right.add_child(party_scroll)
+	_quest_party_row = HFlowContainer.new()
+	_quest_party_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_quest_party_row.add_theme_constant_override("h_separation", 3)
+	_quest_party_row.add_theme_constant_override("v_separation", 2)
+	party_scroll.add_child(_quest_party_row)
+	_quest_estimate = Label.new()
+	_quest_estimate.add_theme_font_size_override("font_size", 12)
+	_quest_estimate.clip_text = true
+	_quest_estimate.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	right.add_child(_quest_estimate)
+	var go_row := HBoxContainer.new()
+	right.add_child(go_row)
+	_quest_repeat = CheckBox.new()
+	_quest_repeat.text = "くり返す"
+	_quest_repeat.add_theme_font_size_override("font_size", 12)
+	_quest_repeat.tooltip_text = "帰ってきたら、同じ顔ぶれで自動でまた出発する"
+	_quest_repeat.toggled.connect(func(on): GameState.set_quest_repeat(_quest_selected, on))
+	go_row.add_child(_quest_repeat)
+	var spacer := Control.new()
+	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	go_row.add_child(spacer)
+	_quest_go = Button.new()
+	_quest_go.pressed.connect(_on_quest_go)
+	go_row.add_child(_quest_go)
+
+	_quest_log = Label.new()
+	_quest_log.add_theme_font_size_override("font_size", 12)
+	_quest_log.modulate = Color(1, 1, 1, 0.75)
+	_quest_log.clip_text = true
+	_quest_log.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	box.add_child(_quest_log)
+
+	GameState.quest_done.connect(func(r): _show_notice(_quest_result_text(r)))
+
+
+func _quest_result_text(r: Dictionary) -> String:
+	var t := "%s：%s　%s円" % [r.get("name", ""), "成功！" if r.get("ok", false) else "うまくいかず", _format(float(r.get("coins", 0)))]
+	if str(r.get("item", "")) != "":
+		t += "・%s" % r["item"]
+	return t
+
+
+func _on_quest_go() -> void:
+	if not GameState.quest_running(_quest_selected).is_empty():
+		GameState.recall_quest(_quest_selected)
+	elif GameState.start_quest(_quest_selected, _quest_pick, _quest_repeat.button_pressed):
+		_quest_pick = []
+	_quest_party_shown = ""
+	_refresh_quests()
+
+
+func _toggle_quest_member(i: int) -> void:
+	if _quest_pick.has(i):
+		_quest_pick.erase(i)
+	elif _quest_pick.size() < GameState.Quests.PARTY_MAX:
+		_quest_pick.append(i)
+	_quest_party_shown = ""
+	_refresh_quests()
+
+
+func _quest_left_text(e: Dictionary) -> String:
+	var left := maxf(0.0, float(e["ends_at"]) - Time.get_unix_time_from_system())
+	return "あと%d分" % ceili(left / 60.0)
+
+
+func _refresh_quests() -> void:
+	var n := GameState.expeditions.size()
+	_quest_button.text = "遠征中 %d" % n if n > 0 else "遠征"
+	_quest_panel.position = _inn.position
+	if not _quest_panel.visible:
+		return
+	var Q = GameState.Quests
+	for b in _quest_list.get_children():
+		var d: Dictionary = Q.get_def(b.get_meta("id"))
+		var running := GameState.quest_running(d["id"])
+		var open := GameState.quest_unlocked(d)
+		var state := ""
+		if not running.is_empty():
+			state = "（%s）" % _quest_left_text(running)
+		elif not open:
+			state = "（★%dで行ける）" % d["stars"]
+		b.text = "%s %s %d分%s" % ["⛏" if d["type"] == "dig" else "⚔", d["name"], d["min"], state]
+		b.button_pressed = d["id"] == _quest_selected
+		b.disabled = not open
+		b.modulate = Color(0.75, 1, 0.75) if not running.is_empty() else Color.WHITE
+
+	var def: Dictionary = Q.get_def(_quest_selected)
+	var run := GameState.quest_running(_quest_selected)
+	if def["type"] == "hunt":
+		_quest_desc.text = "%s。敵の体力 %d・攻撃 %d。お金 %s円%s" % [def["desc"], def["hp"], def["atk"], _format(def["coins"]), "・肉" if int(def.get("meat", 0)) > 0 else ""]
+	else:
+		_quest_desc.text = "%s。岩の硬さ %d。お金 %s円・アイテムが出やすい" % [def["desc"], def["hard"], _format(def["coins"])]
+
+	# 顔ぶれ：遠征中ならその人たち、そうでなければ選ぶボタン
+	_quest_pick = _quest_pick.filter(func(i): return i < GameState.staff.size() and not GameState.is_away(GameState.staff[i]))
+	var key := "%s|%s|%s|%s" % [_quest_selected, _quest_pick, GameState.staff.map(func(m): return m["name"] + str(GameState.is_away(m))), run.get("party", [])]
+	if key != _quest_party_shown:
+		_quest_party_shown = key
+		for c in _quest_party_row.get_children():
+			c.queue_free()
+		if not run.is_empty():
+			var l := Label.new()
+			l.text = "出かけている人：" + "、".join(run["party"])
+			l.add_theme_font_size_override("font_size", 12)
+			_quest_party_row.add_child(l)
+		else:
+			for i in GameState.staff.size():
+				var m: Dictionary = GameState.staff[i]
+				var b := Button.new()
+				b.add_theme_font_size_override("font_size", 12)
+				var away := GameState.is_away(m)
+				var on := _quest_pick.has(i)
+				var cb := GameState.combat(m)
+				var main_v: float = cb["attack"] + cb["defense"] if def["type"] == "hunt" else cb["dig"]
+				b.text = "%s%s %d" % ["◆" if on else "", m["name"], int(main_v)]
+				b.tooltip_text = "%s　攻撃%d 守り%d 素早さ%d 掘る%d" % [m["role"], cb["attack"], cb["defense"], cb["speed"], cb["dig"]]
+				b.disabled = away
+				if on:
+					b.add_theme_color_override("font_color", Color(0.62, 0.38, 0.05))
+				b.pressed.connect(func(): _toggle_quest_member(i))
+				_quest_party_row.add_child(b)
+			if GameState.staff.is_empty():
+				var none := Label.new()
+				none.text = "従業員がいません"
+				none.add_theme_font_size_override("font_size", 12)
+				_quest_party_row.add_child(none)
+
+	var members := []
+	if not run.is_empty():
+		members = GameState._members_by_name(run["party"])
+	else:
+		for i in _quest_pick:
+			members.append(GameState.staff[i])
+	if members.is_empty():
+		_quest_estimate.text = "最大%d人まで選べます。出ている人は宿で働きません" % Q.PARTY_MAX
+	else:
+		var est := GameState.quest_estimate(_quest_selected, members)
+		var power := "攻撃 %d / %d・守り %d / %d" % [est["attack"], def["hp"], est["defense"], def["atk"]] if def["type"] == "hunt" else "掘る力 %d / %d" % [est["dig"], def["hard"]]
+		_quest_estimate.text = "成功 %d%%・約%d分・%s" % [int(est["chance"] * 100), ceili(est["sec"] / 60.0), power]
+	_quest_repeat.set_pressed_no_signal(bool(run.get("repeat", _quest_repeat.button_pressed)))
+	if not run.is_empty():
+		_quest_go.text = "呼び戻す（%s）" % _quest_left_text(run)
+		_quest_go.disabled = false
+	else:
+		_quest_go.text = "出発"
+		_quest_go.disabled = not GameState.can_start_quest(_quest_selected, _quest_pick)
+	_quest_log.text = "最近：" + ("　".join(GameState.quest_log.slice(0, 3).map(func(r): return _quest_result_text(r))) if not GameState.quest_log.is_empty() else "まだ遠征に出ていません")
+
+
 func _star_text(n: int) -> String:
 	return "★".repeat(n) + "☆".repeat(5 - n)
 
@@ -1598,7 +1846,7 @@ func _ingredient_text() -> String:
 
 func _refresh_skills() -> void:
 	var free_pts := GameState.reputation_free()
-	_skill_button.text = "宿スキル（%d）" % free_pts if free_pts > 0 else "宿スキル"
+	_skill_button.text = "宿スキル%d" % free_pts if free_pts > 0 else "宿スキル"
 	_skill_panel.position = _inn.position
 	_equip_panel.position = _inn.position
 	_rating_panel.position = _inn.position
@@ -1708,7 +1956,7 @@ func _refresh() -> void:
 		_hire_button.text = "雇用所（満員）"
 		_hire_button.disabled = false
 	else:
-		_hire_button.text = "雇用所（%d人来ています）" % GameState.candidates.size()
+		_hire_button.text = "雇用所（%d人）" % GameState.candidates.size()
 		_hire_button.disabled = false
 
 	_refresh_baths()
@@ -1721,6 +1969,7 @@ func _refresh() -> void:
 	_refresh_rest()
 	_refresh_career()
 	_refresh_era()
+	_refresh_quests()
 	_refresh_event()
 
 
@@ -1870,6 +2119,8 @@ func _refresh_staff() -> void:
 		var row: Button = _staff_list.get_child(i).get_child(1)
 		var apt: String = GameState.StaffTraits.rank(GameState.StaffTraits.aptitude(m, m["role"]))
 		row.text = "%s　%s%s　Lv%d（%d%%）" % [m["name"], m["role"], apt, m["level"], progress]
+		if GameState.is_away(m):
+			row.text = "%s　遠征中" % m["name"]
 
 
 func _on_staff_leveled(member: Dictionary) -> void:
