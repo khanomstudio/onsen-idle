@@ -111,6 +111,10 @@ var _quest_repeat: CheckBox
 var _quest_go: Button
 var _quest_log: Label
 var _profile_combat: Label
+var _journal_button: Button          # 宿の日誌（留守番日誌・土産話）
+var _journal_panel: Panel
+var _journal_text: RichTextLabel
+var _journal_shown := -1
 var _auto_button: Button             # オート（おまかせ）
 var _auto_panel: Panel
 var _auto_master: CheckButton
@@ -129,15 +133,16 @@ func _ready() -> void:
 	_update_click_area()
 	get_window().size_changed.connect(_update_click_area)
 	GameState.changed.connect(_refresh)
-	GameState.staff_leveled.connect(_on_staff_leveled)
-	GameState.item_found.connect(func(it): _show_notice("%sを手に入れた！（%s）従業員の「装備」から付けられます" % [it["display"], GameState.Items.describe(it["key"])]))
+	# レベルアップ・アイテム・資格・遠征の結果などは日誌にまとめる。珍しいものだけ知らせる
+	GameState.journal_added.connect(_on_journal_added)
 	GameState.reputation_up.connect(func(_n): _show_notice("評判が上がった！ 評判ポイント +1（「宿スキル」から使えます）"))
-	GameState.spring_found.connect(func(sp): _show_notice("%sを掘り当てました！ 収入が×%.2fになります" % [sp["name"], sp["mult"]]))
 	Events.started.connect(func(_ev): _refresh(); _update_click_area())
 	Events.ended.connect(_on_event_ended)
 	Events.rewarded.connect(func(_a): _pulse_coins())
 	_refresh()
 	_show_offline_notice()
+	if GameState.offline_away >= GameState.OFFLINE_JOURNAL_SEC:
+		_open_overlay(_journal_panel, true)   # 戻ってきたら留守番日誌から
 
 
 ## ウィンドウを、いまの画面の作業領域（タスクバーやDockを除いた範囲）の一番下に置く
@@ -213,10 +218,15 @@ func _build_ui() -> void:
 	_hire_button.pressed.connect(func(): _open_overlay(_office_panel, true))
 	hire_row.add_child(_hire_button)
 	_quest_button = Button.new()
-	_quest_button.custom_minimum_size = Vector2(92, 0)
+	_quest_button.custom_minimum_size = Vector2(80, 0)
 	_quest_button.tooltip_text = "遠征：採掘と討伐のクエスト"
 	_quest_button.pressed.connect(func(): _open_overlay(_quest_panel, not _quest_panel.visible))
 	hire_row.add_child(_quest_button)
+	_journal_button = Button.new()
+	_journal_button.custom_minimum_size = Vector2(64, 0)
+	_journal_button.tooltip_text = "宿の日誌：留守番日誌と遠征の土産話"
+	_journal_button.pressed.connect(func(): _open_overlay(_journal_panel, not _journal_panel.visible))
+	hire_row.add_child(_journal_button)
 
 	var drill_row := HBoxContainer.new()
 	left.add_child(drill_row)
@@ -287,8 +297,9 @@ func _build_ui() -> void:
 	_build_era_panel()
 	_build_quest_panel()
 	_build_auto_panel()
+	_build_journal_panel()
 	var theme := _make_theme()
-	for c in [_inn, _skill_panel, _equip_panel, _staff_skill_panel, _profile_panel, _office_panel, _rest_panel, _career_panel, _rating_panel, _era_panel, _quest_panel, _auto_panel, _event_panel]:
+	for c in [_inn, _skill_panel, _equip_panel, _staff_skill_panel, _profile_panel, _office_panel, _rest_panel, _career_panel, _rating_panel, _era_panel, _quest_panel, _auto_panel, _journal_panel, _event_panel]:
 		c.theme = theme
 
 	_notice_label = Label.new()
@@ -1200,9 +1211,6 @@ func _build_career_panel() -> void:
 	_career_hint.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	box.add_child(_career_hint)
 
-	GameState.license_got.connect(func(m, def): _show_notice("%sが「%s」に合格しました！ %s" % [m["name"], def["name"], def["desc"]]))
-	GameState.license_failed.connect(func(m, def): _show_notice("%sは「%s」に落ちてしまいました……もう一度挑戦できます" % [m["name"], def["name"]]))
-	GameState.career_up.connect(func(m, role, rank): _show_notice("%sが%sとして「%s」になりました" % [m["name"], role, rank]))
 
 
 func _open_career(index: int) -> void:
@@ -1275,7 +1283,7 @@ func _set_skills_open(open: bool) -> void:
 
 ## 宿パネルの上に重ねる画面（スキル・装備・評価）を1つだけ開く。open=false で閉じる
 func _open_overlay(panel: Panel, open: bool) -> void:
-	for p in [_skill_panel, _equip_panel, _rating_panel, _staff_skill_panel, _profile_panel, _office_panel, _rest_panel, _career_panel, _era_panel, _quest_panel, _auto_panel]:
+	for p in [_skill_panel, _equip_panel, _rating_panel, _staff_skill_panel, _profile_panel, _office_panel, _rest_panel, _career_panel, _era_panel, _quest_panel, _auto_panel, _journal_panel]:
 		p.visible = open and p == panel
 	_inn.visible = not open
 	_refresh()
@@ -1657,6 +1665,76 @@ func _history_text() -> String:
 	return "\n".join(lines)
 
 
+# ---------------------------------------------------------------- 日誌
+
+func _build_journal_panel() -> void:
+	_journal_panel = Panel.new()
+	_journal_panel.size = INN_SIZE
+	_journal_panel.add_theme_stylebox_override("panel", _panel_style(Color(0.96, 0.92, 0.84, 0.98)))
+	_journal_panel.visible = false
+	add_child(_journal_panel)
+
+	var box := VBoxContainer.new()
+	box.position = Vector2(14, 8)
+	box.size = INN_SIZE - Vector2(28, 16)
+	box.add_theme_constant_override("separation", 4)
+	_journal_panel.add_child(box)
+	var header := HBoxContainer.new()
+	box.add_child(header)
+	var title := Label.new()
+	title.text = "宿の日誌　留守番日誌と、遠征の土産話"
+	title.add_theme_color_override("font_color", Color(0.3, 0.2, 0.14))
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	header.add_child(title)
+	var back := Button.new()
+	back.text = "閉じる"
+	back.pressed.connect(func(): _open_overlay(_journal_panel, false))
+	header.add_child(back)
+	_journal_text = RichTextLabel.new()
+	_journal_text.bbcode_enabled = true
+	_journal_text.scroll_active = true
+	_journal_text.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_journal_text.add_theme_font_size_override("normal_font_size", 13)
+	_journal_text.add_theme_color_override("default_color", Color(0.25, 0.17, 0.12))
+	box.add_child(_journal_text)
+
+
+func _on_journal_added(e: Dictionary) -> void:
+	if e.get("rare", false):
+		_show_notice("✦ " + str(e["text"]) + "（日誌）")
+
+
+func _refresh_journal() -> void:
+	var n := GameState.journal_unread
+	_journal_button.text = "日誌 %d" % n if n > 0 else "日誌"
+	_journal_button.modulate = Color(1, 0.85, 0.4) if GameState.journal_has_rare() else Color.WHITE
+	_journal_panel.position = _inn.position
+	if not _journal_panel.visible:
+		return
+	var unread := GameState.journal_unread
+	if unread > 0 or _journal_shown != GameState.journal.size():
+		_journal_shown = GameState.journal.size()
+		var lines := []
+		for i in GameState.journal.size():
+			var e: Dictionary = GameState.journal[i]
+			var when := Time.get_datetime_string_from_unix_time(int(e["t"]) + _tz_offset(), true).substr(5, 11).replace("-", "/")
+			var text := str(e["text"]).replace("[", "［").replace("]", "］")
+			if e.get("rare", false):
+				text = "[color=#b0700a][b]✦ %s[/b][/color]" % text
+			if i < unread:
+				text = "[color=#c8463a]●[/color] " + text
+			lines.append("[color=#9a8270]%s[/color]　%s" % [when, text])
+		if lines.is_empty():
+			lines.append("まだ何も書かれていません。従業員の出来事や遠征の土産話がここにたまります。")
+		_journal_text.text = "\n".join(lines)
+		GameState.read_journal()
+
+
+## 日誌の時刻をこのPCの時刻にする
+func _tz_offset() -> int:
+	return int(Time.get_time_zone_from_system().get("bias", 0)) * 60
+
+
 # ---------------------------------------------------------------- オート
 
 func _build_auto_panel() -> void:
@@ -1818,7 +1896,6 @@ func _build_quest_panel() -> void:
 	_quest_log.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	box.add_child(_quest_log)
 
-	GameState.quest_done.connect(func(r): _show_notice(_quest_result_text(r)))
 
 
 func _quest_result_text(r: Dictionary) -> String:
@@ -2104,6 +2181,7 @@ func _refresh() -> void:
 	_refresh_era()
 	_refresh_quests()
 	_refresh_auto()
+	_refresh_journal()
 	_refresh_event()
 
 
@@ -2265,12 +2343,8 @@ func _refresh_staff() -> void:
 			row.text = "%s　遠征中" % m["name"]
 
 
-func _on_staff_leveled(member: Dictionary) -> void:
-	_show_notice("%s（%s）が Lv%d になりました。技ポイント +1（名前の横の「技」から）" % [member["name"], member["role"], member["level"]])
-
-
 func _show_offline_notice() -> void:
-	if GameState.offline_earned < 1.0:
+	if GameState.offline_earned < 1.0 or GameState.offline_away >= GameState.OFFLINE_JOURNAL_SEC:
 		return
 	var text := "留守中に %s 円たまりました" % _format(GameState.offline_earned)
 	if GameState.offline_levelups > 0:
