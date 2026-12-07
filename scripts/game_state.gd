@@ -4,6 +4,7 @@ extends Node
 
 signal changed
 signal staff_leveled(member: Dictionary)
+signal spring_found(spring: Dictionary)
 
 const SAVE_PATH := "user://save.json"
 const OFFLINE_CAP_SEC := 8 * 3600   # 留守中に進むのは最大8時間ぶん
@@ -19,14 +20,30 @@ const NAMES := ["ゆず", "こはく", "すず", "はな", "そら", "もも", "
 # 性格：経験値のたまりやすさ
 const TRAITS := {"ふつう": 1.0, "働き者": 1.5, "物覚えがいい": 2.0, "のんびり": 0.7}
 
+# --- 温泉採掘 ---
+# 掘り始めると、留守中も含めて少しずつ深く掘り進む。目標の深さに届くと源泉が見つかる。
+# 見つけた源泉のうち一番良いものの倍率が、収入全体にかかる。
+const SPRINGS := [
+	{"id": "simple", "name": "単純泉", "depth": 100.0, "mult": 1.10, "cost": 200},
+	{"id": "soda", "name": "炭酸泉", "depth": 300.0, "mult": 1.20, "cost": 1500},
+	{"id": "sulfur", "name": "硫黄泉", "depth": 600.0, "mult": 1.35, "cost": 8000},
+	{"id": "nigori", "name": "にごり湯", "depth": 1000.0, "mult": 1.50, "cost": 40000},
+	{"id": "kinsen", "name": "金泉", "depth": 1500.0, "mult": 1.80, "cost": 200000},
+]
+const DRILL_SPEED := 0.5            # 1秒に掘り進む深さ（m）。従業員1人につき +10%
+
 var coins: float = 0.0
 var baths: int = 1
 var staff: Array = []               # [{name, role, trait, level, xp}, ...]
+var depth: float = 0.0              # いま掘れている深さ（m）
+var drilling: bool = false
+var springs: Array = []             # 見つけた源泉の id
 
 # 起動時に計算した「留守中の出来事」
 var offline_earned: float = 0.0
 var offline_levelups: int = 0
 var offline_events: Dictionary = {}   # Events.simulate_offline() の結果
+var offline_spring: String = ""        # 留守中に見つかった源泉の名前
 
 var _ui_tick := 0.0
 var _save_tick := 0.0
@@ -42,6 +59,7 @@ func _process(delta: float) -> void:
 	coins += rate() * delta
 	for member in staff:
 		_gain_xp(member, delta)
+	_drill(delta)
 
 	_ui_tick += delta
 	if _ui_tick >= 0.25:
@@ -71,7 +89,7 @@ func rate() -> float:
 			"料理人":
 				cook += 0.05 * lv
 	var base := (baths * 1.0 * (1.0 + bath_bonus) + desk) * (1.0 + cook)
-	return base * Events.income_multiplier()
+	return base * spring_multiplier() * Events.income_multiplier()
 
 
 # ---------------------------------------------------------------- 湯船
@@ -161,6 +179,70 @@ func _pick_trait() -> String:
 	return "物覚えがいい"
 
 
+# ---------------------------------------------------------------- 温泉採掘
+
+func spring_multiplier() -> float:
+	var best := 1.0
+	for sp in SPRINGS:
+		if springs.has(sp["id"]):
+			best = maxf(best, sp["mult"])
+	return best
+
+
+## いちばん良い源泉の名前（まだなければ空文字）
+func best_spring_name() -> String:
+	var name_ := ""
+	for sp in SPRINGS:
+		if springs.has(sp["id"]):
+			name_ = sp["name"]
+	return name_
+
+
+## 次に目指す源泉（全部見つけたら空の辞書）
+func next_spring() -> Dictionary:
+	for sp in SPRINGS:
+		if not springs.has(sp["id"]):
+			return sp
+	return {}
+
+
+func drill_speed() -> float:
+	return DRILL_SPEED * (1.0 + 0.1 * staff.size())
+
+
+func can_start_drill() -> bool:
+	var target := next_spring()
+	return not drilling and not target.is_empty() and coins >= int(target["cost"])
+
+
+func start_drill() -> bool:
+	if not can_start_drill():
+		return false
+	coins -= int(next_spring()["cost"])
+	drilling = true
+	save_game()
+	changed.emit()
+	return true
+
+
+## 掘り進める。源泉に届いたら見つけた源泉を返す（届かなければ空）
+func _drill(seconds: float) -> Dictionary:
+	if not drilling:
+		return {}
+	var target := next_spring()
+	if target.is_empty():
+		drilling = false
+		return {}
+	depth = minf(depth + drill_speed() * seconds, target["depth"])
+	if depth >= target["depth"]:
+		drilling = false
+		springs.append(target["id"])
+		spring_found.emit(target)
+		save_game()
+		return target
+	return {}
+
+
 # ---------------------------------------------------------------- セーブ／ロード
 
 func save_game() -> void:
@@ -169,6 +251,9 @@ func save_game() -> void:
 		"baths": baths,
 		"staff": staff,
 		"tame": Events.tame,
+		"depth": depth,
+		"drilling": drilling,
+		"springs": springs,
 		"saved_at": Time.get_unix_time_from_system(),
 	}
 	var f := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
@@ -201,6 +286,12 @@ func load_game() -> void:
 			"xp": float(m.get("xp", 0.0)),
 		})
 
+	depth = float(data.get("depth", 0.0))
+	drilling = bool(data.get("drilling", false))
+	springs = []
+	for id in data.get("springs", []):
+		springs.append(str(id))
+
 	Events.tame = {}
 	var tame_data = data.get("tame", {})
 	if typeof(tame_data) == TYPE_DICTIONARY:
@@ -217,6 +308,10 @@ func load_game() -> void:
 	offline_levelups = 0
 	for member in staff:
 		offline_levelups += _gain_xp(member, away)
+	offline_spring = ""
+	var found := _drill(away)
+	if not found.is_empty():
+		offline_spring = found["name"]
 
 
 func _notification(what: int) -> void:

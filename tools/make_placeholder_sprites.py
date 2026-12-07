@@ -212,6 +212,22 @@ def make_steam():
     sheet.save(OUT / "steam.png")
 
 
+def make_drill():
+    """採掘やぐら（16x30）"""
+    img = Image.new("RGBA", (16, 30), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    k, wood = PALETTE["k"], PALETTE["d"]
+    d.line([(2, 29), (7, 1)], fill=wood, width=2)
+    d.line([(13, 29), (8, 1)], fill=wood, width=2)
+    for y in (8, 15, 22):
+        d.line([(4, y), (11, y)], fill=PALETTE["o"])
+    d.rectangle([5, 0, 10, 2], fill=k)
+    d.line([(7, 3), (7, 20)], fill=PALETTE["G"])
+    d.rectangle([5, 20, 9, 24], fill=PALETTE["G"], outline=k)
+    d.rectangle([0, 27, 15, 29], fill=PALETTE["o"], outline=k)
+    img.save(OUT / "drill.png")
+
+
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     for name, spec in PEOPLE.items():
@@ -221,6 +237,7 @@ def main():
     make_inn()
     make_tub()
     make_steam()
+    make_drill()
     print("書き出し先:", OUT)
 
 
