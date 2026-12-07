@@ -26,6 +26,7 @@ var staff: Array = []               # [{name, role, trait, level, xp}, ...]
 # 起動時に計算した「留守中の出来事」
 var offline_earned: float = 0.0
 var offline_levelups: int = 0
+var offline_events: Dictionary = {}   # Events.simulate_offline() の結果
 
 var _ui_tick := 0.0
 var _save_tick := 0.0
@@ -69,7 +70,8 @@ func rate() -> float:
 				desk += 0.5 * lv
 			"料理人":
 				cook += 0.05 * lv
-	return (baths * 1.0 * (1.0 + bath_bonus) + desk) * (1.0 + cook)
+	var base := (baths * 1.0 * (1.0 + bath_bonus) + desk) * (1.0 + cook)
+	return base * Events.income_multiplier()
 
 
 # ---------------------------------------------------------------- 湯船
@@ -166,6 +168,7 @@ func save_game() -> void:
 		"coins": coins,
 		"baths": baths,
 		"staff": staff,
+		"tame": Events.tame,
 		"saved_at": Time.get_unix_time_from_system(),
 	}
 	var f := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
@@ -198,10 +201,18 @@ func load_game() -> void:
 			"xp": float(m.get("xp", 0.0)),
 		})
 
-	# 留守中の進行：お金と、従業員の経験値
+	Events.tame = {}
+	var tame_data = data.get("tame", {})
+	if typeof(tame_data) == TYPE_DICTIONARY:
+		for id in tame_data:
+			Events.tame[str(id)] = int(tame_data[id])
+
+	# 留守中の進行：お金、イベント、従業員の経験値
 	var now := Time.get_unix_time_from_system()
 	var away: float = clampf(now - float(data.get("saved_at", now)), 0.0, OFFLINE_CAP_SEC)
 	offline_earned = rate() * away
+	offline_events = Events.simulate_offline(away, offline_earned)
+	offline_earned += float(offline_events["bonus"]) - float(offline_events["loss"])
 	coins += offline_earned
 	offline_levelups = 0
 	for member in staff:
