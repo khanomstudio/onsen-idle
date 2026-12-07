@@ -114,7 +114,7 @@ func buy_bath() -> bool:
 
 ## 雇える人数の上限：湯船3つごとに1人増える
 func max_staff() -> int:
-	return 1 + baths / 3
+	return 1 + int(baths / 3.0)
 
 
 func hire_cost() -> int:
