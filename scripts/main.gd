@@ -84,20 +84,20 @@ var _era_button: Button              # 何代目・時代。押すと代替わ�
 var _era_panel: Panel
 var _era_header: Label
 var _era_tab_era: Button
-var _era_tab_kakun: Button
-var _era_page_era: VBoxContainer
-var _era_page_kakun: Control
+var _era_tab_hist: Button
+var _era_page_era: VBoxContainer     # 時代の目標と、伝説・代を譲る
+var _era_page_rule: VBoxContainer    # 家訓を選ぶ（代を譲るとき）
+var _era_page_hist: VBoxContainer    # 年表（代々の家訓と記録）
 var _era_desc: Label
 var _era_rows: Array = []            # [{bar, label}]（★・源泉・稼いだ額）
 var _era_legend_row: HBoxContainer   # 伝説にする従業員を選ぶ
 var _era_legend_pick: Array = []     # 選んだ従業員の番号
 var _era_legend_shown := ""
 var _era_succeed: Button
-var _era_confirm := false            # 「代を譲る」を1回押した（もう1回で確定）
 var _era_note: Label
-var _kakun_buttons: Dictionary = {}  # 家訓id → Button
-var _kakun_hover := ""
-var _kakun_hint: Label
+var _rule_cards: HBoxContainer
+var _rule_shown := ""
+var _hist_label: Label
 var _quest_button: Button            # 遠征（採掘・討伐）
 var _quest_panel: Panel
 var _quest_list: VBoxContainer
@@ -1345,7 +1345,13 @@ func _build_rating_panel() -> void:
 
 # ---------------------------------------------------------------- 代替わり
 
-const KAKUN_BUTTON := Vector2(150, 26)
+## 功績の見せ方（家訓の候補の下に出す）
+const FEAT_TEXT := {
+	"welcomed": "客を%d人もてなした", "springs": "源泉を%d本掘り当てた", "digs": "採掘に%d回成功",
+	"chased": "動物を%d回追い払った", "hunts": "討伐に%d回成功", "licenses": "資格を%d個とった",
+	"hires": "%d人雇った", "baths": "湯船を%dに増やした", "earned": "%s円稼いだ", "kitchen": "台所を%d段広げた",
+	"totonoi": "%d回ととのった", "levels": "従業員のレベルが合わせて%d上がった",
+}
 
 
 ## 「初代」「二代目」…
@@ -1354,6 +1360,11 @@ func _gen_name(n: int) -> String:
 	if n <= 1:
 		return "初代"
 	return "%s代目" % (KANJI[n] if n < KANJI.size() else str(n))
+
+
+func _feat_text(key: String, v: float) -> String:
+	var f: String = FEAT_TEXT.get(key, key + " %d")
+	return f % _format(v) if key == "earned" else f % int(v)
 
 
 func _build_era_panel() -> void:
@@ -1379,13 +1390,13 @@ func _build_era_panel() -> void:
 	_era_tab_era = Button.new()
 	_era_tab_era.text = "時代"
 	_era_tab_era.toggle_mode = true
-	_era_tab_era.pressed.connect(func(): _set_era_tab(false))
+	_era_tab_era.pressed.connect(func(): _set_era_page(_era_page_era))
 	header.add_child(_era_tab_era)
-	_era_tab_kakun = Button.new()
-	_era_tab_kakun.text = "家訓"
-	_era_tab_kakun.toggle_mode = true
-	_era_tab_kakun.pressed.connect(func(): _set_era_tab(true))
-	header.add_child(_era_tab_kakun)
+	_era_tab_hist = Button.new()
+	_era_tab_hist.text = "年表"
+	_era_tab_hist.toggle_mode = true
+	_era_tab_hist.pressed.connect(func(): _set_era_page(_era_page_hist))
+	header.add_child(_era_tab_hist)
 	var back := Button.new()
 	back.text = "戻る"
 	back.pressed.connect(func(): _open_overlay(_era_panel, false))
@@ -1441,86 +1452,72 @@ func _build_era_panel() -> void:
 	_era_note.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	bottom.add_child(_era_note)
 	_era_succeed = Button.new()
-	_era_succeed.pressed.connect(_on_succeed_pressed)
+	_era_succeed.pressed.connect(func(): _set_era_page(_era_page_rule))
 	bottom.add_child(_era_succeed)
 
-	# --- 家訓のページ（枝分かれの木） ---
-	_era_page_kakun = Control.new()
-	_era_page_kakun.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_era_page_kakun.visible = false
-	_era_page_kakun.draw.connect(_draw_kakun_lines)
-	box.add_child(_era_page_kakun)
-	for d in GameState.Eras.KAKUN:
-		var b := Button.new()
-		var r := _kakun_rect(d["id"])
-		b.position = r.position
-		b.size = r.size
-		b.add_theme_font_size_override("font_size", 12 if r.size.x > 100 else 11)
-		b.clip_text = true
-		b.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-		var id: String = d["id"]
-		b.pressed.connect(func(): GameState.learn_kakun(id))
-		b.mouse_entered.connect(func(): _kakun_hover = "%s：%s（格 %d）" % [d["name"], d["desc"], d["cost"]]; _refresh_era())
-		b.mouse_exited.connect(func(): _kakun_hover = ""; _refresh_era())
-		_era_page_kakun.add_child(b)
-		_kakun_buttons[id] = b
-	_kakun_hint = Label.new()
-	_kakun_hint.add_theme_font_size_override("font_size", 12)
-	_kakun_hint.modulate = Color(1, 1, 1, 0.75)
-	_kakun_hint.position = Vector2(0, 118)
-	_kakun_hint.size = Vector2(INN_SIZE.x - 24, 20)
-	_kakun_hint.clip_text = true
-	_kakun_hint.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	_era_page_kakun.add_child(_kakun_hint)
+	# --- 家訓を選ぶページ（代を譲るとき） ---
+	_era_page_rule = VBoxContainer.new()
+	_era_page_rule.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_era_page_rule.add_theme_constant_override("separation", 4)
+	box.add_child(_era_page_rule)
+	var rt := Label.new()
+	rt.text = "この代の功績から、次の代に残す家訓を1つ選んでください（選ぶと代を譲ります）"
+	rt.add_theme_font_size_override("font_size", 12)
+	rt.clip_text = true
+	rt.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_era_page_rule.add_child(rt)
+	_rule_cards = HBoxContainer.new()
+	_rule_cards.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_rule_cards.add_theme_constant_override("separation", 8)
+	_era_page_rule.add_child(_rule_cards)
+	var rb := HBoxContainer.new()
+	_era_page_rule.add_child(rb)
+	var rnote := Label.new()
+	rnote.text = "お金・湯船・従業員などは最初から。家訓・伝説・年表は残ります"
+	rnote.add_theme_font_size_override("font_size", 12)
+	rnote.modulate = Color(1, 1, 1, 0.7)
+	rnote.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rb.add_child(rnote)
+	var cancel := Button.new()
+	cancel.text = "やめる"
+	cancel.pressed.connect(func(): _set_era_page(_era_page_era))
+	rb.add_child(cancel)
 
-	GameState.succeeded.connect(func(gen, gain): _show_notice("%sに宿を譲りました。時代は「%s」へ。宿の格 +%d" % [_gen_name(gen), GameState.era()["name"], gain]))
-	_set_era_tab(false)
+	# --- 年表のページ ---
+	_era_page_hist = VBoxContainer.new()
+	_era_page_hist.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	box.add_child(_era_page_hist)
+	var hs := ScrollContainer.new()
+	hs.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	hs.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_era_page_hist.add_child(hs)
+	_hist_label = Label.new()
+	_hist_label.add_theme_font_size_override("font_size", 12)
+	_hist_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_hist_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	hs.add_child(_hist_label)
 
-
-## 家訓の木の置き場所：根が上、3本の枝が2段目、葉が3段目に2つずつ
-func _kakun_rect(id: String) -> Rect2:
-	var col := {"a": 0, "b": 1, "c": 2}
-	if id == "k_r":
-		return Rect2(Vector2(243, 0), KAKUN_BUTTON)
-	var x0 := 6 + 212 * int(col.get(id.substr(2, 1), 0))
-	if id.length() == 3:
-		return Rect2(Vector2(x0 + 25, 40), KAKUN_BUTTON)
-	var leaf := Vector2(98, KAKUN_BUTTON.y)
-	return Rect2(Vector2(x0 + (102 if id.ends_with("2") else 0), 80), leaf)
-
-
-func _draw_kakun_lines() -> void:
-	for d in GameState.Eras.KAKUN:
-		if d["parent"] == "":
-			continue
-		var pr := _kakun_rect(d["parent"])
-		var cr := _kakun_rect(d["id"])
-		var a := pr.position + Vector2(pr.size.x / 2, pr.size.y)
-		var b := cr.position + Vector2(cr.size.x / 2, 0)
-		var col := Color(0.95, 0.8, 0.45) if GameState.kakun_learned(d["id"]) else Color(1, 1, 1, 0.3)
-		var mid := (a.y + b.y) / 2
-		_era_page_kakun.draw_polyline(PackedVector2Array([a, Vector2(a.x, mid), Vector2(b.x, mid), b]), col, 2.0)
+	GameState.succeeded.connect(func(gen, rule): _show_notice("%sに宿を譲りました。家訓「%s」を残し、時代は「%s」へ" % [_gen_name(gen), rule.get("name", ""), GameState.era()["name"]]))
+	_set_era_page(_era_page_era)
 
 
-func _set_era_tab(kakun: bool) -> void:
-	_era_page_era.visible = not kakun
-	_era_page_kakun.visible = kakun
-	_era_tab_era.button_pressed = not kakun
-	_era_tab_kakun.button_pressed = kakun
-	_era_confirm = false
+func _set_era_page(page: VBoxContainer) -> void:
+	if page == _era_page_rule and not GameState.era_goal_met():
+		page = _era_page_era
+	for p in [_era_page_era, _era_page_rule, _era_page_hist]:
+		p.visible = p == page
+	_era_tab_era.button_pressed = page != _era_page_hist
+	_era_tab_hist.button_pressed = page == _era_page_hist
+	_rule_shown = ""
 	_refresh_era()
 
 
-func _on_succeed_pressed() -> void:
-	if not _era_confirm:
-		_era_confirm = true
-		_refresh_era()
-		return
-	_era_confirm = false
+func _on_rule_chosen(id: String) -> void:
 	var picks := _era_legend_pick.duplicate()
-	_era_legend_pick = []
-	_era_legend_shown = ""
-	if GameState.succeed(picks):
+	if GameState.succeed(id, picks):
+		_era_legend_pick = []
+		_era_legend_shown = ""
+		_set_era_page(_era_page_era)
 		_open_overlay(_era_panel, false)
 
 
@@ -1533,6 +1530,44 @@ func _toggle_legend(i: int) -> void:
 	_refresh_era()
 
 
+## 家訓の候補のカード
+func _make_rule_card(id: String, feats: Dictionary) -> Button:
+	var d := GameState.Eras.kakun_def(id)
+	var card := Button.new()
+	card.custom_minimum_size = Vector2(196, 0)
+	card.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	card.pressed.connect(func(): _on_rule_chosen(id))
+	var col := VBoxContainer.new()
+	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	col.position = Vector2(8, 6)
+	col.size = Vector2(180, 100)
+	col.add_theme_constant_override("separation", 2)
+	card.add_child(col)
+	var n := GameState.rule_count(id)
+	var title := Label.new()
+	title.text = "「%s」%s" % [d["name"], "（%d回目）" % (n + 1) if n > 0 else ""]
+	title.add_theme_font_size_override("font_size", 14)
+	title.add_theme_color_override("font_color", Color(0.45, 0.12, 0.1))
+	col.add_child(title)
+	var desc := Label.new()
+	desc.text = d["desc"]
+	desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	desc.custom_minimum_size = Vector2(180, 0)
+	desc.add_theme_font_size_override("font_size", 12)
+	desc.add_theme_color_override("font_color", Color(0.25, 0.17, 0.12))
+	col.add_child(desc)
+	var why := Label.new()
+	var fk: String = d["feat"]
+	var fv := float(feats.get("earned_yen" if fk == "earned" else fk, 0.0))
+	why.text = "功績：" + _feat_text(fk, fv)
+	why.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	why.custom_minimum_size = Vector2(180, 0)
+	why.add_theme_font_size_override("font_size", 11)
+	why.add_theme_color_override("font_color", Color(0.55, 0.38, 0.2))
+	col.add_child(why)
+	return card
+
+
 func _refresh_era() -> void:
 	var era := GameState.era()
 	_era_button.text = "%s・%s" % [_gen_name(GameState.generation), era["name"]]
@@ -1541,7 +1576,7 @@ func _refresh_era() -> void:
 	_era_panel.position = _inn.position
 	if not _era_panel.visible:
 		return
-	_era_header.text = "%s　%s「%s」　宿の格 %d" % [_gen_name(GameState.generation), era["name"], era["title"], GameState.kaku_free()]
+	_era_header.text = "%s　%s「%s」　家訓 %d" % [_gen_name(GameState.generation), era["name"], era["title"], GameState.house_rules.size()]
 
 	if _era_page_era.visible:
 		_era_desc.text = era["desc"] + "。この時代の目標："
@@ -1580,24 +1615,46 @@ func _refresh_era() -> void:
 		if GameState.is_last_era():
 			next_name = "もう一度「%s」" % era["name"]
 		_era_succeed.disabled = not met
-		if _era_confirm and met:
-			_era_succeed.text = "本当に譲る？（お金・湯船・従業員は最初から）"
-		else:
-			_era_succeed.text = "代を譲る → %s（格 +%d）" % [next_name, GameState.kaku_preview()]
+		_era_succeed.text = "代を譲る → %s（家訓を選ぶ）" % next_name
 		var legends: Array = GameState.legends.map(func(l): return l["name"])
 		_era_note.text = "伝説：%s" % ("、".join(legends) if not legends.is_empty() else "まだいない")
-		if not GameState.history.is_empty():
-			_era_note.text += "　代々 %d代" % GameState.history.size()
+	elif _era_page_rule.visible:
+		var choices := GameState.rule_choices()
+		var key := str(choices) + str(GameState.house_rules.size())
+		if key != _rule_shown:
+			_rule_shown = key
+			for c in _rule_cards.get_children():
+				c.queue_free()
+			var feats := GameState.all_feats()
+			for id in choices:
+				_rule_cards.add_child(_make_rule_card(id, feats))
 	else:
-		for id in _kakun_buttons:
-			var b: Button = _kakun_buttons[id]
+		_hist_label.text = _history_text()
+
+
+## 年表：代々の家訓の効き目と、各代の記録
+func _history_text() -> String:
+	var lines := []
+	if GameState.house_rules.is_empty():
+		lines.append("まだ家訓はありません。代を譲るときに、その代の功績から1つ選んで残せます。")
+	else:
+		var counts := {}
+		for r in GameState.house_rules:
+			counts[r["id"]] = int(counts.get(r["id"], 0)) + 1
+		var parts := []
+		for id in counts:
 			var d := GameState.Eras.kakun_def(id)
-			var learned := GameState.kakun_learned(id)
-			b.text = "%s（%d）" % [d["name"], d["cost"]] if not learned else d["name"]
-			b.disabled = not learned and not GameState.can_learn_kakun(id)
-			b.modulate = Color(1, 0.9, 0.6) if learned else Color.WHITE
-		_kakun_hint.text = _kakun_hover if _kakun_hover != "" else "家訓は代を越えてずっと残る。宿の格は代を譲るともらえる"
-		_era_page_kakun.queue_redraw()
+			parts.append("「%s」%s（%s）" % [d["name"], "×%d" % counts[id] if counts[id] > 1 else "", d["desc"]])
+		lines.append("代々の家訓：" + "　".join(parts))
+	for h in GameState.history:
+		var rule := GameState.Eras.kakun_def(str(h.get("rule", "")))
+		var legends: Array = h.get("legends", [])
+		lines.append("%s・%s　%s円　★%d・源泉%d　家訓「%s」%s" % [
+			_gen_name(int(h["generation"])), h.get("era", ""), _format(float(h.get("earned", 0))),
+			int(h.get("stars", 0)), int(h.get("springs", 0)), rule.get("name", "―"),
+			"　伝説：" + "、".join(legends) if not legends.is_empty() else ""])
+	lines.append("%s・%s（いま）" % [_gen_name(GameState.generation), GameState.era()["name"]])
+	return "\n".join(lines)
 
 
 # ---------------------------------------------------------------- オート
