@@ -171,7 +171,94 @@ const DEFS := {
 			{"name": "勉強会", "desc": "ほかの従業員の経験値 +10%", "effect": {"team_xp": 0.10}},
 		],
 	},
+	# ---- 上級職：職歴（その役割で働いた長さ）と資格がそろうと転職できる。雇用所には来ない
+	"女将": {
+		"art": "okami", "hat": "", "unlock": 1, "rating": "inn", "advanced": true,
+		"requires": {"career": {"受付": 2, "仲居": 2}, "license": "egao1"},
+		"desc": "宿の顔。収入・客の報酬・宿の評価がまとめて上がる",
+		"weights": {"愛想": 0.6, "知恵": 0.2, "器用": 0.2},
+		"per_lv": {"flat": 1.0, "guest_reward": 0.04, "rating_inn": 5, "mult": 0.02},
+		"specials": [
+			{"name": "女将の挨拶", "desc": "客の報酬 +25%", "effect": {"guest_reward": 0.25}},
+			{"name": "宿の顔", "desc": "イベントが8%よく起きる", "effect": {"event_gap": 0.08}},
+		],
+	},
+	"板長": {
+		"art": "itacho", "hat": "", "unlock": 1, "rating": "food", "advanced": true,
+		"requires": {"career": {"料理人": 3}, "license": "houchou2"},
+		"desc": "台所の長。収入全体と料理の評価が大きく上がる",
+		"weights": {"器用": 0.7, "知恵": 0.3},
+		"per_lv": {"mult": 0.08, "rating_food": 5, "cook": 1.5},
+		"specials": [
+			{"name": "名物の献立", "desc": "客の報酬 +25%", "effect": {"guest_reward": 0.25}},
+			{"name": "弟子を育てる", "desc": "ほかの従業員の経験値 +10%", "effect": {"team_xp": 0.10}},
+		],
+	},
+	"湯守": {
+		"art": "yumori", "hat": "band", "unlock": 1, "rating": "onsen", "advanced": true,
+		"requires": {"career": {"湯番": 3}, "license": "yukagen"},
+		"desc": "源泉を守る名人。湯船の収入と温泉の評価が大きく上がる",
+		"weights": {"体力": 0.4, "器用": 0.4, "知恵": 0.2},
+		"per_lv": {"bath": 0.18, "rating_onsen": 5},
+		"specials": [
+			{"name": "湯の声を聞く", "desc": "採掘 +30%", "effect": {"drill_speed": 0.30}},
+			{"name": "山の守り", "desc": "サル・タヌキ・イノシシを自動で追い払う", "effect": {"guard": ["monkey", "tanuki", "boar"]}},
+		],
+	},
+	"支配人": {
+		"art": "shihainin", "hat": "", "unlock": 1, "rating": "inn", "advanced": true,
+		"requires": {"career": {"番頭": 2, "広報": 1}, "license": "soroban"},
+		"desc": "宿の経営。収入全体・値引き・ほかの人の育ちが上がる",
+		"weights": {"知恵": 0.7, "愛想": 0.3},
+		"per_lv": {"mult": 0.05, "team_xp": 0.03, "cost_discount": 0.005},
+		"specials": [
+			{"name": "経営の才", "desc": "湯船と改装の値段 −8%", "effect": {"cost_discount": 0.08}},
+			{"name": "人事の目", "desc": "ほかの従業員の経験値 +15%", "effect": {"team_xp": 0.15}},
+		],
+	},
+	"マタギ": {
+		"art": "matagi", "hat": "kasa", "unlock": 1, "rating": "food", "advanced": true,
+		"requires": {"career": {"猟師": 2, "山菜採り": 1}, "license": "yamaaruki"},
+		"desc": "山の達人。肉と山菜をとり、クマも追い払う",
+		"weights": {"胆力": 0.5, "体力": 0.3, "知恵": 0.2},
+		"per_lv": {"produce_meat": 0.03, "produce_sansai": 0.02, "chase_reward": 0.06},
+		"specials": [
+			{"name": "クマ撃ち", "desc": "クマを自動で追い払う", "effect": {"guard": ["bear", "boar"]}},
+			{"name": "山の恵み", "desc": "客の報酬 +15%", "effect": {"guest_reward": 0.15}},
+		],
+	},
+	"技師長": {
+		"art": "gishi", "hat": "goggles", "unlock": 1, "rating": "onsen", "advanced": true,
+		"requires": {"career": {"エンジニア": 2, "SE": 1}, "license": "karakuri"},
+		"desc": "設備と仕組みの長。値引き・採掘・留守中の時間が上がる",
+		"weights": {"知恵": 0.6, "器用": 0.4},
+		"per_lv": {"cost_discount": 0.015, "drill_speed": 0.06, "offline_hours": 0.25, "rating_onsen": 2},
+		"specials": [
+			{"name": "全自動化", "desc": "留守中に進む時間 +3時間", "effect": {"offline_hours": 3.0}},
+			{"name": "最新設備", "desc": "採掘 +40%", "effect": {"drill_speed": 0.40}},
+		],
+	},
 }
+
+## 職歴：その役割で働いた時間（秒）でランクが上がる。ランクが高いほどその役割での働き +
+const CAREER_RANKS := [
+	{"name": "見習い", "sec": 0.0, "power": 0.0},
+	{"name": "一人前", "sec": 1800.0, "power": 0.10},
+	{"name": "熟練", "sec": 7200.0, "power": 0.25},
+	{"name": "達人", "sec": 21600.0, "power": 0.50},
+]
+
+
+static func career_rank(sec: float) -> int:
+	var r := 0
+	for i in CAREER_RANKS.size():
+		if sec >= float(CAREER_RANKS[i]["sec"]):
+			r = i
+	return r
+
+
+static func is_advanced(role: String) -> bool:
+	return bool(get_def(role).get("advanced", false))
 
 ## 用心棒がこのレベル以上なら、その動物を自動で追い払う
 const GUARD_LEVELS := {"monkey": 3, "tanuki": 3, "boar": 6, "bear": 10}
@@ -196,5 +283,11 @@ static func get_def(role: String) -> Dictionary:
 	return DEFS.get(role, {})
 
 
+## 雇用所のランクで解放される役割（上級職は入らない）
 static func unlocked(office_level: int) -> Array:
-	return DEFS.keys().filter(func(r): return int(DEFS[r]["unlock"]) <= office_level)
+	return DEFS.keys().filter(func(r): return not DEFS[r].get("advanced", false) and int(DEFS[r]["unlock"]) <= office_level)
+
+
+## 上級職の一覧
+static func advanced() -> Array:
+	return DEFS.keys().filter(func(r): return DEFS[r].get("advanced", false))

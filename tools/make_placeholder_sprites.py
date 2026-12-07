@@ -266,6 +266,12 @@ ROLE_BODY = {
     "engineer": {"X": "G", "Y": "y"},
     "pr": {"X": "z", "Y": "w"},
     "se": {"X": "D", "Y": "c"},
+    "okami": {"X": "e", "Y": "y"},
+    "itacho": {"X": "w", "Y": "x"},
+    "yumori": {"X": "e", "Y": "y"},
+    "shihainin": {"X": "x", "Y": "r"},
+    "matagi": {"X": "o", "Y": "t"},
+    "gishi": {"X": "D", "Y": "y"},
 }
 
 _E = ".........."
