@@ -64,6 +64,7 @@ func _ready() -> void:
 	GameState.spring_found.connect(func(sp): _show_notice("%sを掘り当てました！ 収入が×%.2fになります" % [sp["name"], sp["mult"]]))
 	Events.started.connect(func(_ev): _refresh(); _update_click_area())
 	Events.ended.connect(_on_event_ended)
+	Events.rewarded.connect(func(_a): _pulse_coins())
 	_refresh()
 	_show_offline_notice()
 
@@ -89,9 +90,7 @@ func _build_ui() -> void:
 	_inn = Panel.new()
 	_inn.position = _inn_position()
 	_inn.size = INN_SIZE
-	var style := StyleBoxFlat.new()
-	style.bg_color = Color(0.32, 0.22, 0.17, 0.92)   # 木の色（仮）
-	style.set_corner_radius_all(10)
+	var style := _panel_style(Color(0.32, 0.22, 0.17, 0.92))
 	_inn.add_theme_stylebox_override("panel", style)
 	add_child(_inn)
 
@@ -176,6 +175,9 @@ func _build_ui() -> void:
 	_build_equip_panel()
 	_build_staff_skill_panel()
 	_build_rating_panel()
+	var theme := _make_theme()
+	for c in [_inn, _skill_panel, _equip_panel, _staff_skill_panel, _rating_panel, _event_panel]:
+		c.theme = theme
 
 	_notice_label = Label.new()
 	_notice_label.size = Vector2(INN_SIZE.x, 24)
@@ -189,9 +191,7 @@ func _build_ui() -> void:
 func _build_skill_panel() -> void:
 	_skill_panel = Panel.new()
 	_skill_panel.size = INN_SIZE
-	var style := StyleBoxFlat.new()
-	style.bg_color = Color(0.22, 0.18, 0.15, 0.97)
-	style.set_corner_radius_all(10)
+	var style := _panel_style(Color(0.22, 0.18, 0.15, 0.97))
 	_skill_panel.add_theme_stylebox_override("panel", style)
 	_skill_panel.visible = false
 	add_child(_skill_panel)
@@ -244,9 +244,7 @@ func _build_skill_panel() -> void:
 func _build_equip_panel() -> void:
 	_equip_panel = Panel.new()
 	_equip_panel.size = INN_SIZE
-	var style := StyleBoxFlat.new()
-	style.bg_color = Color(0.2, 0.2, 0.17, 0.97)
-	style.set_corner_radius_all(10)
+	var style := _panel_style(Color(0.2, 0.2, 0.17, 0.97))
 	_equip_panel.add_theme_stylebox_override("panel", style)
 	_equip_panel.visible = false
 	add_child(_equip_panel)
@@ -328,9 +326,7 @@ func _on_equip_pressed(id: String) -> void:
 func _build_staff_skill_panel() -> void:
 	_staff_skill_panel = Panel.new()
 	_staff_skill_panel.size = INN_SIZE
-	var style := StyleBoxFlat.new()
-	style.bg_color = Color(0.16, 0.19, 0.25, 0.97)
-	style.set_corner_radius_all(10)
+	var style := _panel_style(Color(0.16, 0.19, 0.25, 0.97))
 	_staff_skill_panel.add_theme_stylebox_override("panel", style)
 	_staff_skill_panel.visible = false
 	add_child(_staff_skill_panel)
@@ -435,9 +431,7 @@ func _open_overlay(panel: Panel, open: bool) -> void:
 func _build_rating_panel() -> void:
 	_rating_panel = Panel.new()
 	_rating_panel.size = INN_SIZE
-	var style := StyleBoxFlat.new()
-	style.bg_color = Color(0.17, 0.21, 0.2, 0.97)
-	style.set_corner_radius_all(10)
+	var style := _panel_style(Color(0.17, 0.21, 0.2, 0.97))
 	_rating_panel.add_theme_stylebox_override("panel", style)
 	_rating_panel.visible = false
 	add_child(_rating_panel)
@@ -553,9 +547,7 @@ func _refresh_skills() -> void:
 func _build_event_bar() -> void:
 	_event_panel = Panel.new()
 	_event_panel.size = Vector2(INN_SIZE.x, EVENT_HEIGHT)
-	var style := StyleBoxFlat.new()
-	style.bg_color = Color(0.18, 0.2, 0.26, 0.92)
-	style.set_corner_radius_all(10)
+	var style := _panel_style(Color(0.18, 0.2, 0.26, 0.92))
 	_event_panel.add_theme_stylebox_override("panel", style)
 	_event_panel.visible = false
 	add_child(_event_panel)
@@ -674,6 +666,9 @@ func _refresh_event() -> void:
 	if _event_panel.visible != has_event:
 		_event_panel.visible = has_event
 		_update_click_area()
+		if has_event:   # ふわっと出す
+			_event_panel.modulate.a = 0.0
+			create_tween().tween_property(_event_panel, "modulate:a", 1.0, 0.3)
 	if not has_event:
 		return
 	var left := int(ceil(float(Events.active["remaining"])))
@@ -826,6 +821,62 @@ func _on_quit_pressed() -> void:
 
 
 ## 1234567 → "1,234,567"
+# ---------------------------------------------------------------- 見た目
+
+## パネルの見た目：角丸に、明るい木の縁取りと影
+func _panel_style(bg: Color) -> StyleBoxFlat:
+	var style := StyleBoxFlat.new()
+	style.bg_color = bg
+	style.set_corner_radius_all(10)
+	style.set_border_width_all(2)
+	style.border_color = Color(0.72, 0.53, 0.33)
+	style.shadow_color = Color(0, 0, 0, 0.3)
+	style.shadow_size = 4
+	return style
+
+
+## ボタンと文字の見た目（和紙のような生成り色のボタン）
+func _make_theme() -> Theme:
+	var t := Theme.new()
+	var states := {
+		"normal": Color(0.96, 0.9, 0.77),
+		"hover": Color(1.0, 0.96, 0.86),
+		"pressed": Color(0.86, 0.76, 0.6),
+		"disabled": Color(0.55, 0.5, 0.45, 0.55),
+		"focus": Color(0, 0, 0, 0),
+	}
+	for st in states:
+		var box := StyleBoxFlat.new()
+		box.bg_color = states[st]
+		box.set_corner_radius_all(6)
+		box.content_margin_left = 8
+		box.content_margin_right = 8
+		box.content_margin_top = 2
+		box.content_margin_bottom = 2
+		if st != "focus":
+			box.set_border_width_all(1)
+			box.border_color = Color(0.55, 0.37, 0.23, 0.9 if st != "disabled" else 0.4)
+		if st == "normal" or st == "hover":
+			box.border_width_bottom = 3     # 下だけ太くして、押せる感じに
+		t.set_stylebox(st, "Button", box)
+	var ink := Color(0.3, 0.19, 0.12)
+	t.set_color("font_color", "Button", ink)
+	t.set_color("font_hover_color", "Button", ink)
+	t.set_color("font_pressed_color", "Button", ink)
+	t.set_color("font_focus_color", "Button", ink)
+	t.set_color("font_disabled_color", "Button", Color(0.95, 0.9, 0.82, 0.6))
+	t.set_color("font_color", "Label", Color(0.99, 0.96, 0.9))
+	return t
+
+
+## お金が増えたときに、所持金の文字をぽんっと大きくする
+func _pulse_coins() -> void:
+	_coin_label.pivot_offset = Vector2(0, _coin_label.size.y / 2)
+	var tw := create_tween()
+	tw.tween_property(_coin_label, "scale", Vector2(1.15, 1.15), 0.1)
+	tw.tween_property(_coin_label, "scale", Vector2.ONE, 0.25).set_trans(Tween.TRANS_BACK)
+
+
 ## 従業員の立ち絵（役割で服が変わる）
 func _portrait_path(member: Dictionary) -> String:
 	var art: Array = GameState.ROLE_ART.get(member["role"], ["desk", ""])

@@ -24,6 +24,8 @@ var _drill: Sprite2D
 var _tamed: Dictionary = {}   # 動物id → Sprite2D
 var _guest_timer := 3.0
 var _steam_timer := 0.0
+var _coin_timer := 0.0
+const COIN_EVERY := 2.5       # 湯船の上に「+○円」を出す間隔（秒）
 var _rng := RandomNumberGenerator.new()
 
 
@@ -37,6 +39,8 @@ func _ready() -> void:
 	GameState.changed.connect(_sync)
 	Events.started.connect(func(_ev): _sync_event())
 	Events.ended.connect(func(_ev, _r): _sync_event(); _sync_tamed())
+	Events.rewarded.connect(_on_rewarded)
+	GameState.staff_leveled.connect(_on_staff_leveled)
 
 
 ## 景色の右下の角（ウィンドウ内の座標）を受け取って並べ直す
@@ -61,6 +65,13 @@ func _process(delta: float) -> void:
 		for s in _steams:
 			s.frame = (s.frame + 1) % 3
 
+	# 湯船の上に、稼いだお金をふわっと出す
+	_coin_timer += delta
+	if _coin_timer >= COIN_EVERY and not _tubs.is_empty():
+		_coin_timer = 0.0
+		var tub: Sprite2D = _tubs[_rng.randi_range(0, _tubs.size() - 1)]
+		_float_text("+%s円" % _short(GameState.rate() * COIN_EVERY), tub.position + Vector2(6, -44), Color(1.0, 0.86, 0.35), 14)
+
 	# 客をときどき入口から送り出す
 	_guest_timer -= delta
 	if _guest_timer <= 0.0:
@@ -82,7 +93,7 @@ func outline_points() -> PackedVector2Array:
 	var bottom := _ground + 8
 	var inn_w := _inn.texture.get_width() * SCALE
 	var inn_h := _inn.texture.get_height() * SCALE + 4
-	var strip := 60.0                                   # 人・湯船・湯気が収まる高さ
+	var strip := 84.0                                   # 人・湯船・湯気・浮かぶ文字が収まる高さ
 	var drill_w := _drill.texture.get_width() * SCALE
 	var drill_h := _drill.texture.get_height() * SCALE + 4
 	var right := _left + WIDTH
@@ -172,6 +183,7 @@ func _sync_event() -> void:
 	if tex == "":
 		return
 	_event_animal = _sprite(tex, 2 if tex.begins_with("guest_") else 1)
+	_pop_in(_event_animal)
 	var h := _event_animal.texture.get_height() * SCALE
 	if id == "monkey" and not _tubs.is_empty():
 		_event_animal.position = _tubs[0].position + Vector2(18, -h + 12)   # 湯船につかるサル
@@ -254,6 +266,60 @@ func _step(sp: Sprite2D, x: float) -> void:
 		return
 	sp.position.x = x
 	sp.frame = posmod(int(x / 8.0), 2)
+
+
+# ---------------------------------------------------------------- 演出
+
+## ふわっと浮かんで消える文字
+func _float_text(text: String, pos: Vector2, color: Color, size: int) -> void:
+	var label := Label.new()
+	label.text = text
+	label.add_theme_font_size_override("font_size", size)
+	label.add_theme_color_override("font_color", color)
+	label.add_theme_color_override("font_outline_color", Color(0.2, 0.12, 0.08))
+	label.add_theme_constant_override("outline_size", 5)
+	label.position = pos
+	label.z_index = 10
+	add_child(label)
+	var tw := create_tween().set_parallel()
+	tw.tween_property(label, "position:y", pos.y - 16, 1.4).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
+	tw.tween_property(label, "modulate:a", 0.0, 1.4).set_ease(Tween.EASE_IN)
+	tw.chain().tween_callback(label.queue_free)
+
+
+## ぽんっと出てくる（大きさ0から少し行き過ぎて戻る）
+func _pop_in(sp: Node2D) -> void:
+	var full := sp.scale
+	sp.scale = Vector2.ZERO
+	create_tween().tween_property(sp, "scale", full, 0.35).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+
+
+func _on_rewarded(amount: float) -> void:
+	_float_text("+%s円" % _short(amount), Vector2(_area_x(0.45), _ground - 80), Color(1.0, 0.8, 0.25), 20)
+
+
+## レベルが上がった従業員がぴょんと跳ねて「Lv UP!」
+func _on_staff_leveled(member: Dictionary) -> void:
+	var i := GameState.staff.find(member)
+	if i < 0 or i >= _staff_sprites.size():
+		return
+	var sp := _staff_sprites[i]
+	var y := sp.offset.y
+	var tw := create_tween()
+	tw.tween_property(sp, "offset:y", y - 4.0, 0.15).set_ease(Tween.EASE_OUT)
+	tw.tween_property(sp, "offset:y", y, 0.2).set_ease(Tween.EASE_IN).set_trans(Tween.TRANS_BOUNCE)
+	_float_text("Lv UP!", sp.position + Vector2(-6, -22), Color(0.55, 0.95, 1.0), 14)
+
+
+## 大きな数を短く（12,345 → 1.2万）
+func _short(v: float) -> String:
+	if v >= 100000000.0:
+		return "%.1f億" % (v / 100000000.0)
+	if v >= 10000.0:
+		return "%.1f万" % (v / 10000.0)
+	if v >= 10.0:
+		return str(int(v))
+	return "%.1f" % v
 
 
 # ---------------------------------------------------------------- 道具

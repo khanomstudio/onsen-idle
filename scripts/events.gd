@@ -5,6 +5,7 @@ extends Node
 
 signal started(ev: Dictionary)
 signal ended(ev: Dictionary, result: String)
+signal rewarded(amount: float)   # おもてなし・追い払いでお金をもらったとき（演出用）
 
 const FIRST_GAP := Vector2(20.0, 40.0)    # 起動してから最初のイベントまで（秒）
 const GAP := Vector2(60.0, 150.0)         # イベントとイベントの間（秒）
@@ -90,7 +91,7 @@ func can_chase() -> bool:
 func chase() -> void:
 	if not can_chase():
 		return
-	GameState.earn(GameState.rate() * float(current()["reward_sec"]) * (1.0 + GameState.bonus("chase_reward")))
+	_reward(GameState.rate() * float(current()["reward_sec"]) * (1.0 + GameState.bonus("chase_reward")))
 	_finish("chased")
 	if _rng.randf() < 0.3:
 		GameState.give_item()
@@ -120,7 +121,7 @@ func welcome() -> void:
 	var def := current()
 	if def.is_empty() or def["kind"] != "guest":
 		return
-	GameState.earn(GameState.rate() * float(def["reward_sec"]) * (1.0 + GameState.bonus("guest_reward")) * GameState.food_multiplier())
+	_reward(GameState.rate() * float(def["reward_sec"]) * (1.0 + GameState.bonus("guest_reward")) * GameState.food_multiplier())
 	_finish("welcomed")
 	if _rng.randf() < 0.4:
 		GameState.give_item()
@@ -180,21 +181,26 @@ func _start(id: String) -> void:
 		return
 	# スキル「見張り小屋」：クマ以外の動物を自動で追い払う
 	if def["kind"] == "animal" and id != "bear" and GameState.skill_sum("auto_chase") > 0.0:
-		GameState.earn(GameState.rate() * float(def["reward_sec"]))
+		_reward(GameState.rate() * float(def["reward_sec"]))
 		_finish("guarded")
 		return
 	# 従業員スキル「見張り番」「山の主」
 	if def["kind"] == "animal" and GameState.is_guarded(id):
-		GameState.earn(GameState.rate() * float(def["reward_sec"]) * (1.0 + GameState.bonus("chase_reward")))
+		_reward(GameState.rate() * float(def["reward_sec"]) * (1.0 + GameState.bonus("chase_reward")))
 		_finish("guarded")
 		return
 	# 湯番が育っていれば、サルは自動で追い払う
 	if id == "monkey":
 		for m in GameState.staff:
 			if m["role"] == "湯番" and int(m["level"]) >= GUARD_LEVEL:
-				GameState.earn(GameState.rate() * float(DEFS[id]["reward_sec"]))
+				_reward(GameState.rate() * float(DEFS[id]["reward_sec"]))
 				_finish("guarded")
 				return
+
+
+func _reward(amount: float) -> void:
+	GameState.earn(amount)
+	rewarded.emit(amount)
 
 
 func _finish(result: String) -> void:
