@@ -9,6 +9,7 @@ signal blend_made(def: Dictionary, first: bool)   # 湯を混ぜた（first は�
 signal married(a: Dictionary, b: Dictionary)
 signal raid_changed(phase: String)               # 襲撃："warn" / "wave" / "won" / "lost" / "clear"
 signal stray_arrived(species: String)            # 時代の珍しい子が軒下に来た（迎えるまで待っている）
+signal combo_found(def: Dictionary)                 # 組み合わせをはじめて見つけた
 signal day_started(daily: Dictionary, birthdays: Array)   # 日付が変わった（今日の小さな出来事・誕生日の人）
 signal story_page(chapter: int, page: int)         # 女将の日記に新しいページ
 signal book_milestone(level: int)                  # 宿の図鑑が10件ふえた（level = 10件ごとの段）
@@ -44,6 +45,7 @@ const Requests := preload("res://scripts/requests.gd")
 const Story := preload("res://scripts/story.gd")
 const Seasons := preload("res://scripts/seasons.gd")
 const Regulars := preload("res://scripts/regulars.gd")
+const Combos := preload("res://scripts/combos.gd")
 
 const SAVE_PATH := "user://save.json"
 const OFFLINE_CAP_SEC := 8 * 3600   # 留守中に進むのは最大8時間ぶん
@@ -116,6 +118,8 @@ var pet_book: Dictionary = {}       # 図鑑（代を越えて残る）：飼っ
 var dish_book: Dictionary = {}      # 図鑑：名物にしたことのある料理の id → 回数
 var festival_book: Dictionary = {}  # 図鑑：見たことのある復活祭の id → 回数
 var era_book: Dictionary = {}       # 図鑑：営んだことのある時代の名前 → 1
+var combo_book: Dictionary = {}     # 見つけた組み合わせ（代を越えて残る）：id → 1
+var combos_on: Array = []           # いまそろっている組み合わせの id（2秒ごとに見る）
 var regulars: Dictionary = {}       # 常連客（代を越えて残る）：id → {friend, gens, last_gen}
 var last_day: String = ""          # 今日の出来事を知らせた日（"2026-12-07"）
 var _date: Dictionary = {}          # いまの日付（2秒ごとに読む）
@@ -236,7 +240,7 @@ func rate() -> float:
 	for member in staff:
 		item_income += Items.effect(member.get("item", ""), "income")
 	var base := (baths * 1.0 * (1.0 + role_sum("bath")) + role_sum("flat")) * (1.0 + role_sum("mult"))
-	return base * (1.0 + skill_sum("income") + item_income + kakun_sum("income")) * onsen_multiplier() * star_multiplier() * spring_multiplier() * Events.income_multiplier() * totonoi_multiplier() * (1.0 + blend_effect("income")) * festival_multiplier("matsuri", 1.5) * book_multiplier()
+	return base * (1.0 + skill_sum("income") + item_income + kakun_sum("income")) * onsen_multiplier() * star_multiplier() * spring_multiplier() * Events.income_multiplier() * totonoi_multiplier() * (1.0 + blend_effect("income")) * festival_multiplier("matsuri", 1.5) * book_multiplier() * combo_multiplier()
 
 
 ## ととのいの倍率（家訓「湯治の極意」で上がる）
@@ -539,6 +543,10 @@ func book_sections() -> Array:
 		e.append({"name": f["name"], "got": festival_book.has(f["id"])})
 	out.append({"name": "復活祭", "entries": e})
 	e = []
+	for d in Combos.LIST:
+		e.append({"name": d["name"] + ("（いまそろっている）" if d["id"] in combos_on else ""), "got": combo_book.has(d["id"]), "hint": d["hint"]})
+	out.append({"name": "組み合わせ", "entries": e})
+	e = []
 	for d in Regulars.LIST:
 		e.append({"name": d["short"], "got": regulars.has(d["id"])})
 	out.append({"name": "常連客", "entries": e})
@@ -576,12 +584,62 @@ func _tick_book(delta: float) -> void:
 		dish_book[dish] = 1
 	_tick_story()
 	_tick_day()
+	_tick_combos()
 	var lv := book_count().x / BOOK_STEP
 	if lv > book_level:
 		book_level = lv
 		jot("宿の図鑑が%d件になった。収入がずっと +%d%%" % [lv * BOOK_STEP, int(round(BOOK_BONUS * 100.0 * lv))], true)
 		book_milestone.emit(lv)
 		changed.emit()
+
+
+# ---------------------------------------------------------------- 組み合わせの発見
+
+func combo_met(def: Dictionary) -> bool:
+	var need: Dictionary = def["need"]
+	for k in need:
+		var want := str(need[k])
+		match k:
+			"spring":
+				if not springs.has(want):
+					return false
+			"blend":
+				if blend != want:
+					return false
+			"dish":
+				if dish != want:
+					return false
+			"season":
+				if Seasons.season_id(int(today()["month"])) != want:
+					return false
+			"policy":
+				if policy != want:
+					return false
+	return true
+
+
+func _tick_combos() -> void:
+	if opening != "":
+		return
+	var on := []
+	for def in Combos.LIST:
+		if combo_met(def):
+			on.append(def["id"])
+			if not combo_book.has(def["id"]):
+				combo_book[def["id"]] = 1
+				earn(rate() * Combos.FOUND_SEC)
+				jot("組み合わせ「%s」を見つけた！ %s" % [def["name"], def["line"]], true)
+				combo_found.emit(def)
+	if on != combos_on:
+		combos_on = on
+		changed.emit()
+
+
+func combo_multiplier() -> float:
+	var v := 0.0
+	for id in combos_on:
+		v += float(Combos.get_def(id).get("value", 0.0))
+	return 1.0 + v
 
 
 # ---------------------------------------------------------------- 常連客
@@ -2402,6 +2460,7 @@ func _load_generations(data: Dictionary) -> void:
 	book_level = int(data.get("book_level", 0))
 	story_pages = _load_counts(data.get("story_pages", {}))
 	last_day = str(data.get("last_day", ""))
+	combo_book = _load_counts(data.get("combo_book", {}))
 	regulars = {}
 	var rg = data.get("regulars", {})
 	if typeof(rg) == TYPE_DICTIONARY:
@@ -3252,6 +3311,7 @@ func save_game() -> void:
 		"story_pages": story_pages,
 		"last_day": last_day,
 		"regulars": regulars,
+		"combo_book": combo_book,
 		"story_unread": story_unread,
 		"requests": requests,
 		"requests_done": requests_done,
@@ -3324,6 +3384,8 @@ func new_game() -> void:
 	story_pages = {}
 	story_unread = 0
 	regulars = {}
+	combo_book = {}
+	combos_on = []
 	tally = {}
 	requests = []
 	requests_done = 0
