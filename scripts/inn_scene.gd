@@ -77,6 +77,23 @@ func _process(delta: float) -> void:
 		_event_animal.offset.y = -absf(sin(Time.get_ticks_msec() / 150.0)) * 2.0
 
 
+## 景色が描かれる範囲の外形（左下から時計回りに、景色の右端まで）。
+## Windows では「クリックできる範囲」の外は描かれないので、main.gd がこれを範囲に含める。
+func outline_points() -> PackedVector2Array:
+	var bottom := _ground + 8
+	var inn_w := _inn.texture.get_width() * SCALE
+	var inn_h := _inn.texture.get_height() * SCALE + 4
+	var strip := 60.0                                   # 人・湯船・湯気が収まる高さ
+	var right := _left + WIDTH
+	return PackedVector2Array([
+		Vector2(_left, bottom),
+		Vector2(_left, _ground - inn_h),
+		Vector2(_left + inn_w, _ground - inn_h),
+		Vector2(_left + inn_w, _ground - strip),
+		Vector2(right, _ground - strip),
+	])
+
+
 # ---------------------------------------------------------------- 同期
 
 func _sync() -> void:

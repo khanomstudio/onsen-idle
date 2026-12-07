@@ -14,6 +14,7 @@ var _coin_label: Label
 var _rate_label: Label
 var _notice_label: Label
 var _notice_tween: Tween
+var _notice_on := false
 var _upgrade_button: Button
 var _hire_button: Button
 var _drill_label: Label
@@ -141,6 +142,9 @@ func _build_ui() -> void:
 	_build_event_bar()
 
 	_notice_label = Label.new()
+	_notice_label.size = Vector2(INN_SIZE.x, 24)
+	_notice_label.clip_text = true
+	_notice_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_notice_label.modulate = Color(1, 1, 1, 0)
 	add_child(_notice_label)
 
@@ -189,14 +193,24 @@ func _update_click_area() -> void:
 	_scene.place(Vector2(_inn.position.x - 16, get_window().size.y - 8))
 	_event_panel.position = _inn.position - Vector2(0, EVENT_HEIGHT + EVENT_GAP)
 	_notice_label.position = _event_panel.position - Vector2(0, 24)
-	var p := _inn.position
-	var s := _inn.size
+
+	# クリックできる範囲（＝Windowsでは描かれる範囲）を、景色・宿パネル・イベント帯・お知らせを囲む1つの多角形にする。
+	# この外側は透明で、クリックは後ろのアプリに抜ける。
+	var bottom := float(get_window().size.y)
+	var top := _inn.position.y
 	if _event_panel.visible:
-		p = _event_panel.position
-		s = Vector2(INN_SIZE.x, INN_SIZE.y + EVENT_HEIGHT + EVENT_GAP)
-	DisplayServer.window_set_mouse_passthrough(PackedVector2Array([
-		p, p + Vector2(s.x, 0), p + s, p + Vector2(0, s.y),
-	]))
+		top = _event_panel.position.y
+	if _notice_on:
+		top = _notice_label.position.y
+	var x0 := _inn.position.x
+	var x1 := _inn.position.x + INN_SIZE.x
+	var pts: PackedVector2Array = _scene.outline_points()
+	var scene_top: float = pts[pts.size() - 1].y
+	pts.append(Vector2(x0, scene_top))
+	pts.append(Vector2(x0, top))
+	pts.append(Vector2(x1, top))
+	pts.append(Vector2(x1, bottom))
+	DisplayServer.window_set_mouse_passthrough(pts)
 
 
 func _refresh() -> void:
@@ -344,12 +358,20 @@ func _show_offline_notice() -> void:
 
 func _show_notice(text: String) -> void:
 	_notice_label.text = text
+	_notice_on = true
+	_update_click_area()
 	if _notice_tween:
 		_notice_tween.kill()
 	_notice_tween = create_tween()
 	_notice_tween.tween_property(_notice_label, "modulate:a", 1.0, 0.3)
 	_notice_tween.tween_interval(4.0)
 	_notice_tween.tween_property(_notice_label, "modulate:a", 0.0, 0.8)
+	_notice_tween.tween_callback(_hide_notice)
+
+
+func _hide_notice() -> void:
+	_notice_on = false
+	_update_click_area()
 
 
 func _on_quit_pressed() -> void:
