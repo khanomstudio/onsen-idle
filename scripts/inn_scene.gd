@@ -702,7 +702,7 @@ func _pose(sp: Sprite2D, frame: int) -> void:
 		var left: bool = sp.get_meta("facing_left", false)
 		var key := "side_left" if left else "side_right"
 		var side = sp.get_meta(key) if sp.has_meta(key) else null
-		var front = sp.get_meta("front") if sp.has_meta("front") else null   # 客は正面の絵がないので、止まっても横向きのまま
+		var front = sp.get_meta("front") if sp.has_meta("front") else null   # 正面の絵がなければ、止まっても横向きのまま
 		if side is Texture2D and (walking or not front is Texture2D):
 			sp.texture = side
 			sp.flip_h = false
@@ -912,7 +912,7 @@ func _staff_sprite(member: Dictionary) -> Sprite2D:
 	return body
 
 
-## 水彩の客：左右の横向きの絵だけ。子どもは小さめ
+## 水彩の客：左右の横向きの絵と、あれば正面の絵（guest_<種類>.png）。子どもは小さめ
 func _wc_guest(kind: String) -> Sprite2D:
 	var sp := Sprite2D.new()
 	var right: Texture2D = load(CHIBI + "guest_%s_right.png" % kind)
@@ -924,6 +924,11 @@ func _wc_guest(kind: String) -> Sprite2D:
 	sp.set_meta("base_w", right.get_width())
 	sp.set_meta("side_right", right)
 	sp.set_meta("side_left", load(CHIBI + "guest_%s_left.png" % kind))
+	var front_path := CHIBI + "guest_%s.png" % kind
+	if ResourceLoader.exists(front_path):   # 正面の絵があれば、止まったときは正面を向く
+		var front: Texture2D = load(front_path)
+		sp.set_meta("front", front)
+		sp.set_meta("base_w", front.get_width())
 	return sp
 
 
