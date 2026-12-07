@@ -75,6 +75,7 @@ func _ready() -> void:
 	GameState.changed.connect(_sync)
 	GameState.guest_visit.connect(_on_guest_visit)
 	GameState.facility_paid.connect(_on_facility_paid)
+	GameState.festival_started.connect(func(def): _float_text("復活祭！ %s" % def["name"], _pool.position + Vector2(40, -60), Color(1.0, 0.6, 0.4), 16, 3.0))
 	Events.started.connect(func(_ev): _sync_event())
 	Events.ended.connect(func(_ev, _r): _sync_event(); _sync_tamed())
 	Events.rewarded.connect(_on_rewarded)
@@ -104,8 +105,11 @@ func _process(delta: float) -> void:
 	_steam_timer += delta
 	if _steam_timer >= 0.35:
 		_steam_timer = 0.0
+		# 湯気の濃さは湯の勢い。休ませている間は消える
+		var a := 0.0 if GameState.resting else clampf((GameState.vigor - 0.6) / 0.4, 0.25, 1.0)
 		for s in _steams:
 			s.frame = (s.frame + 1) % 3
+			s.modulate.a = a
 
 	for f in _paid_wait.keys():
 		_paid_wait[f] = float(_paid_wait[f]) - delta

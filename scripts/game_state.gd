@@ -5,6 +5,8 @@ extends Node
 signal changed
 signal staff_leveled(member: Dictionary)
 signal spring_found(spring: Dictionary)
+signal blend_made(def: Dictionary, first: bool)   # 湯を混ぜた（first は図鑑にはじめて載ったとき）
+signal festival_started(def: Dictionary)          # 湯の勢いが戻って復活祭が始まった
 signal reputation_up(total: int)
 signal item_found(item: Dictionary)
 signal license_got(member: Dictionary, license: Dictionary)
@@ -26,6 +28,7 @@ const Eras := preload("res://scripts/eras.gd")
 const Quests := preload("res://scripts/quests.gd")
 const Famous := preload("res://scripts/famous.gd")
 const Skins := preload("res://scripts/skins.gd")
+const Blends := preload("res://scripts/blends.gd")
 
 const SAVE_PATH := "user://save.json"
 const OFFLINE_CAP_SEC := 8 * 3600   # 留守中に進むのは最大8時間ぶん
@@ -88,6 +91,12 @@ var inn_name: String = ""            # 宿の名前（開業のときに決め�
 var opening: String = ""             # 開業の途中なら "name" / "spring" / "staff"（終わったら ""）
 var opening_choices: Array = []     # 開業で選べる最初の従業員（3人）
 var spring_book: Dictionary = {}    # 泉質図鑑（代を越えて残る）：源泉の id → 掘り当てた回数
+var blend_book: Dictionary = {}     # ブレンド図鑑（代を越えて残る）：鍵（"simple+soda" など）→ 混ぜた回数
+var blend: String = ""              # いま使っている混ぜ湯の鍵（その代だけ）
+var vigor: float = 1.0              # 湯の勢い（Blends.VIGOR_MIN〜1.0）。入浴料にかかる
+var resting: bool = false           # 湯を休ませている（入浴料が入らない代わりに勢いが早く戻る）
+var festival: Dictionary = {}       # 復活祭の最中なら {id, left}
+var _vigor_low: float = 1.0         # 全快するまでに一番落ちた勢い（復活祭を起こすか決める）
 var skins: Dictionary = {}          # 見た目（代を越えて残る）：枠 → スキンの id（Skins.SLOTS）
 var gen_famous: Array = []          # この代に来た名物客の id（手紙の文面に使う）
 var expeditions: Array = []        # 遠征中 [{quest, party: [名前], ends_at: unix秒, sec: かかる秒数, repeat}]
@@ -144,6 +153,7 @@ func _process(delta: float) -> void:
 		_gain_xp(member, delta)
 		_work_time(member, delta)
 	_drill(delta)
+	_tick_vigor(delta)
 	_tick_ingredients(delta)
 	_tick_expeditions()
 	_auto_tick += delta
@@ -174,7 +184,7 @@ func rate() -> float:
 	for member in staff:
 		item_income += Items.effect(member.get("item", ""), "income")
 	var base := (baths * 1.0 * (1.0 + role_sum("bath")) + role_sum("flat")) * (1.0 + role_sum("mult"))
-	return base * (1.0 + skill_sum("income") + item_income + kakun_sum("income")) * onsen_multiplier() * star_multiplier() * spring_multiplier() * Events.income_multiplier() * totonoi_multiplier()
+	return base * (1.0 + skill_sum("income") + item_income + kakun_sum("income")) * onsen_multiplier() * star_multiplier() * spring_multiplier() * Events.income_multiplier() * totonoi_multiplier() * (1.0 + blend_effect("income")) * festival_multiplier("matsuri", 1.5)
 
 
 ## ととのいの倍率（家訓「湯治の極意」で上がる）
@@ -211,7 +221,8 @@ var _payments: Array = []   # これから払われる [{left: 秒, facility, am
 
 ## 客が来る間隔（秒）。宿の★が高いほどよく来る
 func visit_gap() -> float:
-	return clampf(4.0 / (1.0 + 0.15 * (stars() - 1)), 1.2, 4.0)
+	var gap := clampf(4.0 / (1.0 + 0.15 * (stars() - 1)), 1.2, 4.0)
+	return gap / ((1.0 + blend_effect("visit")) * festival_multiplier("odori", 2.0))
 
 
 ## いま客が使える施設（湯といつでもあるお土産屋のほか、台所や改装があれば食事・宿泊）
@@ -250,8 +261,14 @@ func _new_visit(spend: float) -> void:
 	for f in uses:
 		total_w += float(FACILITIES[f]["weight"])
 	spend *= _rng.randf_range(0.7, 1.3)
+	if resting:
+		uses.erase("bath")   # 休ませている湯には入れない（その分の入浴料は入らない）
 	for f in uses:
-		_payments.append({"left": float(FACILITIES[f]["at"]), "facility": f, "amount": spend * float(FACILITIES[f]["weight"]) / total_w})
+		var amount := spend * float(FACILITIES[f]["weight"]) / total_w
+		if f == "bath":
+			amount *= vigor
+			_use_vigor()
+		_payments.append({"left": float(FACILITIES[f]["at"]), "facility": f, "amount": amount})
 	guest_visit.emit({"uses": uses, "party": 1 if _rng.randf() < 0.7 else _rng.randi_range(2, 3)})
 
 
@@ -565,7 +582,7 @@ func _gain_xp(member: Dictionary, seconds: float) -> int:
 		if not is_same(other, member):
 			team += member_bonus(other, "team_xp")
 	team += kakun_sum("team_xp")
-	member["xp"] += seconds * TRAITS.get(member["trait"], 1.0) * StaffTraits.xp_multiplier(member) * (1.0 + Items.effect(member.get("item", ""), "xp") + member_bonus(member, "xp") + team)
+	member["xp"] += seconds * TRAITS.get(member["trait"], 1.0) * StaffTraits.xp_multiplier(member) * (1.0 + Items.effect(member.get("item", ""), "xp") + member_bonus(member, "xp") + team + blend_effect("xp")) * festival_multiplier("kagura", 2.0)
 	var ups := 0
 	while member["xp"] >= xp_to_next(member["level"]):
 		member["xp"] -= xp_to_next(member["level"])
@@ -633,7 +650,7 @@ func next_spring() -> Dictionary:
 
 
 func drill_speed() -> float:
-	return DRILL_SPEED * (1.0 + 0.1 * staff.size()) * (1.0 + bonus("drill_speed"))
+	return DRILL_SPEED * (1.0 + 0.1 * staff.size()) * (1.0 + bonus("drill_speed") + blend_effect("drill_speed"))
 
 
 ## 採掘の値段（家訓「源泉の地図」で安くなる）
@@ -676,6 +693,149 @@ func _drill(seconds: float) -> Dictionary:
 	return {}
 
 
+# ---------------------------------------------------------------- 湯の勢いと復活祭、湯のブレンド（決まりは blends.gd）
+
+func spring_order() -> Array:
+	return SPRINGS.map(func(sp): return sp["id"])
+
+
+func spring_def(id: String) -> Dictionary:
+	for sp in SPRINGS:
+		if sp["id"] == id:
+			return sp
+	return {}
+
+
+## 混ぜ湯の効果（使っていなければ 0）
+func blend_effect(kind: String) -> float:
+	if blend == "":
+		return 0.0
+	var def := Blends.get_def(blend)
+	return float(def["value"]) if def["effect"] == kind else 0.0
+
+
+## 復活祭の最中で、その種類なら mult、そうでなければ 1
+func festival_multiplier(id: String, mult: float) -> float:
+	return mult if festival.get("id", "") == id else 1.0
+
+
+## 客が1組湯を使った：勢いが少し落ちる
+func _use_vigor() -> void:
+	vigor = maxf(Blends.VIGOR_MIN, vigor - Blends.VIGOR_USE * (1.0 - blend_effect("vigor_keep")))
+	_vigor_low = minf(_vigor_low, vigor)
+
+
+func _tick_vigor(delta: float) -> void:
+	if not festival.is_empty():
+		festival["left"] = float(festival["left"]) - delta
+		if festival["left"] <= 0.0:
+			festival = {}
+	var regen := Blends.REST_REGEN if resting else Blends.VIGOR_REGEN
+	vigor = minf(1.0, vigor + regen * delta)
+	if vigor >= 1.0:
+		_recovered()
+
+
+## 勢いが全快した。落ちてからなら復活祭
+func _recovered() -> void:
+	resting = false
+	if _vigor_low <= Blends.FESTIVAL_BELOW:
+		_start_festival()
+	_vigor_low = 1.0
+
+
+func _start_festival() -> void:
+	var def: Dictionary = Blends.FESTIVALS[_rng.randi_range(0, Blends.FESTIVALS.size() - 1)]
+	if def["id"] == "mikoshi":
+		earn(rate() * 120.0)
+	else:
+		festival = {"id": def["id"], "left": Blends.FESTIVAL_SEC}
+	jot("湯の勢いが戻った！ 復活祭「%s」：%s" % [def["name"], def["line"]], true)
+	festival_started.emit(def)
+	changed.emit()
+
+
+## 湯を休ませる：勢いが戻るまで入浴料は入らない
+func rest_spring() -> bool:
+	if resting or vigor >= 1.0:
+		return false
+	resting = true
+	changed.emit()
+	return true
+
+
+func redig_cost() -> int:
+	return int(rate() * Blends.REDIG_SEC)
+
+
+func can_redig() -> bool:
+	return vigor < 1.0 and coins >= redig_cost()
+
+
+## 掘り直す：お金を払って、すぐに勢いを全快にする
+func redig_spring() -> bool:
+	if not can_redig():
+		return false
+	coins -= redig_cost()
+	vigor = 1.0
+	_recovered()
+	save_game()
+	changed.emit()
+	return true
+
+
+func festival_def() -> Dictionary:
+	return Blends.festival_def(str(festival.get("id", "")))
+
+
+## 混ぜる値段（材料の源泉の採掘費の半分）
+func blend_cost(ids: Array) -> int:
+	var total := 0.0
+	for id in ids:
+		total += float(spring_def(str(id)).get("cost", 0))
+	return int(total * Blends.COST_SHARE)
+
+
+func can_blend(ids: Array) -> bool:
+	if ids.size() < 2 or ids.size() > 3:
+		return false
+	for id in ids:
+		if not springs.has(id):
+			return false
+	return Blends.key_of(ids, spring_order()) != blend and coins >= blend_cost(ids)
+
+
+## 源泉を2つか3つ混ぜる。できた湯の中身を返す（混ぜられなければ空）
+func make_blend(ids: Array) -> Dictionary:
+	if not can_blend(ids):
+		return {}
+	coins -= blend_cost(ids)
+	blend = Blends.key_of(ids, spring_order())
+	var def := Blends.get_def(blend)
+	var first := Blends.is_named(blend) and not blend_book.has(blend)
+	blend_book[blend] = int(blend_book.get(blend, 0)) + 1
+	var parts := []
+	for id in blend.split("+"):
+		parts.append(spring_def(id)["name"])
+	if first:
+		jot("%sを混ぜて「%s」ができた！ 図鑑に載った（%s）" % ["と".join(parts), def["name"], Blends.effect_text(def)], true)
+	else:
+		jot("%sを混ぜて「%s」にした" % ["と".join(parts), def["name"]])
+	blend_made.emit(def, first)
+	save_game()
+	changed.emit()
+	return def
+
+
+## ブレンド図鑑に載っている数（名前つきのものだけ）
+func blend_book_count() -> int:
+	var n := 0
+	for k in blend_book:
+		if Blends.is_named(k):
+			n += 1
+	return n
+
+
 # ---------------------------------------------------------------- 宿・温泉・料理の評価
 # 3つの評価値と、その合計で決まる宿のランク（★1〜5）。
 #   宿（快適さ）：改装の段階と受付のレベル → 客がよく来る（イベントの間隔が短くなる）
@@ -700,7 +860,7 @@ func param_inn() -> int:
 
 
 func param_onsen() -> int:
-	return 10 + baths + springs.size() * 12 + int(role_sum("rating_onsen")) + _role_rating("onsen") + int(kakun_sum("rating_onsen"))
+	return 10 + baths + springs.size() * 12 + int(role_sum("rating_onsen")) + _role_rating("onsen") + int(kakun_sum("rating_onsen")) + int(blend_effect("rating_onsen"))
 
 
 func param_food() -> int:
@@ -1136,6 +1296,11 @@ func _reset_generation() -> void:
 	depth = 0.0
 	drilling = false
 	springs = []
+	blend = ""
+	vigor = 1.0
+	_vigor_low = 1.0
+	resting = false
+	festival = {}
 	skills = []
 	items = {}
 	inn_level = 0
@@ -1214,6 +1379,16 @@ func _load_generations(data: Dictionary) -> void:
 	if typeof(sb) == TYPE_DICTIONARY:
 		for id in sb:
 			spring_book[str(id)] = int(sb[id])
+	blend_book = {}
+	var bb = data.get("blend_book", {})
+	if typeof(bb) == TYPE_DICTIONARY:
+		for k in bb:
+			blend_book[str(k)] = int(bb[k])
+	blend = str(data.get("blend", ""))
+	vigor = clampf(float(data.get("vigor", 1.0)), Blends.VIGOR_MIN, 1.0)
+	_vigor_low = clampf(float(data.get("vigor_low", vigor)), Blends.VIGOR_MIN, 1.0)
+	resting = bool(data.get("resting", false))
+	festival = {}
 	skins = Skins.defaults()
 	var sk = data.get("skins", {})
 	if typeof(sk) == TYPE_DICTIONARY:
@@ -1393,6 +1568,8 @@ func next_step() -> Dictionary:
 			"action": "drill", "button": "掘る %d円" % spring_cost(target)}
 	if staff.is_empty() or (staff.size() < max_staff() and coins >= hire_cost() and not candidates.is_empty()):
 		return {"text": "雇用所に人が来ています", "sub": "雇うと宿の仕事を手伝ってくれます", "action": "office", "button": "雇用所へ"}
+	if not resting and vigor < 0.8:
+		return {"text": "湯の勢いが落ちてきました", "sub": "入浴料 ×%.2f。休ませて全快すると、復活祭が起きます" % vigor, "action": "rest", "button": "湯を休ませる"}
 	if journal_has_rare():
 		return {"text": "日誌に珍しい出来事が書かれています", "sub": "名物客や源泉の話かも", "action": "journal", "button": "日誌を読む"}
 	if coins >= bath_cost():
@@ -1400,6 +1577,8 @@ func next_step() -> Dictionary:
 	if not drilling and not target.is_empty() and coins >= spring_cost(target):
 		return {"text": "次の源泉を掘りましょう", "sub": "%sまで%dm・収入×%.2f" % [target["name"], int(target["depth"]), target["mult"]],
 			"action": "drill", "button": "掘る %d円" % spring_cost(target)}
+	if springs.size() >= 2 and blend == "" and coins >= blend_cost(springs.slice(0, 2)):
+		return {"text": "湯を混ぜてみましょう", "sub": "源泉を2つか3つ混ぜると、名前のついた湯ができるかも", "action": "spring", "button": "湯の帳面へ"}
 	if expeditions.is_empty() and staff.size() >= 2:
 		for d in Quests.LIST:
 			if quest_unlocked(d):
@@ -1655,6 +1834,7 @@ const AUTO_KINDS := {
 	"bath": {"name": "湯船を増やす", "desc": "", "default": true},
 	"hire": {"name": "雇用所で雇う", "desc": "空きがあれば一番向いている人", "default": true},
 	"drill": {"name": "温泉を掘る", "desc": "", "default": true},
+	"rest": {"name": "湯を休ませる", "desc": "勢いが7割5分まで落ちたら", "default": true},
 	"upgrade": {"name": "宿の改装・台所を広げる", "desc": "", "default": false},
 	"office": {"name": "雇用所のランクを上げる", "desc": "", "default": false},
 	"skills": {"name": "宿スキルを覚える", "desc": "安いものから", "default": false},
@@ -1692,6 +1872,8 @@ func _run_auto() -> void:
 		hire(best)
 	if auto_on("drill") and can_start_drill():
 		start_drill()
+	if auto_on("rest") and not resting and vigor <= Blends.AUTO_REST_AT:
+		rest_spring()
 	if auto_on("upgrade"):
 		if coins >= inn_upgrade_cost() and inn_upgrade_cost() <= kitchen_upgrade_cost():
 			upgrade_inn()
@@ -1959,6 +2141,11 @@ func save_game() -> void:
 		"opening": opening,
 		"opening_choices": opening_choices,
 		"spring_book": spring_book,
+		"blend_book": blend_book,
+		"blend": blend,
+		"vigor": vigor,
+		"vigor_low": _vigor_low,
+		"resting": resting,
 		"keepsakes": keepsakes,
 		"gen_famous": gen_famous,
 		"history": history,
@@ -1996,6 +2183,7 @@ func new_game() -> void:
 	opening = "name"
 	opening_choices = []
 	spring_book = {}
+	blend_book = {}
 	journal = []
 	journal_unread = 0
 	quest_log = []
@@ -2044,6 +2232,9 @@ func load_game() -> void:
 	springs = []
 	for id in data.get("springs", []):
 		springs.append(str(id))
+	for id in blend.split("+", false):
+		if not springs.has(id):
+			blend = ""   # 混ぜた源泉がもうない（古いセーブなど）
 
 	skills = []
 	for id in data.get("skills", []):
@@ -2101,6 +2292,10 @@ func load_game() -> void:
 	if not found.is_empty():
 		offline_spring = found["name"]
 	offline_away = away
+	if away >= 60.0:   # 留守の間に湯はひと休みする（損はしない。復活祭は起きない）
+		vigor = 1.0
+		_vigor_low = 1.0
+		resting = false
 	if away >= OFFLINE_JOURNAL_SEC:
 		_jot_offline(away)
 
