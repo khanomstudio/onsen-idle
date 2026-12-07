@@ -12,6 +12,7 @@ config/features=PackedStringArray("4.7", "GL Compatibility")
 Events="*res://scripts/events.gd"
 Rhythm="*res://scripts/rhythm.gd"
 GameState="*res://scripts/game_state.gd"
+Sfx="*res://scripts/sfx.gd"
 
 [display]
 

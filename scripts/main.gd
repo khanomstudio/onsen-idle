@@ -186,6 +186,7 @@ func _ready() -> void:
 	GameState.changed.connect(_refresh)
 	# レベルアップ・アイテム・資格・遠征の結果などは日誌にまとめる。珍しいものだけ知らせる
 	GameState.journal_added.connect(_on_journal_added)
+	GameState.bustle_changed.connect(_on_bustle_changed)
 	GameState.festival_started.connect(func(def): _show_notice("湯の勢いが戻った！ 復活祭「%s」：%s" % [def["name"], def["desc"]]))
 	GameState.reputation_up.connect(func(_n): _show_notice("評判が上がった！ 評判ポイント +1（「宿スキル」から使えます）"))
 	Events.started.connect(func(_ev): _refresh(); _update_click_area())
@@ -3457,8 +3458,15 @@ func _add_settings(box: Container) -> void:
 		_setting_checks.append(cb)
 
 
+func _on_bustle_changed(on: bool) -> void:
+	if on:
+		_show_notice("大繁盛！ 30秒のあいだ、客が3倍やって来ます")
+
+
 func _on_setting_toggled(on: bool, key: String) -> void:
 	Settings.set_value(key, on)
+	if key == "sound":
+		Sfx.set_enabled(on)
 	if key == "always_on_top":
 		get_window().always_on_top = on
 	for cb in _setting_checks:   # もう片方の画面のチェックもそろえる

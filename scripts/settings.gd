@@ -6,11 +6,13 @@ const DEFAULTS := {
 	"always_on_top": true,     # ほかの窓より手前に出す
 	"show_title": true,        # 起動したらTOP画面から
 	"open_diary": true,        # 留守から戻ったら留守番日誌を開く
+	"sound": true,             # 効果音を鳴らす
 }
 const LABELS := {
 	"always_on_top": "いつも手前に表示する",
 	"show_title": "起動したらTOP画面から始める",
 	"open_diary": "留守から戻ったら留守番日誌を開く",
+	"sound": "効果音を鳴らす",
 }
 
 
