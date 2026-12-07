@@ -34,7 +34,13 @@ var _open_box: VBoxContainer
 var _open_shown := ""
 var _open_name: LineEdit
 var _open_noren := "shu"
-var _skin_panel: Panel               # お土産屋：見た目（のれん・浴衣・湯船）
+var _skin_panel: Panel               # 宿の見た目（のれん・浴衣・湯船）。お土産屋から開く
+var _shop_panel: Panel               # お土産屋：装備の仕入れと、客のお土産の売り上げ
+var _shop_info: Label
+var _shop_sales: Label
+var _shop_genre_buttons: Dictionary = {}
+var _shop_rows: Array = []
+var _shop_restock: Button
 var _skin_buttons: Dictionary = {}   # "slot|id" → Button
 var _policy_panel: Panel            # 宿の方針と名物料理
 var _policy_note: Label
@@ -474,6 +480,7 @@ func _build_ui() -> void:
 	_build_system_panel()
 	_build_title_panel()
 	_build_skin_panel()
+	_build_shop_panel()
 	_build_spring_panel()
 	_build_policy_panel()
 	_build_post_panel()
@@ -485,7 +492,7 @@ func _build_ui() -> void:
 	_build_opening_panel()
 	_build_big_ui()
 	var theme := _make_theme()
-	for c in [_inn, _skill_panel, _equip_panel, _staff_skill_panel, _profile_panel, _office_panel, _rest_panel, _career_panel, _rating_panel, _era_panel, _quest_panel, _auto_panel, _journal_panel, _system_panel, _title_panel, _skin_panel, _spring_panel, _policy_panel, _post_panel, _ad_panel, _pet_panel, _req_panel, _book_panel, _story_panel, _open_panel, _bar, _big_ui, _event_panel]:
+	for c in [_inn, _skill_panel, _equip_panel, _staff_skill_panel, _profile_panel, _office_panel, _rest_panel, _career_panel, _rating_panel, _era_panel, _quest_panel, _auto_panel, _journal_panel, _system_panel, _title_panel, _skin_panel, _shop_panel, _spring_panel, _policy_panel, _post_panel, _ad_panel, _pet_panel, _req_panel, _book_panel, _story_panel, _open_panel, _bar, _big_ui, _event_panel]:
 		c.theme = theme
 
 	_notice_label = Label.new()
@@ -1481,7 +1488,7 @@ func _set_skills_open(open: bool) -> void:
 
 ## 宿パネルの上に重ねる画面（スキル・装備・評価）を1つだけ開く。open=false で閉じる
 func _open_overlay(panel: Panel, open: bool) -> void:
-	for p in [_skill_panel, _equip_panel, _rating_panel, _staff_skill_panel, _profile_panel, _office_panel, _rest_panel, _career_panel, _era_panel, _quest_panel, _auto_panel, _journal_panel, _system_panel, _title_panel, _skin_panel, _spring_panel, _policy_panel, _post_panel, _ad_panel, _pet_panel, _req_panel, _book_panel, _story_panel, _open_panel]:
+	for p in [_skill_panel, _equip_panel, _rating_panel, _staff_skill_panel, _profile_panel, _office_panel, _rest_panel, _career_panel, _era_panel, _quest_panel, _auto_panel, _journal_panel, _system_panel, _title_panel, _skin_panel, _shop_panel, _spring_panel, _policy_panel, _post_panel, _ad_panel, _pet_panel, _req_panel, _book_panel, _story_panel, _open_panel]:
 		p.visible = open and p == panel
 	# 画面を閉じたら、帳場を開いていたなら帳場へ、景色だったなら小さな帳場へ戻る
 	_inn.visible = not open and _desk_open
@@ -2434,6 +2441,7 @@ func _refresh() -> void:
 	_refresh_bar()
 	_refresh_big()
 	_refresh_skins()
+	_refresh_shop()
 	_refresh_spring()
 	_refresh_policy()
 	_refresh_posts()
@@ -2778,7 +2786,7 @@ func _on_scene_clicked(what: String) -> void:
 		"office":
 			_open_overlay(_office_panel, true)
 		"shop":
-			_open_overlay(_skin_panel, true)
+			_open_overlay(_shop_panel, true)
 		"pets":
 			_open_overlay(_pet_panel, true)
 		"pool":
@@ -3154,7 +3162,141 @@ func _opening_staff_page() -> void:
 		v.add_child(pick)
 
 
-# ---------------------------------------------------------------- お土産屋（見た目）
+# ---------------------------------------------------------------- お土産屋（装備の仕入れ・客の買い物）
+
+func _build_shop_panel() -> void:
+	_shop_panel = Panel.new()
+	_shop_panel.size = INN_SIZE
+	_shop_panel.add_theme_stylebox_override("panel", _panel_style(Color(0.3, 0.2, 0.2, 0.97)))
+	_shop_panel.visible = false
+	add_child(_shop_panel)
+
+	var box := VBoxContainer.new()
+	box.position = Vector2(14, 6)
+	box.size = INN_SIZE - Vector2(28, 12)
+	box.add_theme_constant_override("separation", 4)
+	_shop_panel.add_child(box)
+	var header := HBoxContainer.new()
+	box.add_child(header)
+	var title := Label.new()
+	title.text = "お土産屋"
+	title.add_theme_font_size_override("font_size", 18)
+	header.add_child(title)
+	_shop_sales = Label.new()
+	_shop_sales.add_theme_font_size_override("font_size", 12)
+	_shop_sales.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_shop_sales.tooltip_text = "お客さんは湯のあとにお土産を買っていきます。お土産屋に置いた従業員の知恵が高いほど売れます"
+	_shop_sales.mouse_filter = Control.MOUSE_FILTER_PASS
+	header.add_child(_shop_sales)
+	var look := Button.new()
+	look.text = "宿の見た目"
+	look.tooltip_text = "のれん・浴衣・湯船の見た目を選ぶ（効果はありません）"
+	look.pressed.connect(func(): _open_overlay(_skin_panel, true))
+	header.add_child(look)
+	var back := Button.new()
+	back.text = "戻る"
+	back.pressed.connect(func(): _open_overlay(_shop_panel, false))
+	header.add_child(back)
+
+	# 仕入れるジャンル
+	var genres := HBoxContainer.new()
+	genres.add_theme_constant_override("separation", 4)
+	box.add_child(genres)
+	var gl := Label.new()
+	gl.text = "仕入れ"
+	gl.add_theme_font_size_override("font_size", 12)
+	genres.add_child(gl)
+	for g in GameState.Shop.GENRES:
+		var b := Button.new()
+		b.text = g["name"]
+		b.toggle_mode = true
+		b.tooltip_text = g["desc"]
+		b.add_theme_font_size_override("font_size", 12)
+		b.custom_minimum_size = Vector2(84, 0)
+		b.pressed.connect(GameState.set_shop_genre.bind(g["id"]))
+		genres.add_child(b)
+		_shop_genre_buttons[g["id"]] = b
+	_shop_info = Label.new()
+	_shop_info.add_theme_font_size_override("font_size", 11)
+	_shop_info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_shop_info.modulate = Color(1, 1, 1, 0.8)
+	genres.add_child(_shop_info)
+
+	# 棚
+	for i in GameState.Shop.STOCK:
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 6)
+		box.add_child(row)
+		var name_label := Label.new()
+		name_label.add_theme_font_size_override("font_size", 13)
+		name_label.custom_minimum_size = Vector2(150, 0)
+		row.add_child(name_label)
+		var desc := Label.new()
+		desc.add_theme_font_size_override("font_size", 12)
+		desc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		desc.clip_text = true
+		row.add_child(desc)
+		var buy := Button.new()
+		buy.custom_minimum_size = Vector2(120, 0)
+		buy.add_theme_font_size_override("font_size", 12)
+		buy.pressed.connect(func(): GameState.buy_shop(i))
+		row.add_child(buy)
+		_shop_rows.append({"name": name_label, "desc": desc, "buy": buy})
+
+	var foot := HBoxContainer.new()
+	box.add_child(foot)
+	var hint := Label.new()
+	hint.text = "買った品は持ち物に入ります。従業員の「装備」から付けられます"
+	hint.add_theme_font_size_override("font_size", 11)
+	hint.modulate = Color(1, 1, 1, 0.7)
+	hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	foot.add_child(hint)
+	_shop_restock = Button.new()
+	_shop_restock.add_theme_font_size_override("font_size", 12)
+	_shop_restock.tooltip_text = "待たずに、選んだジャンルで棚を並べ直す"
+	_shop_restock.pressed.connect(func(): GameState.restock_shop_now())
+	foot.add_child(_shop_restock)
+
+
+func _refresh_shop() -> void:
+	_shop_panel.position = _inn.position
+	if not _shop_panel.visible:
+		return
+	var sellers := []
+	for m in GameState.staff:
+		if str(m.get("post", "")) == "shop":
+			sellers.append(str(m["name"]))
+	_shop_sales.text = "　お客さんのお土産の売り上げ %s円%s" % [_format(float(GameState.tally.get("shop_yen", 0.0))), "（係：%s）" % "・".join(sellers) if not sellers.is_empty() else "（係はいません）"]
+	for id in _shop_genre_buttons:
+		_shop_genre_buttons[id].set_pressed_no_signal(GameState.shop_genre == id)
+	var left := int(ceil(GameState.shop_restock_left))
+	_shop_info.text = "次の仕入れまで %d:%02d" % [left / 60, left % 60]
+	for i in _shop_rows.size():
+		var r: Dictionary = _shop_rows[i]
+		if i >= GameState.shop_stock.size():
+			r["name"].text = ""
+			r["desc"].text = ""
+			r["buy"].visible = false
+			continue
+		var s: Dictionary = GameState.shop_stock[i]
+		var key := str(s["key"])
+		var grade := int(GameState.Items.parse(key)["grade"])
+		r["name"].text = GameState.Items.display_name(key)
+		r["name"].add_theme_color_override("font_color", GameState.Items.GRADE_COLORS[grade])
+		r["desc"].text = GameState.Items.describe(key)
+		r["buy"].visible = true
+		if s["sold"]:
+			r["buy"].text = "売り切れ"
+			r["buy"].disabled = true
+		else:
+			r["buy"].text = "買う %s円" % _format(float(s["price"]))
+			r["buy"].disabled = GameState.coins < float(s["price"])
+	var cost := GameState.shop_restock_price()
+	_shop_restock.text = "今すぐ仕入れる %s円" % _format(float(cost))
+	_shop_restock.disabled = GameState.coins < cost
+
+
+# ---------------------------------------------------------------- 宿の見た目
 
 func _build_skin_panel() -> void:
 	_skin_panel = Panel.new()
@@ -3171,13 +3313,13 @@ func _build_skin_panel() -> void:
 	var header := HBoxContainer.new()
 	box.add_child(header)
 	var title := Label.new()
-	title.text = "お土産屋：宿の見た目"
+	title.text = "宿の見た目"
 	title.add_theme_font_size_override("font_size", 18)
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	header.add_child(title)
 	var back := Button.new()
 	back.text = "戻る"
-	back.pressed.connect(func(): _open_overlay(_skin_panel, false))
+	back.pressed.connect(func(): _open_overlay(_shop_panel, true))   # お土産屋へ戻る
 	header.add_child(back)
 
 	for slot in GameState.Skins.SLOTS:
