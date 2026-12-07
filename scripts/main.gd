@@ -4,7 +4,7 @@ extends Node2D
 
 const Settings := preload("res://scripts/settings.gd")
 const BAR_HEIGHT := 310      # 画面下の帯の高さ（px）
-const INN_SIZE := Vector2(660, 196)
+const INN_SIZE := Vector2(740, 196)
 const INN_MARGIN := 24       # 画面右端からの余白
 const LEFT_WIDTH := 300      # 宿パネル左側（お金・湯船）の幅
 const EVENT_HEIGHT := 64     # 宿の上に出るイベント帯の高さ（左にイベントの絵）
