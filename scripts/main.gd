@@ -2,10 +2,12 @@ extends Node2D
 ## 画面の下に横長の透明ウィンドウを出し、その右側に小さな温泉宿（仮の四角）を置く。
 ## 宿の部分だけクリックでき、それ以外の透明な部分はクリックが後ろのアプリに抜ける。
 
-const BAR_HEIGHT := 180      # 画面下の帯の高さ（px）
+const BAR_HEIGHT := 240      # 画面下の帯の高さ（px）
 const INN_SIZE := Vector2(660, 160)
 const INN_MARGIN := 24       # 画面右端からの余白
 const LEFT_WIDTH := 300      # 宿パネル左側（お金・湯船）の幅
+const EVENT_HEIGHT := 44     # 宿の上に出るイベント帯の高さ
+const EVENT_GAP := 8
 
 var _inn: Panel
 var _coin_label: Label
@@ -17,6 +19,11 @@ var _hire_button: Button
 var _baths_row: HBoxContainer
 var _staff_title: Label
 var _staff_list: VBoxContainer
+var _event_panel: Panel
+var _event_label: Label
+var _welcome_button: Button
+var _chase_button: Button
+var _feed_button: Button
 
 
 func _ready() -> void:
@@ -26,6 +33,8 @@ func _ready() -> void:
 	get_window().size_changed.connect(_update_click_area)
 	GameState.changed.connect(_refresh)
 	GameState.staff_leveled.connect(_on_staff_leveled)
+	Events.started.connect(func(_ev): _refresh(); _update_click_area())
+	Events.ended.connect(_on_event_ended)
 	_refresh()
 	_show_offline_notice()
 
@@ -112,10 +121,47 @@ func _build_ui() -> void:
 	_staff_list.add_theme_constant_override("separation", 2)
 	scroll.add_child(_staff_list)
 
+	_build_event_bar()
+
 	_notice_label = Label.new()
-	_notice_label.position = _inn_position() + Vector2(0, -24)
 	_notice_label.modulate = Color(1, 1, 1, 0)
 	add_child(_notice_label)
+
+
+## 宿の上に出るイベントの帯（イベントがないときは隠す）
+func _build_event_bar() -> void:
+	_event_panel = Panel.new()
+	_event_panel.size = Vector2(INN_SIZE.x, EVENT_HEIGHT)
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(0.18, 0.2, 0.26, 0.92)
+	style.set_corner_radius_all(10)
+	_event_panel.add_theme_stylebox_override("panel", style)
+	_event_panel.visible = false
+	add_child(_event_panel)
+
+	var row := HBoxContainer.new()
+	row.position = Vector2(14, 6)
+	row.size = Vector2(INN_SIZE.x - 28, EVENT_HEIGHT - 12)
+	_event_panel.add_child(row)
+
+	_event_label = Label.new()
+	_event_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_event_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	row.add_child(_event_label)
+
+	_welcome_button = Button.new()
+	_welcome_button.text = "おもてなし"
+	_welcome_button.pressed.connect(func(): Events.welcome())
+	row.add_child(_welcome_button)
+
+	_chase_button = Button.new()
+	_chase_button.text = "追い払う"
+	_chase_button.pressed.connect(func(): Events.chase())
+	row.add_child(_chase_button)
+
+	_feed_button = Button.new()
+	_feed_button.pressed.connect(func(): Events.feed())
+	row.add_child(_feed_button)
 
 
 ## 宿の四角だけをクリックできる範囲にする（ほかは後ろのアプリにクリックが抜ける）
@@ -123,9 +169,13 @@ func _update_click_area() -> void:
 	if _inn == null:
 		return
 	_inn.position = _inn_position()
-	_notice_label.position = _inn.position + Vector2(0, -24)
+	_event_panel.position = _inn.position - Vector2(0, EVENT_HEIGHT + EVENT_GAP)
+	_notice_label.position = _event_panel.position - Vector2(0, 24)
 	var p := _inn.position
 	var s := _inn.size
+	if _event_panel.visible:
+		p = _event_panel.position
+		s = Vector2(INN_SIZE.x, INN_SIZE.y + EVENT_HEIGHT + EVENT_GAP)
 	DisplayServer.window_set_mouse_passthrough(PackedVector2Array([
 		p, p + Vector2(s.x, 0), p + s, p + Vector2(0, s.y),
 	]))
@@ -148,6 +198,53 @@ func _refresh() -> void:
 
 	_refresh_baths()
 	_refresh_staff()
+	_refresh_event()
+
+
+func _refresh_event() -> void:
+	var def := Events.current()
+	var has_event := not def.is_empty()
+	if _event_panel.visible != has_event:
+		_event_panel.visible = has_event
+		_update_click_area()
+	if not has_event:
+		return
+	var left := int(ceil(float(Events.active["remaining"])))
+	var kind: String = def["kind"]
+	_event_label.text = "%s（あと%d秒）" % [def["title"], left]
+	_welcome_button.visible = kind == "guest"
+	_chase_button.visible = kind == "animal"
+	_feed_button.visible = kind == "animal" and not def.get("no_feed", false)
+	if kind == "animal":
+		var need := int(def.get("need_staff", 0))
+		_chase_button.disabled = not Events.can_chase()
+		_chase_button.tooltip_text = "従業員が%d人以上いると追い払える" % need if need > 0 else ""
+		var id: String = Events.active["id"]
+		_feed_button.text = "餌をあげる %d/%d（%s 円）" % [int(Events.tame.get(id, 0)), Events.TAME_GOAL, _format(Events.feed_cost())]
+		_feed_button.disabled = not Events.can_feed()
+
+
+func _on_event_ended(def: Dictionary, result: String) -> void:
+	var animal: String = def.get("name", "")
+	match result:
+		"welcomed":
+			_show_notice("おもてなしをして、お客さんが喜んでくれました")
+		"left":
+			_show_notice("お客さんは帰ってしまいました")
+		"chased":
+			_show_notice("%sを追い払いました！ ご褒美をもらいました" % animal)
+		"guarded":
+			_show_notice("湯番が%sを追い払ってくれました" % animal)
+		"fed":
+			_show_notice("%sに餌をあげました。少し懐いたようです" % animal)
+		"tamed":
+			_show_notice("%sが懐いて、宿の名物になりました！ 収入が少し増えます" % animal)
+		"timeout":
+			if def["kind"] == "animal":
+				_show_notice("%sは去っていきました" % animal)
+			else:
+				_show_notice("団体客が満足して帰っていきました")
+	_refresh()
 
 
 ## 湯船の数だけ小さな青い四角を並べる（あとで絵に差し替える）
@@ -195,6 +292,11 @@ func _show_offline_notice() -> void:
 	var text := "留守中に %s 円たまりました" % _format(GameState.offline_earned)
 	if GameState.offline_levelups > 0:
 		text += "　従業員のレベルが %d 上がりました" % GameState.offline_levelups
+	var ev := GameState.offline_events
+	if int(ev.get("guests", 0)) > 0:
+		text += "　受付がお客さん%d組をもてなしました" % int(ev["guests"])
+	if int(ev.get("animals", 0)) > 0:
+		text += "　動物が%d回来ました" % int(ev["animals"])
 	_show_notice(text)
 
 

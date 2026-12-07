@@ -1,0 +1,186 @@
+extends Node
+## 突発イベント（珍しい客・団体客・野生動物の襲来）を管理する。
+## project.godot で「Events」という名前の自動読み込みに登録している。
+## GameState より先に読み込まれるので、_ready では GameState を使わないこと。
+
+signal started(ev: Dictionary)
+signal ended(ev: Dictionary, result: String)
+
+const FIRST_GAP := Vector2(20.0, 40.0)    # 起動してから最初のイベントまで（秒）
+const GAP := Vector2(60.0, 150.0)         # イベントとイベントの間（秒）
+const TAME_GOAL := 5                      # 餌をこの回数あげると懐いて名物になる
+const TAME_BONUS := 0.05                  # 名物になった動物1種につき収入 +5%
+const FEED_COST_SEC := 10.0               # 餌代：いまの収入の10秒ぶん
+const GUARD_LEVEL := 5                    # 湯番がこのレベル以上ならサルを自動で追い払う
+
+# kind:
+#   guest  … 「おもてなし」を押すと報酬。放っておくと帰ってしまう
+#   boost  … しばらく収入が増える。押すものはない
+#   animal … しばらく収入が下がる。「追い払う」で報酬、「餌をあげる」で懐く
+const DEFS := {
+	"painter": {"title": "旅の画家が泊まりに来た", "kind": "guest", "weight": 3, "duration": 30.0, "reward_sec": 60.0},
+	"regular": {"title": "常連さんがふらっと来た", "kind": "guest", "weight": 4, "duration": 30.0, "reward_sec": 30.0},
+	"group": {"title": "団体客が来た！ しばらく収入2倍", "kind": "boost", "weight": 2, "duration": 60.0, "mult": 2.0},
+	"monkey": {"name": "サル", "title": "サルが湯船に入りこんでいる", "kind": "animal", "weight": 4, "duration": 90.0, "mult": 0.7, "reward_sec": 20.0},
+	"boar": {"name": "イノシシ", "title": "イノシシが庭を荒らしている", "kind": "animal", "weight": 3, "duration": 120.0, "mult": 0.8, "reward_sec": 30.0},
+	"tanuki": {"name": "タヌキ", "title": "タヌキが食べ物をねらっている", "kind": "animal", "weight": 3, "duration": 60.0, "mult": 0.9, "reward_sec": 15.0},
+	"bear": {"name": "クマ", "title": "クマが出た！ 客が寄りつかない", "kind": "animal", "weight": 1, "duration": 60.0, "mult": 0.5, "reward_sec": 120.0, "need_staff": 3, "no_feed": true},
+}
+
+var active: Dictionary = {}     # {id, remaining}
+var tame: Dictionary = {}       # 動物id → 餌をあげた回数（セーブされる）
+
+var _next := 0.0
+var _rng := RandomNumberGenerator.new()
+
+
+func _ready() -> void:
+	_rng.randomize()
+	_next = _rng.randf_range(FIRST_GAP.x, FIRST_GAP.y)
+
+
+func _process(delta: float) -> void:
+	if active.is_empty():
+		_next -= delta
+		if _next <= 0.0:
+			_start(_pick())
+		return
+	active["remaining"] -= delta
+	if active["remaining"] <= 0.0:
+		var def: Dictionary = DEFS[active["id"]]
+		_finish("left" if def["kind"] == "guest" else "timeout")
+
+
+# ---------------------------------------------------------------- 収入への影響
+
+func income_multiplier() -> float:
+	var m := 1.0
+	if not active.is_empty():
+		m *= float(DEFS[active["id"]].get("mult", 1.0))
+	return m * (1.0 + TAME_BONUS * tamed_count())
+
+
+func is_tamed(id: String) -> bool:
+	return int(tame.get(id, 0)) >= TAME_GOAL
+
+
+func tamed_count() -> int:
+	var n := 0
+	for id in tame:
+		if is_tamed(id):
+			n += 1
+	return n
+
+
+# ---------------------------------------------------------------- プレイヤーの操作
+
+func current() -> Dictionary:
+	if active.is_empty():
+		return {}
+	return DEFS[active["id"]]
+
+
+func can_chase() -> bool:
+	var def := current()
+	if def.is_empty() or def["kind"] != "animal":
+		return false
+	return GameState.staff.size() >= int(def.get("need_staff", 0))
+
+
+func chase() -> void:
+	if not can_chase():
+		return
+	GameState.coins += GameState.rate() * float(current()["reward_sec"])
+	_finish("chased")
+
+
+func feed_cost() -> int:
+	return int(GameState.rate() * FEED_COST_SEC)
+
+
+func can_feed() -> bool:
+	var def := current()
+	if def.is_empty() or def["kind"] != "animal" or def.get("no_feed", false):
+		return false
+	return GameState.coins >= feed_cost()
+
+
+func feed() -> void:
+	if not can_feed():
+		return
+	GameState.coins -= feed_cost()
+	var id: String = active["id"]
+	tame[id] = int(tame.get(id, 0)) + 1
+	_finish("tamed" if is_tamed(id) else "fed")
+
+
+func welcome() -> void:
+	var def := current()
+	if def.is_empty() or def["kind"] != "guest":
+		return
+	GameState.coins += GameState.rate() * float(def["reward_sec"])
+	_finish("welcomed")
+
+
+# ---------------------------------------------------------------- 留守中
+
+## 留守中に起きたイベントをまとめて計算する。
+## 受付がいれば客は半分の報酬でもてなし、動物の被害は留守中の収入の最大10%まで。
+func simulate_offline(away_sec: float, earned: float) -> Dictionary:
+	var visits := mini(int(away_sec / 300.0), 24)
+	var has_desk := false
+	for m in GameState.staff:
+		if m["role"] == "受付":
+			has_desk = true
+	var guests := 0
+	var animals := 0
+	var bonus := 0.0
+	for _i in visits:
+		var id := _pick()
+		var def: Dictionary = DEFS[id]
+		if def["kind"] == "guest" and has_desk:
+			guests += 1
+			bonus += GameState.rate() * float(def["reward_sec"]) * 0.5
+		elif def["kind"] == "animal":
+			animals += 1
+	var loss := earned * minf(0.10, 0.02 * animals)
+	return {"guests": guests, "animals": animals, "bonus": bonus, "loss": loss}
+
+
+# ---------------------------------------------------------------- 内部
+
+func _pick() -> String:
+	var total := 0
+	var pool := []
+	for id in DEFS:
+		# 懐いた動物はもう襲ってこない
+		if DEFS[id]["kind"] == "animal" and is_tamed(id):
+			continue
+		pool.append(id)
+		total += int(DEFS[id]["weight"])
+	var r := _rng.randi_range(1, total)
+	for id in pool:
+		r -= int(DEFS[id]["weight"])
+		if r <= 0:
+			return id
+	return pool[0]
+
+
+func _start(id: String) -> void:
+	active = {"id": id, "remaining": float(DEFS[id]["duration"])}
+	started.emit(DEFS[id])
+	# 湯番が育っていれば、サルは自動で追い払う
+	if id == "monkey":
+		for m in GameState.staff:
+			if m["role"] == "湯番" and int(m["level"]) >= GUARD_LEVEL:
+				GameState.coins += GameState.rate() * float(DEFS[id]["reward_sec"])
+				_finish("guarded")
+				return
+
+
+func _finish(result: String) -> void:
+	var def: Dictionary = DEFS[active["id"]]
+	active = {}
+	_next = _rng.randf_range(GAP.x, GAP.y)
+	GameState.save_game()
+	ended.emit(def, result)

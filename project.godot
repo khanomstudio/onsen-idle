@@ -9,12 +9,13 @@ config/features=PackedStringArray("4.6", "GL Compatibility")
 
 [autoload]
 
+Events="*res://scripts/events.gd"
 GameState="*res://scripts/game_state.gd"
 
 [display]
 
 window/size/viewport_width=1280
-window/size/viewport_height=180
+window/size/viewport_height=240
 window/size/borderless=true
 window/size/always_on_top=true
 window/size/transparent=true
