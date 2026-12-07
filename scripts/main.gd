@@ -59,6 +59,7 @@ var _profile_hint: Label
 var _profile_hire: Button
 var _profile_reroll: Button
 var _profile_skill: Button
+var _profile_career: Button
 var _office_panel: Panel             # 雇用所
 var _office_header: Label
 var _office_cards: HBoxContainer
@@ -72,6 +73,13 @@ var _rest_header: Label
 var _rest_body: Label
 var _rest_take: Button
 var _rest_nudge: OptionButton
+var _career_panel: Panel             # 職歴と資格
+var _career_portrait: TextureRect
+var _career_header: Label
+var _career_list: Label
+var _license_list: VBoxContainer
+var _career_hint: Label
+var _career_target := -1
 var _event_panel: Panel
 var _event_label: Label
 var _event_picture: TextureRect
@@ -211,9 +219,10 @@ func _build_ui() -> void:
 	_build_profile_panel()
 	_build_office_panel()
 	_build_rest_panel()
+	_build_career_panel()
 	_build_rating_panel()
 	var theme := _make_theme()
-	for c in [_inn, _skill_panel, _equip_panel, _staff_skill_panel, _profile_panel, _office_panel, _rest_panel, _rating_panel, _event_panel]:
+	for c in [_inn, _skill_panel, _equip_panel, _staff_skill_panel, _profile_panel, _office_panel, _rest_panel, _career_panel, _rating_panel, _event_panel]:
 		c.theme = theme
 
 	_notice_label = Label.new()
@@ -503,6 +512,10 @@ func _build_profile_panel() -> void:
 	_profile_hire = Button.new()
 	_profile_hire.pressed.connect(_on_profile_hire)
 	header.add_child(_profile_hire)
+	_profile_career = Button.new()
+	_profile_career.text = "経歴・資格"
+	_profile_career.pressed.connect(func(): _open_career(_profile_target))
+	header.add_child(_profile_career)
 	_profile_skill = Button.new()
 	_profile_skill.pressed.connect(func(): _open_staff_skills(_profile_target))
 	header.add_child(_profile_skill)
@@ -556,6 +569,10 @@ func _build_profile_panel() -> void:
 	right.add_child(apt_title)
 	_profile_role = OptionButton.new()
 	_profile_role.add_theme_font_size_override("font_size", 13)
+	_profile_role.fit_to_longest_item = false   # 長い選択肢で画面がはみ出さないように
+	_profile_role.clip_text = true
+	_profile_role.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_profile_role.custom_minimum_size = Vector2(240, 0)
 	_profile_role.item_selected.connect(func(i):
 		if not _filling_roles:
 			_on_profile_role(_profile_role_list[i]))
@@ -650,6 +667,7 @@ func _refresh_profile() -> void:
 		_profile_header.text = "%s（%s・Lv%d）" % [m["name"], m["trait"], m["level"]]
 	_profile_hire.visible = candidate
 	_profile_skill.visible = not candidate
+	_profile_career.visible = not candidate
 	if candidate:
 		var full := GameState.staff.size() >= GameState.max_staff()
 		_profile_hire.text = "満員" if full else "雇う %s円" % _format(GameState.hire_cost())
@@ -819,7 +837,7 @@ func _make_candidate_card(m: Dictionary, i: int) -> Button:
 ## 役割の選択肢を作り直す（選ばれているものと、雇用所のランクで増える役割）
 func _fill_role_options(m: Dictionary) -> void:
 	var traits = GameState.StaffTraits
-	var key := "%s/%s/%d/%s" % [m["name"], m["role"], GameState.office_level, m["stats"]]
+	var key := "%s/%s/%d/%s/%s/%s" % [m["name"], m["role"], GameState.office_level, m["stats"], m.get("licenses", []), _career_ranks_key(m)]
 	if _profile_role.get_meta("key", "") == key:
 		return
 	_profile_role.set_meta("key", key)
@@ -827,11 +845,22 @@ func _fill_role_options(m: Dictionary) -> void:
 	_profile_role.clear()
 	_profile_role_list = []
 	var unlocked := GameState.unlocked_roles()
+	var staff_member := _profile_target >= 0
 	for role in GameState.Roles.names():
 		var def: Dictionary = GameState.Roles.get_def(role)
+		if def.get("advanced", false) and not staff_member:
+			continue   # 上級職は雇う前には選べない
 		var i := _profile_role_list.size()
 		_profile_role_list.append(role)
-		if unlocked.has(role):
+		if def.get("advanced", false):
+			var missing: Array = GameState.missing_for_role(m, role)
+			if missing.is_empty():
+				var apt2: float = traits.aptitude(m, role)
+				_profile_role.add_item("★%s（上級職）適性%s（働き×%.2f）" % [role, traits.rank(apt2), traits.aptitude_multiplier(m, role)])
+			else:
+				_profile_role.add_item("★%s（上級職）要：%s" % [role, "・".join(missing)])
+				_profile_role.set_item_disabled(i, true)
+		elif unlocked.has(role):
 			var apt: float = traits.aptitude(m, role)
 			_profile_role.add_item("%s　適性%s（働き×%.2f）" % [role, traits.rank(apt), traits.aptitude_multiplier(m, role)])
 		else:
@@ -933,6 +962,139 @@ func _refresh_rest() -> void:
 	_rest_take.disabled = Rhythm.on_break
 
 
+func _career_ranks_key(m: Dictionary) -> String:
+	var out := ""
+	for r in m.get("career", {}):
+		out += "%s%d" % [r, GameState.career_rank(m, r)]
+	return out
+
+
+## 職歴と資格の画面
+func _build_career_panel() -> void:
+	_career_panel = Panel.new()
+	_career_panel.size = INN_SIZE
+	_career_panel.add_theme_stylebox_override("panel", _panel_style(Color(0.22, 0.2, 0.16, 0.97)))
+	_career_panel.visible = false
+	add_child(_career_panel)
+	_career_portrait = _make_portrait_frame(_career_panel)
+
+	var box := VBoxContainer.new()
+	box.position = Vector2(164, 8)
+	box.size = INN_SIZE - Vector2(176, 16)
+	box.add_theme_constant_override("separation", 4)
+	_career_panel.add_child(box)
+
+	var header := HBoxContainer.new()
+	box.add_child(header)
+	_career_header = Label.new()
+	_career_header.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_career_header.clip_text = true
+	_career_header.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	header.add_child(_career_header)
+	var back := Button.new()
+	back.text = "戻る"
+	back.pressed.connect(func(): _open_profile(_career_target))
+	header.add_child(back)
+
+	var body := HBoxContainer.new()
+	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	body.add_theme_constant_override("separation", 10)
+	box.add_child(body)
+	var left := VBoxContainer.new()
+	left.custom_minimum_size = Vector2(170, 0)
+	body.add_child(left)
+	var t1 := Label.new()
+	t1.text = "職歴"
+	t1.add_theme_font_size_override("font_size", 12)
+	t1.modulate = Color(1, 1, 1, 0.75)
+	left.add_child(t1)
+	_career_list = Label.new()
+	_career_list.add_theme_font_size_override("font_size", 12)
+	left.add_child(_career_list)
+
+	var right := VBoxContainer.new()
+	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	body.add_child(right)
+	var t2 := Label.new()
+	t2.text = "資格（押すと勉強を始める）"
+	t2.add_theme_font_size_override("font_size", 12)
+	t2.modulate = Color(1, 1, 1, 0.75)
+	right.add_child(t2)
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	right.add_child(scroll)
+	_license_list = VBoxContainer.new()
+	_license_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_license_list.add_theme_constant_override("separation", 2)
+	scroll.add_child(_license_list)
+	for id in GameState.Licenses.DEFS:
+		var b := Button.new()
+		b.add_theme_font_size_override("font_size", 12)
+		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		b.clip_text = true
+		b.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		b.set_meta("id", id)
+		b.pressed.connect(func(): GameState.start_study(_career_target, id))
+		_license_list.add_child(b)
+
+	_career_hint = Label.new()
+	_career_hint.add_theme_font_size_override("font_size", 12)
+	_career_hint.modulate = Color(1, 1, 1, 0.75)
+	_career_hint.clip_text = true
+	_career_hint.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	box.add_child(_career_hint)
+
+	GameState.license_got.connect(func(m, def): _show_notice("%sが「%s」に合格しました！ %s" % [m["name"], def["name"], def["desc"]]))
+	GameState.career_up.connect(func(m, role, rank): _show_notice("%sが%sとして「%s」になりました" % [m["name"], role, rank]))
+
+
+func _open_career(index: int) -> void:
+	if index < 0 or index >= GameState.staff.size():
+		return
+	_career_target = index
+	_career_portrait.texture = load(_portrait_path(GameState.staff[index]))
+	_open_overlay(_career_panel, true)
+
+
+func _refresh_career() -> void:
+	_career_panel.position = _inn.position
+	if not _career_panel.visible or _career_target >= GameState.staff.size():
+		return
+	var m: Dictionary = GameState.staff[_career_target]
+	var L = GameState.Licenses
+	_career_header.text = "%s（%s・Lv%d）の経歴と資格" % [m["name"], m["role"], m["level"]]
+	# 職歴：長い順
+	var roles: Array = m["career"].keys()
+	roles.sort_custom(func(a, b): return m["career"][a] > m["career"][b])
+	var lines := []
+	for r in roles.slice(0, 6):
+		var rank: int = GameState.career_rank(m, r)
+		lines.append("%s　%s（%.1f時間）%s" % [r, GameState.Roles.CAREER_RANKS[rank]["name"], m["career"][r] / 3600.0, "◀" if r == m["role"] else ""])
+	_career_list.text = "\n".join(lines)
+	for b in _license_list.get_children():
+		var id: String = b.get_meta("id")
+		var def: Dictionary = L.get_def(id)
+		var block: String = GameState.study_block(_career_target, id)
+		if m["licenses"].has(id):
+			b.text = "✓ %s：%s" % [def["name"], def["desc"]]
+			b.disabled = true
+		elif m["study"].get("id", "") == id:
+			b.text = "勉強中 %s（あと%d分）" % [def["name"], ceili(m["study"]["left"] / 60.0)]
+			b.disabled = true
+		else:
+			var mins := int(L.study_sec(id, GameState.StaffTraits.stat(m, "知恵")) / 60.0)
+			b.text = "%s　%s円・%d分%s" % [def["name"], _format(def["cost"]), mins, "" if block == "" else "（%s）" % block]
+			b.disabled = block != ""
+		b.tooltip_text = def["desc"]
+	var cur: int = GameState.career_rank(m, m["role"])
+	var next_text := ""
+	if cur + 1 < GameState.Roles.CAREER_RANKS.size():
+		var nxt: Dictionary = GameState.Roles.CAREER_RANKS[cur + 1]
+		next_text = "　次の「%s」まで あと%.1f時間" % [nxt["name"], (nxt["sec"] - m["career"].get(m["role"], 0.0)) / 3600.0]
+	_career_hint.text = "いまの役割の職歴：%s（働き +%d%%）%s" % [GameState.Roles.CAREER_RANKS[cur]["name"], int(GameState.Roles.CAREER_RANKS[cur]["power"] * 100), next_text]
+
+
 func _rank_color(r: String) -> Color:
 	match r:
 		"S":
@@ -952,7 +1114,7 @@ func _set_skills_open(open: bool) -> void:
 
 ## 宿パネルの上に重ねる画面（スキル・装備・評価）を1つだけ開く。open=false で閉じる
 func _open_overlay(panel: Panel, open: bool) -> void:
-	for p in [_skill_panel, _equip_panel, _rating_panel, _staff_skill_panel, _profile_panel, _office_panel, _rest_panel]:
+	for p in [_skill_panel, _equip_panel, _rating_panel, _staff_skill_panel, _profile_panel, _office_panel, _rest_panel, _career_panel]:
 		p.visible = open and p == panel
 	_inn.visible = not open
 	_refresh()
@@ -1185,6 +1347,7 @@ func _refresh() -> void:
 	_refresh_profile()
 	_refresh_office()
 	_refresh_rest()
+	_refresh_career()
 	_refresh_event()
 
 

@@ -7,12 +7,15 @@ signal staff_leveled(member: Dictionary)
 signal spring_found(spring: Dictionary)
 signal reputation_up(total: int)
 signal item_found(item: Dictionary)
+signal license_got(member: Dictionary, license: Dictionary)
+signal career_up(member: Dictionary, role: String, rank: String)
 
 const Skills := preload("res://scripts/skills.gd")
 const Items := preload("res://scripts/items.gd")
 const StaffSkills := preload("res://scripts/staff_skills.gd")
 const StaffTraits := preload("res://scripts/staff_traits.gd")
 const Roles := preload("res://scripts/roles.gd")
+const Licenses := preload("res://scripts/licenses.gd")
 
 const SAVE_PATH := "user://save.json"
 const OFFLINE_CAP_SEC := 8 * 3600   # 留守中に進むのは最大8時間ぶん
@@ -89,6 +92,7 @@ func _process(delta: float) -> void:
 		reputation_up.emit(rep)
 	for member in staff:
 		_gain_xp(member, delta)
+		_work_time(member, delta)
 	_drill(delta)
 	_tick_ingredients(delta)
 	office_refresh_left -= delta
@@ -258,6 +262,9 @@ func _make_candidate() -> Dictionary:
 		"xp": 0.0,
 		"item": "",
 		"skills": [],
+		"career": {},
+		"licenses": [],
+		"study": {},
 		"stats": stats,
 		"talents": StaffTraits.roll_talents(_rng, float(office()["two_talents"])),
 	}
@@ -272,7 +279,7 @@ func unlocked_roles() -> Array:
 
 ## 役割を付け替える。技は役割ごとなので覚え直し（ポイントは戻る）
 func staff_set_role(index: int, role: String) -> bool:
-	if index < 0 or index >= staff.size() or not unlocked_roles().has(role):
+	if index < 0 or index >= staff.size() or not can_take_role(staff[index], role):
 		return false
 	var m: Dictionary = staff[index]
 	if m["role"] == role:
@@ -290,9 +297,101 @@ func work_level(member: Dictionary) -> float:
 	return member["level"] * StaffTraits.aptitude_multiplier(member) * (1.0 + Items.effect(it, "role")) * (1.0 + member_bonus(member, "power"))
 
 
-## 1人の従業員の、技と特技を合わせた効果
+## 1人の従業員の、技・特技・資格・職歴を合わせた効果
 func member_bonus(member: Dictionary, key: String) -> float:
-	return StaffSkills.member_sum(member, key) + StaffTraits.talent_sum(member, key, _hour)
+	var v := StaffSkills.member_sum(member, key) + StaffTraits.talent_sum(member, key, _hour) + Licenses.member_sum(member, key)
+	if key == "power":
+		v += float(Roles.CAREER_RANKS[career_rank(member, member["role"])]["power"])
+	return v
+
+
+# ---------------------------------------------------------------- 職歴・転職・資格
+# 職歴：役割ごとに働いた時間がたまり、見習い → 一人前 → 熟練 → 達人 と上がる。
+#       ランクが高いほど、その役割での働きが上がる。役割を変えても職歴は残る。
+# 転職：上級職（女将・板長など）は、決まった役割の職歴と資格がそろうと付け替えられる。
+# 資格：お金と時間をかけて勉強すると取れる。ずっと効くバフ。
+
+func career_rank(member: Dictionary, role: String) -> int:
+	return Roles.career_rank(float(member.get("career", {}).get(role, 0.0)))
+
+
+func _work_time(member: Dictionary, seconds: float) -> void:
+	var career: Dictionary = member["career"]
+	var role: String = member["role"]
+	var before := career_rank(member, role)
+	career[role] = float(career.get(role, 0.0)) + seconds
+	var after := career_rank(member, role)
+	if after > before:
+		career_up.emit(member, role, Roles.CAREER_RANKS[after]["name"])
+	# 勉強
+	var study: Dictionary = member["study"]
+	if not study.is_empty():
+		study["left"] = float(study["left"]) - seconds
+		if study["left"] <= 0.0:
+			var id: String = study["id"]
+			member["study"] = {}
+			if not member["licenses"].has(id):
+				member["licenses"].append(id)
+			license_got.emit(member, Licenses.get_def(id))
+
+
+## この人がその役割に就けるか（上級職は職歴と資格、ふつうの役割は雇用所のランク）
+func can_take_role(member: Dictionary, role: String) -> bool:
+	var def := Roles.get_def(role)
+	if def.is_empty():
+		return false
+	if not def.get("advanced", false):
+		return unlocked_roles().has(role)
+	return missing_for_role(member, role).is_empty()
+
+
+## 上級職に足りないもの（文字の一覧。そろっていれば空）
+func missing_for_role(member: Dictionary, role: String) -> Array:
+	var out := []
+	var req: Dictionary = Roles.get_def(role).get("requires", {})
+	var career_req: Dictionary = req.get("career", {})
+	for r in career_req:
+		if career_rank(member, r) < int(career_req[r]):
+			out.append("%s%s" % [r, Roles.CAREER_RANKS[int(career_req[r])]["name"]])
+	var lic: String = req.get("license", "")
+	if lic != "" and not member.get("licenses", []).has(lic):
+		out.append(Licenses.get_def(lic)["name"])
+	return out
+
+
+## 資格の勉強を始められるか（理由の文字。始められれば空）
+func study_block(index: int, id: String) -> String:
+	if index < 0 or index >= staff.size():
+		return "?"
+	var m: Dictionary = staff[index]
+	var def := Licenses.get_def(id)
+	if def.is_empty():
+		return "?"
+	if m["licenses"].has(id):
+		return "取得済み"
+	if not m["study"].is_empty():
+		return "ほかの資格を勉強中"
+	var need: Dictionary = def["need"]
+	for k in need:
+		if k == "license":
+			if not m["licenses"].has(need[k]):
+				return "先に%s" % Licenses.get_def(need[k])["name"]
+		elif StaffTraits.stat(m, k) < int(need[k]):
+			return "%s %d以上" % [k, int(need[k])]
+	if coins < int(def["cost"]):
+		return "お金が足りない"
+	return ""
+
+
+func start_study(index: int, id: String) -> bool:
+	if study_block(index, id) != "":
+		return false
+	var m: Dictionary = staff[index]
+	coins -= int(Licenses.get_def(id)["cost"])
+	m["study"] = {"id": id, "left": Licenses.study_sec(id, StaffTraits.stat(m, "知恵"))}
+	save_game()
+	changed.emit()
+	return true
 
 
 func _update_hour() -> void:
@@ -658,6 +757,8 @@ func is_guarded(animal: String) -> bool:
 		if m["role"] == "用心棒" and int(m["level"]) >= int(Roles.GUARD_LEVELS.get(animal, 999)):
 			return true
 	for m in staff:
+		if animal in Licenses.guards(m):
+			return true
 		for id in m.get("skills", []):
 			if animal in StaffSkills.get_def(id).get("effect", {}).get("guard", []):
 				return true
@@ -787,6 +888,7 @@ func load_game() -> void:
 	offline_levelups = 0
 	for member in staff:
 		offline_levelups += _gain_xp(member, away)
+		_work_time(member, away)
 	offline_spring = ""
 	_tick_ingredients(away)
 	var found := _drill(away)
@@ -816,6 +918,24 @@ func _load_member(m: Dictionary) -> Dictionary:
 		out["stats"] = StaffTraits.roll_stats(out["name"], _rng)
 		for _i in out["level"] - 1:
 			StaffTraits.grow(out, _rng)
+	out["career"] = {}
+	var career = m.get("career", null)
+	if typeof(career) == TYPE_DICTIONARY:
+		for r in career:
+			if not Roles.get_def(str(r)).is_empty():
+				out["career"][str(r)] = float(career[r])
+	else:
+		out["career"][out["role"]] = maxf(0.0, (out["level"] - 1) * 300.0)   # 古いセーブ：レベルに合わせて少し
+	out["licenses"] = []
+	var lic = m.get("licenses", [])
+	if typeof(lic) == TYPE_ARRAY:
+		for id in lic:
+			if not Licenses.get_def(str(id)).is_empty():
+				out["licenses"].append(str(id))
+	out["study"] = {}
+	var study = m.get("study", {})
+	if typeof(study) == TYPE_DICTIONARY and not Licenses.get_def(str(study.get("id", ""))).is_empty():
+		out["study"] = {"id": str(study["id"]), "left": float(study.get("left", 0.0))}
 	var talents = m.get("talents", null)
 	if typeof(talents) == TYPE_ARRAY:
 		out["talents"] = []
