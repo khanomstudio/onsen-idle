@@ -9,6 +9,7 @@ signal blend_made(def: Dictionary, first: bool)   # 湯を混ぜた（first は�
 signal married(a: Dictionary, b: Dictionary)
 signal raid_changed(phase: String)               # 襲撃："warn" / "wave" / "won" / "lost" / "clear"
 signal stray_arrived(species: String)            # 時代の珍しい子が軒下に来た（迎えるまで待っている）
+signal story_page(chapter: int, page: int)         # 女将の日記に新しいページ
 signal book_milestone(level: int)                  # 宿の図鑑が10件ふえた（level = 10件ごとの段）
 signal bustle_changed(on: bool)                   # 大繁盛が始まった／終わった
 signal festival_started(def: Dictionary)          # 湯の勢いが戻って復活祭が始まった
@@ -39,6 +40,7 @@ const Raids := preload("res://scripts/raids.gd")
 const Ads := preload("res://scripts/ads.gd")
 const Pets := preload("res://scripts/pets.gd")
 const Requests := preload("res://scripts/requests.gd")
+const Story := preload("res://scripts/story.gd")
 
 const SAVE_PATH := "user://save.json"
 const OFFLINE_CAP_SEC := 8 * 3600   # 留守中に進むのは最大8時間ぶん
@@ -111,6 +113,8 @@ var pet_book: Dictionary = {}       # 図鑑（代を越えて残る）：飼っ
 var dish_book: Dictionary = {}      # 図鑑：名物にしたことのある料理の id → 回数
 var festival_book: Dictionary = {}  # 図鑑：見たことのある復活祭の id → 回数
 var era_book: Dictionary = {}       # 図鑑：営んだことのある時代の名前 → 1
+var story_pages: Dictionary = {}    # 女将の日記：読めるようになったページ "章-ページ" → 1（代を越えて残る）
+var story_unread: int = 0           # まだ開いていない新しいページの数
 var book_level: int = 0             # 図鑑の段（10件ごと）。段ごとに収入が少し上がる
 var _book_tick: float = 0.0
 var tally: Dictionary = {}          # 頼みごとのために数えるもの（ずっと増える）：key → 数
@@ -560,12 +564,53 @@ func _tick_book(delta: float) -> void:
 			era_book[str(h["era"])] = 1
 	if dish != "" and not dish_book.has(dish):
 		dish_book[dish] = 1
+	_tick_story()
 	var lv := book_count().x / BOOK_STEP
 	if lv > book_level:
 		book_level = lv
 		jot("宿の図鑑が%d件になった。収入がずっと +%d%%" % [lv * BOOK_STEP, int(round(BOOK_BONUS * 100.0 * lv))], true)
 		book_milestone.emit(lv)
 		changed.emit()
+
+
+# ---------------------------------------------------------------- 女将の日記（7章の話）
+
+func _tick_story() -> void:
+	if opening != "":
+		return
+	# 通ってきた時代は3ページとも読める
+	for h in history:
+		var c := Story.chapter_of(str(h.get("era", "")))
+		for p in 3:
+			_unlock_page(c, p, true)
+	var ch := Story.chapter_of(str(era()["name"]))
+	_unlock_page(ch, 0)
+	if stars() >= Story.PAGE_STARS:
+		_unlock_page(ch, 1)
+	if era_goal_met():
+		_unlock_page(ch, 2)
+
+
+func _unlock_page(chapter: int, page: int, quiet := false) -> void:
+	if chapter < 0 or story_pages.has(Story.key(chapter, page)):
+		return
+	story_pages[Story.key(chapter, page)] = 1
+	story_unread += 1
+	if not quiet:   # 前の時代のページをまとめて載せるときは、知らせを出さない
+		story_page.emit(chapter, page)
+	changed.emit()
+
+
+func story_read() -> void:
+	if story_unread > 0:
+		story_unread = 0
+		changed.emit()
+
+
+## その時代の蔵の忘れ物（話の手がかり）
+func story_clues(chapter: int) -> Array:
+	var era_name: String = Story.CHAPTERS[chapter]["era"]
+	return keepsakes.filter(func(k): return str(k.get("era", "")) == era_name)
 
 
 # ---------------------------------------------------------------- 頼みごと
@@ -2212,6 +2257,8 @@ func _load_generations(data: Dictionary) -> void:
 	festival_book = _load_counts(data.get("festival_book", {}))
 	era_book = _load_counts(data.get("era_book", {}))
 	book_level = int(data.get("book_level", 0))
+	story_pages = _load_counts(data.get("story_pages", {}))
+	story_unread = int(data.get("story_unread", 0))
 	tally = {}
 	var td = data.get("tally", {})
 	if typeof(td) == TYPE_DICTIONARY:
@@ -3050,6 +3097,8 @@ func save_game() -> void:
 		"festival_book": festival_book,
 		"era_book": era_book,
 		"book_level": book_level,
+		"story_pages": story_pages,
+		"story_unread": story_unread,
 		"requests": requests,
 		"requests_done": requests_done,
 		"swap_wait": _swap_wait,
@@ -3118,6 +3167,8 @@ func new_game() -> void:
 	festival_book = {}
 	era_book = {}
 	book_level = 0
+	story_pages = {}
+	story_unread = 0
 	tally = {}
 	requests = []
 	requests_done = 0
