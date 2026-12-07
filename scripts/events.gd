@@ -219,6 +219,15 @@ func def_of(id: String) -> Dictionary:
 	if id.begins_with("legend:"):
 		var i := int(id.substr(7))
 		return Famous.legend_event_def(GameState.legends[i], i)
+	if id == "regular":
+		var d: Dictionary = DEFS[id].duplicate()
+		var rid := GameState.pick_regular()
+		var rd := GameState.Regulars.get_def(rid)
+		var f := GameState.regular_friend(rid)
+		d["regular"] = rid
+		d["title"] = "常連の%sが来た（%s）「%s」" % [GameState.regular_name(rid), GameState.Regulars.word(f), GameState.Regulars.line(rd, f)]
+		d["reward_sec"] = float(d["reward_sec"]) * GameState.regular_tip(rid)
+		return d
 	if id == "rumor":
 		var d: Dictionary = DEFS[id].duplicate()
 		d["title"] = "「%s」の噂を聞いて、遠くから客が来た" % GameState.rumor_text()
