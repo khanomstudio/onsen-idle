@@ -36,6 +36,13 @@ var _open_name: LineEdit
 var _open_noren := "shu"
 var _skin_panel: Panel               # お土産屋：見た目（のれん・浴衣・湯船）
 var _skin_buttons: Dictionary = {}   # "slot|id" → Button
+var _policy_panel: Panel            # 宿の方針と名物料理
+var _policy_note: Label
+var _policy_buttons: Dictionary = {}   # 方針の id → Button
+var _policy_desc: Label
+var _dish_row: HBoxContainer
+var _dish_desc: Label
+var _dish_shown := ""
 var _spring_panel: Panel             # 湯の帳面：湯の勢い・復活祭・ブレンド
 var _vigor_label: Label
 var _vigor_bar: ProgressBar
@@ -378,10 +385,11 @@ func _build_ui() -> void:
 	_build_title_panel()
 	_build_skin_panel()
 	_build_spring_panel()
+	_build_policy_panel()
 	_build_opening_panel()
 	_build_big_ui()
 	var theme := _make_theme()
-	for c in [_inn, _skill_panel, _equip_panel, _staff_skill_panel, _profile_panel, _office_panel, _rest_panel, _career_panel, _rating_panel, _era_panel, _quest_panel, _auto_panel, _journal_panel, _system_panel, _title_panel, _skin_panel, _spring_panel, _open_panel, _bar, _big_ui, _event_panel]:
+	for c in [_inn, _skill_panel, _equip_panel, _staff_skill_panel, _profile_panel, _office_panel, _rest_panel, _career_panel, _rating_panel, _era_panel, _quest_panel, _auto_panel, _journal_panel, _system_panel, _title_panel, _skin_panel, _spring_panel, _policy_panel, _open_panel, _bar, _big_ui, _event_panel]:
 		c.theme = theme
 
 	_notice_label = Label.new()
@@ -1377,7 +1385,7 @@ func _set_skills_open(open: bool) -> void:
 
 ## 宿パネルの上に重ねる画面（スキル・装備・評価）を1つだけ開く。open=false で閉じる
 func _open_overlay(panel: Panel, open: bool) -> void:
-	for p in [_skill_panel, _equip_panel, _rating_panel, _staff_skill_panel, _profile_panel, _office_panel, _rest_panel, _career_panel, _era_panel, _quest_panel, _auto_panel, _journal_panel, _system_panel, _title_panel, _skin_panel, _spring_panel, _open_panel]:
+	for p in [_skill_panel, _equip_panel, _rating_panel, _staff_skill_panel, _profile_panel, _office_panel, _rest_panel, _career_panel, _era_panel, _quest_panel, _auto_panel, _journal_panel, _system_panel, _title_panel, _skin_panel, _spring_panel, _policy_panel, _open_panel]:
 		p.visible = open and p == panel
 	# 画面を閉じたら、帳場を開いていたなら帳場へ、景色だったなら小さな帳場へ戻る
 	_inn.visible = not open and _desk_open
@@ -1420,6 +1428,11 @@ func _build_rating_panel() -> void:
 	_rating_header = Label.new()
 	_rating_header.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	header.add_child(_rating_header)
+	var policy_button := Button.new()
+	policy_button.text = "方針・名物"
+	policy_button.tooltip_text = "宿の方針（★%dから）と名物料理（台所を広げると）" % GameState.Policies.UNLOCK_STARS
+	policy_button.pressed.connect(func(): _open_overlay(_policy_panel, true))
+	header.add_child(policy_button)
 	var back := Button.new()
 	back.text = "戻る"
 	back.pressed.connect(func(): _open_overlay(_rating_panel, false))
@@ -2326,6 +2339,7 @@ func _refresh() -> void:
 	_refresh_big()
 	_refresh_skins()
 	_refresh_spring()
+	_refresh_policy()
 	_refresh_event()
 
 
@@ -2636,6 +2650,8 @@ func _do_step(action: String) -> void:
 			GameState.rest_spring()
 		"spring":
 			_open_overlay(_spring_panel, true)
+		"policy":
+			_open_overlay(_policy_panel, true)
 
 
 ## 景色の建物をクリックしたとき
@@ -3072,6 +3088,123 @@ func _refresh_skins() -> void:
 	for key in _skin_buttons:
 		var parts: PackedStringArray = key.split("|")
 		_skin_buttons[key].set_pressed_no_signal(GameState.skin(parts[0]) == parts[1])
+
+
+# ---------------------------------------------------------------- 宿の方針と名物料理
+
+func _build_policy_panel() -> void:
+	_policy_panel = Panel.new()
+	_policy_panel.size = INN_SIZE
+	_policy_panel.add_theme_stylebox_override("panel", _panel_style(Color(0.26, 0.2, 0.16, 0.97)))
+	_policy_panel.visible = false
+	add_child(_policy_panel)
+
+	var box := VBoxContainer.new()
+	box.position = Vector2(14, 6)
+	box.size = INN_SIZE - Vector2(28, 12)
+	box.add_theme_constant_override("separation", 3)
+	_policy_panel.add_child(box)
+	var header := HBoxContainer.new()
+	box.add_child(header)
+	var title := Label.new()
+	title.text = "宿の方針と名物料理"
+	title.add_theme_font_size_override("font_size", 18)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	header.add_child(title)
+	_policy_note = Label.new()
+	_policy_note.add_theme_font_size_override("font_size", 12)
+	_policy_note.modulate = Color(1, 1, 1, 0.75)
+	header.add_child(_policy_note)
+	var back := Button.new()
+	back.text = "戻る"
+	back.pressed.connect(func(): _open_overlay(_policy_panel, false))
+	header.add_child(back)
+
+	var grid := GridContainer.new()
+	grid.columns = 6
+	grid.add_theme_constant_override("h_separation", 4)
+	box.add_child(grid)
+	for p in GameState.Policies.POLICIES:
+		var b := Button.new()
+		b.text = p["name"]
+		b.toggle_mode = true
+		b.tooltip_text = p["desc"]
+		b.add_theme_font_size_override("font_size", 12)
+		b.custom_minimum_size = Vector2(96, 0)
+		var id: String = p["id"]
+		b.pressed.connect(func(): GameState.set_policy(id))
+		grid.add_child(b)
+		_policy_buttons[id] = b
+	_policy_desc = Label.new()
+	_policy_desc.add_theme_font_size_override("font_size", 12)
+	_policy_desc.clip_text = true
+	_policy_desc.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	box.add_child(_policy_desc)
+
+	var sep := HSeparator.new()
+	box.add_child(sep)
+	_dish_row = HBoxContainer.new()
+	_dish_row.add_theme_constant_override("separation", 6)
+	box.add_child(_dish_row)
+	_dish_desc = Label.new()
+	_dish_desc.add_theme_font_size_override("font_size", 12)
+	_dish_desc.autowrap_mode = TextServer.AUTOWRAP_ARBITRARY
+	_dish_desc.modulate = Color(1, 1, 1, 0.85)
+	box.add_child(_dish_desc)
+
+
+func _refresh_policy() -> void:
+	_policy_panel.position = _inn.position
+	if not _policy_panel.visible:
+		return
+	var P := GameState.Policies
+	var unlocked := GameState.policy_unlocked()
+	var cost := GameState.policy_cost()
+	if not unlocked:
+		_policy_note.text = "★%dになると選べます　" % P.UNLOCK_STARS
+	elif cost == 0:
+		_policy_note.text = "1回目は無料　"
+	else:
+		_policy_note.text = "変えるのに %s 円　" % _format(cost)
+	for id in _policy_buttons:
+		var b: Button = _policy_buttons[id]
+		b.set_pressed_no_signal(GameState.policy == id)
+		b.disabled = not unlocked or (GameState.policy != id and GameState.coins < cost)
+	var cur := P.policy_def(GameState.policy)
+	_policy_desc.text = "いまの方針：%s（%s）" % [cur["name"], cur["desc"]] if not cur.is_empty() else "方針を選ぶと、その噂が広まりやすくなり、小さな効果がつきます（代替わりで選び直し）"
+
+	var key := "%s|%s|%d" % [GameState.dish, GameState.dish_choices, GameState.kitchen_level]
+	if key == _dish_shown:
+		return
+	_dish_shown = key
+	for c in _dish_row.get_children():
+		c.queue_free()
+	var label := Label.new()
+	label.text = "名物料理："
+	_dish_row.add_child(label)
+	if GameState.dish != "":
+		var d := P.dish_def(GameState.dish)
+		var name_label := Label.new()
+		name_label.text = d["name"]
+		name_label.add_theme_color_override("font_color", Color(1.0, 0.85, 0.5))
+		_dish_row.add_child(name_label)
+		_dish_desc.text = "%s。%s" % [d["line"], d["desc"]]
+	elif not GameState.dish_choices.is_empty():
+		var lines := []
+		for i in GameState.dish_choices.size():
+			var d := P.dish_def(GameState.dish_choices[i])
+			var b := Button.new()
+			b.text = d["name"]
+			b.tooltip_text = "%s。%s" % [d["line"], d["desc"]]
+			b.pressed.connect(func(): GameState.choose_dish(i); _show_notice("名物料理を「%s」に決めました" % d["name"]))
+			_dish_row.add_child(b)
+			lines.append("%s：%s" % [d["name"], d["desc"]])
+		_dish_desc.text = "看板メニューを1つ選んでください（この代のあいだ）。" + "　".join(lines)
+	else:
+		var none := Label.new()
+		none.text = "まだありません"
+		_dish_row.add_child(none)
+		_dish_desc.text = "台所をはじめて広げると、看板メニューを3つの候補から選べます"
 
 
 # ---------------------------------------------------------------- 湯の帳面（湯の勢い・復活祭・ブレンド）
