@@ -9,8 +9,19 @@ const INN_MARGIN := 24       # 画面右端からの余白
 const LEFT_WIDTH := 300      # 宿パネル左側（お金・湯船）の幅
 const EVENT_HEIGHT := 64     # 宿の上に出るイベント帯の高さ（左にイベントの絵）
 const EVENT_GAP := 8
+const BAR_SIZE := Vector2(660, 76)   # 景色のときの小さな帳場（お金と、女将の「次にやること」）
 
-var _inn: Panel
+var _inn: Panel                     # 帳場（宿パネル）。景色のときはしまって、小さな帳場 _bar を出す
+var _bar: Panel
+var _bar_coins: Label
+var _bar_info: Label
+var _bar_step: Label
+var _bar_sub: Label
+var _bar_action: Button
+var _bar_step_action := ""
+var _desk_open := false              # 帳場を開いているか（閉じていると景色が主役）
+var _skin_panel: Panel               # お土産屋：見た目（のれん・浴衣・湯船）
+var _skin_buttons: Dictionary = {}   # "slot|id" → Button
 var _coin_label: Label
 var _rate_label: Label
 var _notice_label: Label
@@ -182,6 +193,8 @@ func _inn_position() -> Vector2:
 func _build_ui() -> void:
 	_scene = preload("res://scripts/inn_scene.gd").new()
 	add_child(_scene)
+	_scene.clicked.connect(_on_scene_clicked)
+	_build_bar()
 
 	_inn = Panel.new()
 	_inn.position = _inn_position()
@@ -289,6 +302,12 @@ func _build_ui() -> void:
 	_skill_button.pressed.connect(func(): _set_skills_open(not _skill_panel.visible))
 	header.add_child(_skill_button)
 
+	var close_button := Button.new()
+	close_button.text = "▼"
+	close_button.tooltip_text = "帳場を閉じて、景色だけにする"
+	close_button.pressed.connect(_set_desk.bind(false))
+	header.add_child(close_button)
+
 	var system_button := Button.new()
 	system_button.text = "≡"
 	system_button.tooltip_text = "システム（セーブ・TOPへ戻る・最初から・設定・終了）"
@@ -320,8 +339,9 @@ func _build_ui() -> void:
 	_build_journal_panel()
 	_build_system_panel()
 	_build_title_panel()
+	_build_skin_panel()
 	var theme := _make_theme()
-	for c in [_inn, _skill_panel, _equip_panel, _staff_skill_panel, _profile_panel, _office_panel, _rest_panel, _career_panel, _rating_panel, _era_panel, _quest_panel, _auto_panel, _journal_panel, _system_panel, _title_panel, _event_panel]:
+	for c in [_inn, _skill_panel, _equip_panel, _staff_skill_panel, _profile_panel, _office_panel, _rest_panel, _career_panel, _rating_panel, _era_panel, _quest_panel, _auto_panel, _journal_panel, _system_panel, _title_panel, _skin_panel, _bar, _event_panel]:
 		c.theme = theme
 
 	_notice_label = Label.new()
@@ -1305,10 +1325,19 @@ func _set_skills_open(open: bool) -> void:
 
 ## 宿パネルの上に重ねる画面（スキル・装備・評価）を1つだけ開く。open=false で閉じる
 func _open_overlay(panel: Panel, open: bool) -> void:
-	for p in [_skill_panel, _equip_panel, _rating_panel, _staff_skill_panel, _profile_panel, _office_panel, _rest_panel, _career_panel, _era_panel, _quest_panel, _auto_panel, _journal_panel, _system_panel, _title_panel]:
+	for p in [_skill_panel, _equip_panel, _rating_panel, _staff_skill_panel, _profile_panel, _office_panel, _rest_panel, _career_panel, _era_panel, _quest_panel, _auto_panel, _journal_panel, _system_panel, _title_panel, _skin_panel]:
 		p.visible = open and p == panel
-	_inn.visible = not open
+	# 画面を閉じたら、帳場を開いていたなら帳場へ、景色だったなら小さな帳場へ戻る
+	_inn.visible = not open and _desk_open
+	_bar.visible = not open and not _desk_open
+	_update_click_area()
 	_refresh()
+
+
+## 帳場を開く／閉じる（閉じると景色が主役で、下に小さな帳場だけ）
+func _set_desk(open: bool) -> void:
+	_desk_open = open
+	_open_overlay(null, false)
 
 
 ## 宿・温泉・料理の評価の画面
@@ -2160,13 +2189,15 @@ func _update_click_area() -> void:
 		return
 	_inn.position = _inn_position()
 	_scene.place(Vector2(_inn.position.x - 16, get_window().size.y - 8))
-	_event_panel.position = _inn.position - Vector2(0, EVENT_HEIGHT + EVENT_GAP)
+	_bar.position = Vector2(_inn.position.x, get_window().size.y - BAR_SIZE.y - 8)
+	var panel_top := _bar.position.y if _bar.visible else _inn.position.y
+	_event_panel.position = Vector2(_inn.position.x, panel_top - EVENT_HEIGHT - EVENT_GAP)
 	_notice_label.position = _event_panel.position - Vector2(0, 24)
 
 	# クリックできる範囲（＝Windowsでは描かれる範囲）を、景色・宿パネル・イベント帯・お知らせを囲む1つの多角形にする。
 	# この外側は透明で、クリックは後ろのアプリに抜ける。
 	var bottom := float(get_window().size.y)
-	var top := _inn.position.y
+	var top := panel_top
 	if _event_panel.visible:
 		top = _event_panel.position.y
 	if _notice_on:
@@ -2215,6 +2246,8 @@ func _refresh() -> void:
 	_refresh_auto()
 	_refresh_journal()
 	_refresh_system()
+	_refresh_bar()
+	_refresh_skins()
 	_refresh_event()
 
 
@@ -2415,6 +2448,185 @@ func _hide_notice() -> void:
 func _on_quit_pressed() -> void:
 	GameState.save_game()
 	get_tree().quit()
+
+
+# ---------------------------------------------------------------- 景色と小さな帳場
+
+func _build_bar() -> void:
+	_bar = Panel.new()
+	_bar.size = BAR_SIZE
+	_bar.add_theme_stylebox_override("panel", _panel_style(Color(0.32, 0.22, 0.17, 0.92)))
+	add_child(_bar)
+
+	var row := HBoxContainer.new()
+	row.position = Vector2(14, 8)
+	row.size = BAR_SIZE - Vector2(28, 16)
+	row.add_theme_constant_override("separation", 12)
+	_bar.add_child(row)
+
+	var money := VBoxContainer.new()
+	money.custom_minimum_size = Vector2(190, 0)
+	money.add_theme_constant_override("separation", 0)
+	row.add_child(money)
+	_bar_coins = Label.new()
+	_bar_coins.add_theme_font_size_override("font_size", 20)
+	money.add_child(_bar_coins)
+	_bar_info = Label.new()
+	_bar_info.add_theme_font_size_override("font_size", 11)
+	_bar_info.modulate = Color(1, 1, 1, 0.8)
+	_bar_info.clip_text = true
+	_bar_info.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_bar_info.custom_minimum_size = Vector2(190, 0)
+	money.add_child(_bar_info)
+
+	var sep := ColorRect.new()
+	sep.color = Color(1, 1, 1, 0.15)
+	sep.custom_minimum_size = Vector2(1, 0)
+	row.add_child(sep)
+
+	var step := VBoxContainer.new()
+	step.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	step.add_theme_constant_override("separation", 0)
+	row.add_child(step)
+	var who := Label.new()
+	who.text = "女将より：次にやること"
+	who.add_theme_font_size_override("font_size", 11)
+	who.add_theme_color_override("font_color", Color(1.0, 0.62, 0.5))
+	step.add_child(who)
+	_bar_step = Label.new()
+	_bar_step.add_theme_font_size_override("font_size", 15)
+	_bar_step.clip_text = true
+	_bar_step.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_bar_step.custom_minimum_size = Vector2(120, 0)
+	step.add_child(_bar_step)
+	_bar_sub = Label.new()
+	_bar_sub.add_theme_font_size_override("font_size", 11)
+	_bar_sub.modulate = Color(1, 1, 1, 0.7)
+	_bar_sub.clip_text = true
+	_bar_sub.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_bar_sub.custom_minimum_size = Vector2(120, 0)
+	step.add_child(_bar_sub)
+
+	_bar_action = Button.new()
+	_bar_action.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_bar_action.pressed.connect(func(): _do_step(_bar_step_action))
+	row.add_child(_bar_action)
+	var desk := Button.new()
+	desk.text = "帳場 ▲"
+	desk.tooltip_text = "帳場を開く（宿の建物をクリックしても開きます）"
+	desk.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	desk.pressed.connect(_set_desk.bind(true))
+	row.add_child(desk)
+
+
+func _refresh_bar() -> void:
+	if not _bar.visible:
+		return
+	_bar_coins.text = "♨ %s 円" % _format(GameState.coins)
+	var info := "毎秒 %s円・★%d・%s" % [_format(GameState.rate()), GameState.stars(), "オート" if GameState.auto_mode else "手動"]
+	var rumor := GameState.rumor_text()
+	if rumor != "":
+		info += "・噂「%s」" % rumor
+	_bar_info.text = info
+	var st := GameState.next_step()
+	_bar_step.text = st["text"]
+	_bar_sub.text = st["sub"]
+	_bar_step_action = st["action"]
+	_bar_action.visible = st["button"] != ""
+	_bar_action.text = st["button"]
+	_bar_action.disabled = st["action"] == "drill" and not GameState.can_start_drill() or st["action"] == "bath" and GameState.coins < GameState.bath_cost()
+
+
+## 女将の「次にやること」のボタン
+func _do_step(action: String) -> void:
+	match action:
+		"drill":
+			GameState.start_drill()
+		"bath":
+			GameState.buy_bath()
+		"office":
+			_open_overlay(_office_panel, true)
+		"journal":
+			_open_overlay(_journal_panel, true)
+		"quest":
+			_open_overlay(_quest_panel, true)
+		"era":
+			_open_overlay(_era_panel, true)
+
+
+## 景色の建物をクリックしたとき
+func _on_scene_clicked(what: String) -> void:
+	if _title_panel.visible:
+		return
+	match what:
+		"inn":
+			_set_desk(true)
+		"office":
+			_open_overlay(_office_panel, true)
+		"shop":
+			_open_overlay(_skin_panel, true)
+		"pool":
+			_open_overlay(_rating_panel, true)
+
+
+# ---------------------------------------------------------------- お土産屋（見た目）
+
+func _build_skin_panel() -> void:
+	_skin_panel = Panel.new()
+	_skin_panel.size = INN_SIZE
+	_skin_panel.add_theme_stylebox_override("panel", _panel_style(Color(0.3, 0.2, 0.2, 0.97)))
+	_skin_panel.visible = false
+	add_child(_skin_panel)
+
+	var box := VBoxContainer.new()
+	box.position = Vector2(14, 8)
+	box.size = INN_SIZE - Vector2(28, 16)
+	box.add_theme_constant_override("separation", 6)
+	_skin_panel.add_child(box)
+	var header := HBoxContainer.new()
+	box.add_child(header)
+	var title := Label.new()
+	title.text = "お土産屋：宿の見た目"
+	title.add_theme_font_size_override("font_size", 18)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	header.add_child(title)
+	var back := Button.new()
+	back.text = "戻る"
+	back.pressed.connect(func(): _open_overlay(_skin_panel, false))
+	header.add_child(back)
+
+	for slot in GameState.Skins.SLOTS:
+		var def: Dictionary = GameState.Skins.SLOTS[slot]
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 6)
+		box.add_child(row)
+		var name_label := Label.new()
+		name_label.text = def["name"]
+		name_label.custom_minimum_size = Vector2(90, 0)
+		row.add_child(name_label)
+		for sk in def["list"]:
+			var b := Button.new()
+			b.text = sk["name"]
+			b.toggle_mode = true
+			b.custom_minimum_size = Vector2(84, 0)
+			b.pressed.connect(GameState.set_skin.bind(slot, sk["id"]))
+			row.add_child(b)
+			_skin_buttons["%s|%s" % [slot, sk["id"]]] = b
+
+	var hint := Label.new()
+	hint.text = "見た目だけで、効果はありません。代替わりしても残ります（いまは全部無料）"
+	hint.add_theme_font_size_override("font_size", 12)
+	hint.modulate = Color(1, 1, 1, 0.7)
+	box.add_child(hint)
+
+
+func _refresh_skins() -> void:
+	_skin_panel.position = _inn.position
+	if not _skin_panel.visible:
+		return
+	for key in _skin_buttons:
+		var parts: PackedStringArray = key.split("|")
+		_skin_buttons[key].set_pressed_no_signal(GameState.skin(parts[0]) == parts[1])
 
 
 # ---------------------------------------------------------------- システム画面とTOP画面

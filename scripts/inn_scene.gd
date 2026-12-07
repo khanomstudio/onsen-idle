@@ -1,11 +1,18 @@
 extends Node2D
-## 宿パネルの左に、宿の建物・湯船・従業員・客・動物を仮のドット絵で並べる。
-## 見た目だけの部分なので、クリックは受けない（後ろのアプリに抜ける）。
+## 宿パネルの左に、雇用所・宿・お土産屋・露天風呂・従業員・客・動物を仮のドット絵で並べる。
+## 建物をクリックすると clicked を出す（main.gd が帳場の画面を開く）。
+## 景色の客をクリックすると「あいさつ」：1人1回、少しお金がもらえる。
 ## main.gd が位置（右下の角）を決めて place() を呼ぶ。
+
+signal clicked(what: String)   # "office" / "inn" / "shop" / "pool"
 
 const SCALE := 3.0
 const WIDTH := 620.0          # この景色の横幅（拡大後のpx）
-const MAX_TUBS := 5
+const OFFICE_X := 0.0         # 建物の左端（景色の左端から、拡大後のpx）
+const INN_X := 96.0
+const SHOP_X := 270.0
+const POOL_X := 366.0
+const STEAMS := 3
 const MAX_STAFF_SHOWN := 6
 const MAX_GUESTS := 10         # 一度に景色に出る客の上限（湯船の数で増える）
 const ART := "res://art/placeholder/"
@@ -13,7 +20,7 @@ const PERSON_FRAMES := 3      # 従業員の絵のコマ：0 = 正面、1・2 = 
 const GUEST_FRAMES := 4       # 客の絵のコマ：従業員と同じ3つ ＋ 3 = 湯につかる（肩から上）
 const SOAK_FRAME := 3
 
-const GUEST_TEX := ["guest_yukata", "guest_yukata2", "guest_yukata3", "guest_yukata4", "guest_yukata5", "guest_elder"]
+const GREET_LINES := ["ようこそ！", "いらっしゃいませ", "ごゆっくり", "どうぞこちらへ"]
 const GUEST_LINES := ["いい湯〜", "ふぅ〜", "極楽", "♪", "♨", "また来よう", "あったまる", "最高！", "ぽかぽか"]
 const NUDGE_LINES := ["そろそろ一息どうですか", "お茶でもいかがですか", "肩、こってませんか", "少し休みましょう"]
 const STAFF_LINES := ["いらっしゃいませ", "お湯加減どうですか", "♪", "よいしょ", "ごゆっくり"]
@@ -21,7 +28,9 @@ const STAFF_LINES := ["いらっしゃいませ", "お湯加減どうですか",
 var _ground := 0.0            # 地面の y
 var _left := 0.0              # 景色の左端の x
 var _inn: Sprite2D
-var _tubs: Array[Sprite2D] = []
+var _office: Sprite2D
+var _shop: Sprite2D
+var _pool: Sprite2D
 var _steams: Array[Sprite2D] = []
 var _staff_sprites: Array[Sprite2D] = []
 var _guests: Array[Sprite2D] = []
@@ -33,15 +42,36 @@ var _steam_timer := 0.0
 var _coin_timer := 0.0
 const COIN_EVERY := 2.5       # 湯船の上に「+○円」を出す間隔（秒）
 var _rng := RandomNumberGenerator.new()
+var _hover: Label             # マウスを乗せた建物・客の名前
+const HOVER_NAMES := {"office": "雇用所", "inn": "帳場を開く", "shop": "お土産屋（見た目）", "pool": "露天風呂（評価）"}
 
 
 func _ready() -> void:
 	_rng.randomize()
-	_inn = _sprite("inn")
+	_inn = _sprite("inn_" + GameState.skin("noren"))
 	add_child(_inn)
+	_office = _sprite("office")
+	add_child(_office)
+	_shop = _sprite("shop")
+	add_child(_shop)
 	_drill = _sprite("drill")
 	_drill.visible = false
+	_drill.z_index = -2   # 露天風呂の奥に立つ
 	add_child(_drill)
+	_pool = _sprite("pool_" + GameState.skin("bath"))
+	add_child(_pool)
+	_hover = Label.new()
+	_hover.add_theme_font_size_override("font_size", 13)
+	_hover.add_theme_color_override("font_outline_color", Color(0.2, 0.12, 0.08))
+	_hover.add_theme_constant_override("outline_size", 5)
+	_hover.z_index = 20
+	_hover.visible = false
+	add_child(_hover)
+	for i in STEAMS:
+		var steam := _sprite("steam", 3)
+		steam.frame = i % 3
+		add_child(steam)
+		_steams.append(steam)
 	GameState.changed.connect(_sync)
 	Events.started.connect(func(_ev): _sync_event())
 	Events.ended.connect(func(_ev, _r): _sync_event(); _sync_tamed())
@@ -55,17 +85,19 @@ func _ready() -> void:
 func place(bottom_right: Vector2) -> void:
 	_ground = bottom_right.y
 	_left = bottom_right.x - WIDTH
-	_inn.position = Vector2(_left, _ground) + Vector2(0, -_inn.texture.get_height() * SCALE)
-	_drill.position = Vector2(_left + WIDTH - 16 * SCALE, _ground - _drill.texture.get_height() * SCALE)
-	for i in _tubs.size():
-		_tubs[i].position = _tub_pos(i)
-		_steams[i].position = _tub_pos(i) + Vector2(20, -30)
+	for pair in [[_office, OFFICE_X], [_inn, INN_X], [_shop, SHOP_X], [_pool, POOL_X]]:
+		var sp: Sprite2D = pair[0]
+		sp.position = Vector2(_left + float(pair[1]), _ground - sp.texture.get_height() * SCALE)
+	_drill.position = Vector2(_left + WIDTH - 16 * SCALE, _ground - _drill.texture.get_height() * SCALE - 12)
+	for i in _steams.size():
+		_steams[i].position = _pool.position + Vector2(30 + i * 75, -30)
 	_sync()
 	_sync_tamed()
 	_sync_event()
 
 
 func _process(delta: float) -> void:
+	_update_hover()
 	# 湯気をゆらす
 	_steam_timer += delta
 	if _steam_timer >= 0.35:
@@ -75,18 +107,17 @@ func _process(delta: float) -> void:
 
 	# 湯船の上に、稼いだお金をふわっと出す
 	_coin_timer += delta
-	if _coin_timer >= COIN_EVERY and not _tubs.is_empty():
+	if _coin_timer >= COIN_EVERY:
 		_coin_timer = 0.0
-		var tub: Sprite2D = _tubs[_rng.randi_range(0, _tubs.size() - 1)]
-		_float_text("+%s円" % _short(GameState.rate() * COIN_EVERY), tub.position + Vector2(6, -44), Color(1.0, 0.86, 0.35), 14)
+		_float_text("+%s円" % _short(GameState.rate() * COIN_EVERY), _pool.position + Vector2(_rng.randf_range(20, 180), -44), Color(1.0, 0.86, 0.35), 14)
 
 	# 客をどんどん入口から送り出す（湯船が多いほど、宿の★が高いほどにぎやか）
 	_guest_timer -= delta
 	if _guest_timer <= 0.0:
 		_guest_timer = _rng.randf_range(1.5, 4.0) / (1.0 + 0.15 * (GameState.stars() - 1))
-		if _guests.size() < _max_guests() and not _tubs.is_empty():
+		if _guests.size() < _max_guests():
 			if _rng.randf() < 0.3:   # 2〜3人連れ
-				var tex: String = GUEST_TEX[_rng.randi_range(0, GUEST_TEX.size() - 1)]
+				var tex := _guest_tex()
 				for i in _rng.randi_range(2, 3):
 					_spawn_guest(tex if i == 0 else "", 0.5 * i)
 			else:
@@ -104,49 +135,96 @@ func _process(delta: float) -> void:
 ## Windows では「クリックできる範囲」の外は描かれないので、main.gd がこれを範囲に含める。
 func outline_points() -> PackedVector2Array:
 	var bottom := _ground + 8
-	var inn_w := _inn.texture.get_width() * SCALE
+	var inn_x0 := _left + INN_X
+	var inn_x1 := inn_x0 + _inn.texture.get_width() * SCALE
 	var inn_h := _inn.texture.get_height() * SCALE + 4
-	var strip := 96.0                                   # 人・湯船・湯気・浮かぶ文字が収まる高さ
-	var drill_w := _drill.texture.get_width() * SCALE
-	var drill_h := _drill.texture.get_height() * SCALE + 4
+	var strip := 104.0                                  # 人・建物・湯気・浮かぶ文字が収まる高さ
 	var right := _left + WIDTH
 	return PackedVector2Array([
 		Vector2(_left, bottom),
-		Vector2(_left, _ground - inn_h),
-		Vector2(_left + inn_w, _ground - inn_h),
-		Vector2(_left + inn_w, _ground - strip),
-		Vector2(right - drill_w, _ground - strip),
-		Vector2(right - drill_w, _ground - drill_h),
-		Vector2(right, _ground - drill_h),
+		Vector2(_left, _ground - strip),
+		Vector2(inn_x0, _ground - strip),
+		Vector2(inn_x0, _ground - inn_h),
+		Vector2(inn_x1, _ground - inn_h),
+		Vector2(inn_x1, _ground - strip),
+		Vector2(right, _ground - strip),
 	])
+
+
+# ---------------------------------------------------------------- クリック
+
+func _unhandled_input(event: InputEvent) -> void:
+	var mb := event as InputEventMouseButton
+	if mb == null or not mb.pressed or mb.button_index != MOUSE_BUTTON_LEFT:
+		return
+	var p := mb.position
+	# 客にあいさつ（1人1回）
+	for g in _guests:
+		if is_instance_valid(g) and g.visible and not g.get_meta("greeted", false) and _rect(g).has_point(p):
+			g.set_meta("greeted", true)
+			var amount := GameState.greet()
+			_say(g, GREET_LINES[_rng.randi_range(0, GREET_LINES.size() - 1)])
+			_float_text("+%s円" % _short(amount), g.position + Vector2(0, -40), Color(1.0, 0.8, 0.25), 14)
+			get_viewport().set_input_as_handled()
+			return
+	for pair in [[_office, "office"], [_inn, "inn"], [_shop, "shop"], [_pool, "pool"]]:
+		if _rect(pair[0]).has_point(p):
+			clicked.emit(pair[1])
+			get_viewport().set_input_as_handled()
+			return
+
+
+## 建物や客にマウスを乗せると、名前を出す
+func _update_hover() -> void:
+	var p := get_viewport().get_mouse_position()
+	var text := ""
+	var at := Vector2.ZERO
+	for g in _guests:
+		if is_instance_valid(g) and g.visible and not g.get_meta("greeted", false) and _rect(g).has_point(p):
+			text = "あいさつ"
+			at = g.position + Vector2(-10, -20)
+			break
+	if text == "":
+		for pair in [[_office, "office"], [_inn, "inn"], [_shop, "shop"], [_pool, "pool"]]:
+			if _rect(pair[0]).has_point(p):
+				text = HOVER_NAMES[pair[1]]
+				at = pair[0].position + Vector2(4, -20)
+				break
+	_hover.visible = text != ""
+	_hover.text = text
+	_hover.position = at
+
+
+## 絵が描かれている四角（拡大後、ウィンドウ内の座標）
+func _rect(sp: Sprite2D) -> Rect2:
+	var size := Vector2(sp.texture.get_width() / float(sp.hframes), sp.texture.get_height()) * SCALE
+	return Rect2(sp.position + sp.offset * SCALE, size)
 
 
 # ---------------------------------------------------------------- 同期
 
 func _sync() -> void:
-	_sync_tubs()
+	_sync_skins()
 	_sync_staff()
 	_sync_equipment()
 	_drill.visible = GameState.drilling or not GameState.springs.is_empty()
 
 
-func _sync_tubs() -> void:
-	var want := mini(GameState.baths, MAX_TUBS)
-	# 代を譲ると湯船が減る
-	while _tubs.size() > want:
-		_tubs.pop_back().queue_free()
-		_steams.pop_back().queue_free()
-	while _tubs.size() < want:
-		var i := _tubs.size()
-		var tub := _sprite("tub")
-		tub.position = _tub_pos(i)
-		add_child(tub)
-		_tubs.append(tub)
-		var steam := _sprite("steam", 3)
-		steam.frame = i % 3
-		steam.position = _tub_pos(i) + Vector2(20, -30)
-		add_child(steam)
-		_steams.append(steam)
+## のれんと湯船の見た目（お土産屋で選ぶ）
+func _sync_skins() -> void:
+	var inn_tex := ART + "inn_" + GameState.skin("noren") + ".png"
+	if _inn.texture.resource_path != inn_tex:
+		_inn.texture = load(inn_tex)
+	var pool_tex := ART + "pool_" + GameState.skin("bath") + ".png"
+	if _pool.texture.resource_path != pool_tex:
+		_pool.texture = load(pool_tex)
+
+
+## 景色を歩く客の絵：宿の浴衣（お土産屋で選ぶ）で、髪の色ちがい。たまにおじいさん
+func _guest_tex() -> String:
+	if _rng.randf() < 0.15:
+		return "guest_elder"
+	return "guest_y_%s_%d" % [GameState.skin("yukata"), _rng.randi_range(0, GameState.Skins.YUKATA_GUESTS - 1)]
 
 
 func _sync_staff() -> void:
@@ -231,8 +309,8 @@ func _sync_event() -> void:
 	_event_animal = _sprite(tex, GUEST_FRAMES if tex.begins_with("guest_") else 1)
 	_pop_in(_event_animal)
 	var h := _event_animal.texture.get_height() * SCALE
-	if id == "monkey" and not _tubs.is_empty():
-		_event_animal.position = _tubs[0].position + Vector2(18, -h + 12)   # 湯船につかるサル
+	if id == "monkey":
+		_event_animal.position = _pool.position + Vector2(40, -h + 15)   # 湯につかるサル
 	else:
 		_event_animal.position = Vector2(_area_x(0.6), _ground - h)
 	add_child(_event_animal)
@@ -243,8 +321,8 @@ func _sync_tamed() -> void:
 		if Events.is_tamed(id) and not _tamed.has(id):
 			var sp := _sprite(id)
 			var h := sp.texture.get_height() * SCALE
-			if id == "monkey" and not _tubs.is_empty():
-				sp.position = _tubs[mini(1, _tubs.size() - 1)].position + Vector2(26, -h + 12)
+			if id == "monkey":
+				sp.position = _pool.position + Vector2(190, -h + 15)
 			else:
 				sp.position = Vector2(_left + 4 + 40 * _tamed.size(), _ground - h)
 			add_child(sp)
@@ -275,7 +353,7 @@ func _wander(sp: Sprite2D) -> void:
 ## 入口から出てくる客。湯船につかる客と、ぶらぶら歩いて景色を眺める客がいる
 func _spawn_guest(tex := "", delay := 0.0) -> void:
 	if tex == "":
-		tex = GUEST_TEX[_rng.randi_range(0, GUEST_TEX.size() - 1)]
+		tex = _guest_tex()
 	var sp := _sprite(tex, GUEST_FRAMES)
 	sp.visible = delay <= 0.0
 	var door := _inn.position.x + 28 * SCALE - 15
@@ -290,11 +368,10 @@ func _spawn_guest(tex := "", delay := 0.0) -> void:
 		tw.tween_callback(func(): sp.visible = true)
 	if _rng.randf() < 0.65:
 		# 湯船につかる：湯船の後ろに沈んで、肩から上だけ見える
-		var tub: Sprite2D = _tubs[_rng.randi_range(0, _tubs.size() - 1)]
-		var spot := tub.position.x + _rng.randf_range(4.0, 40.0)
+		var spot := _pool.position.x + _rng.randf_range(6.0, _pool.texture.get_width() * SCALE - 36.0)
 		_walk(tw, sp, sp.position.x, spot, speed)
 		tw.tween_callback(func(): sp.z_index = -1; _pose(sp, SOAK_FRAME))
-		tw.tween_property(sp, "position:y", y + 3 * SCALE, 0.4).set_ease(Tween.EASE_OUT)
+		tw.tween_property(sp, "position:y", _pool.position.y - 5 * SCALE, 0.4).set_ease(Tween.EASE_OUT)
 		tw.tween_callback(func(): _say(sp, GUEST_LINES[_rng.randi_range(0, GUEST_LINES.size() - 1)]))
 		tw.tween_interval(_rng.randf_range(5.0, 10.0))
 		tw.tween_property(sp, "position:y", y, 0.4).set_ease(Tween.EASE_IN)
@@ -344,8 +421,6 @@ func _say(sp: Sprite2D, text: String) -> void:
 
 ## 団体客：旗を持った添乗員のあとに、浴衣の客がぞろぞろ続く
 func _spawn_group() -> void:
-	if _tubs.is_empty():
-		return
 	_spawn_guest("guest_guide")
 	for i in 5:
 		_spawn_guest("", 0.6 * (i + 1))
@@ -467,13 +542,8 @@ func _sprite(tex_name: String, hframes := 1) -> Sprite2D:
 	return sp
 
 
-func _tub_pos(i: int) -> Vector2:
-	var x0 := _left + 56 * SCALE + 16
-	return Vector2(x0 + i * (22 * SCALE + 8), _ground - 8 * SCALE)
-
-
-## 湯船が並ぶあたりの横位置（0〜1 → x）
+## 人が歩くあたりの横位置（0〜1 → x）。宿の前から露天風呂の端まで
 func _area_x(t: float) -> float:
-	var x0 := _left + 56 * SCALE + 8
+	var x0 := _left + INN_X + 8
 	var x1 := _left + WIDTH - 40
 	return lerpf(x0, x1, t)

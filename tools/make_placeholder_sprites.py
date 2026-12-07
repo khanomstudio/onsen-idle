@@ -506,7 +506,11 @@ def make_person(name, spec):
     _sheet(frames).save(OUT / f"{name}.png")
 
 
-def make_inn():
+# のれんの見た目（scripts/skins.gd の noren）
+NOREN = {"shu": (200, 70, 60), "ai": (46, 62, 102), "wakaba": (110, 160, 80), "fuji": (150, 110, 170)}
+
+
+def make_inn(noren=None, name="inn"):
     """木造の小さな温泉宿（56x40）"""
     img = Image.new("RGBA", (56, 40), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
@@ -525,7 +529,7 @@ def make_inn():
         d.line([(x0, 24), (x0 + 7, 24)], fill=PALETTE["t"])
     # 入口とのれん
     d.rectangle([21, 22, 34, 38], fill=dark, outline=k)
-    d.rectangle([21, 22, 34, 28], fill=PALETTE["r"])
+    d.rectangle([21, 22, 34, 28], fill=noren or PALETTE["r"])
     d.line([(27, 22), (27, 28)], fill=PALETTE["k"])
     d.line([(24, 25), (24, 26)], fill=PALETTE["w"])  # ♨ の湯気っぽい白
     d.line([(31, 25), (31, 26)], fill=PALETTE["w"])
@@ -534,7 +538,78 @@ def make_inn():
     d.rectangle([38, 17, 39, 20], fill=PALETTE["r"])
     # 地面
     d.line([(0, 39), (55, 39)], fill=k)
-    img.save(OUT / "inn.png")
+    img.save(OUT / f"{name}.png")
+
+
+def make_buildings():
+    """雇用所とお土産屋（各 30x28）。景色の中でクリックできる建物"""
+    k = PALETTE["k"]
+    # 雇用所：白壁に紺の屋根、入口の上に「人」の看板
+    img = Image.new("RGBA", (30, 28), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    d.polygon([(1, 10), (15, 2), (28, 10)], fill=PALETTE["e"], outline=k)
+    d.rectangle([3, 11, 26, 27], fill=PALETTE["w"], outline=k)
+    d.rectangle([6, 13, 23, 16], fill=PALETTE["n"], outline=k)          # 看板
+    d.point((14, 14), fill=PALETTE["w"]); d.point((13, 15), fill=PALETTE["w"]); d.point((15, 15), fill=PALETTE["w"])
+    d.rectangle([11, 19, 18, 27], fill=PALETTE["d"], outline=k)          # 入口
+    d.rectangle([11, 19, 18, 22], fill=PALETTE["b"])
+    d.rectangle([4, 19, 8, 23], fill=PALETTE["t"], outline=k)           # 窓
+    d.rectangle([21, 19, 25, 23], fill=PALETTE["t"], outline=k)
+    img.save(OUT / "office.png")
+    # お土産屋：赤い屋根、店先に箱が並ぶ
+    img = Image.new("RGBA", (30, 28), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    d.polygon([(0, 10), (15, 1), (29, 10)], fill=PALETTE["r"], outline=k)
+    d.rectangle([3, 11, 26, 27], fill=(240, 225, 190), outline=k)
+    d.rectangle([5, 12, 24, 14], fill=PALETTE["y"])                      # 看板
+    d.rectangle([10, 16, 19, 27], fill=PALETTE["d"], outline=k)
+    d.rectangle([10, 16, 19, 19], fill=PALETTE["r"])
+    for x, c in ((4, "p"), (21, "y")):                                   # 店先の品
+        d.rectangle([x, 22, x + 4, 26], fill=PALETTE[c], outline=k)
+    img.save(OUT / "shop.png")
+
+
+# 湯船の見た目（scripts/skins.gd の bath）：縁の色
+POOL = {
+    "iwa": [(150, 140, 128), (110, 104, 98)],
+    "hinoki": [(222, 188, 130), (180, 140, 90)],
+    "ishi": [(200, 200, 205), (160, 160, 170)],
+}
+
+
+def make_pools():
+    """大きな露天風呂（80x12）。湯気は別の絵"""
+    for name, (rim, rim2) in POOL.items():
+        img = Image.new("RGBA", (80, 12), (0, 0, 0, 0))
+        d = ImageDraw.Draw(img)
+        d.rounded_rectangle([0, 1, 79, 11], radius=4, fill=rim, outline=PALETTE["k"])
+        d.rounded_rectangle([3, 3, 76, 8], radius=2, fill=PALETTE["c"])
+        d.line([(6, 6), (73, 6)], fill=PALETTE["C"])
+        if name == "iwa":
+            for x in range(4, 76, 9):
+                d.line([(x, 1), (x + 2, 1)], fill=rim2)
+                d.line([(x + 4, 10), (x + 6, 10)], fill=rim2)
+        elif name == "hinoki":
+            for x in range(2, 78, 6):
+                d.line([(x, 2), (x, 10)], fill=rim2)
+            d.rounded_rectangle([3, 3, 76, 8], radius=2, fill=PALETTE["c"])
+            d.line([(6, 6), (73, 6)], fill=PALETTE["C"])
+        else:
+            for x in range(1, 79, 4):
+                d.point((x, 10), fill=rim2)
+                d.point((x + 2, 1), fill=rim2)
+        img.save(OUT / f"pool_{name}.png")
+
+
+# 宿の浴衣（scripts/skins.gd の yukata）：浴衣の色と帯。客は髪の色ちがいで5人
+YUKATA = {"aizome": ("n", "w"), "sakura": ("z", "w"), "wakatake": ("g", "y")}
+YUKATA_HAIR = ["h", "x", "u", "a", "q"]
+
+
+def make_yukata_guests():
+    for name, (x, y) in YUKATA.items():
+        for i, hair in enumerate(YUKATA_HAIR):
+            make_person(f"guest_y_{name}_{i}", {"X": x, "Y": y, "h": hair})
 
 
 def make_tub():
@@ -765,6 +840,11 @@ def main():
     for name, rows in ANIMALS.items():
         from_rows(rows).save(OUT / f"{name}.png")
     make_inn()
+    for name, color in NOREN.items():
+        make_inn(color, f"inn_{name}")
+    make_buildings()
+    make_pools()
+    make_yukata_guests()
     make_tub()
     make_steam()
     make_drill()
