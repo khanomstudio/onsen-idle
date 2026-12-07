@@ -206,7 +206,11 @@ var _ad_bar: ProgressBar
 var _ad_buttons: Array = []
 var _post_panel: Panel               # 施設への配置
 var _post_summary: Label
-var _post_rows: VBoxContainer
+var _post_tabs: Dictionary = {}     # 施設 → 上の段のボタン
+var _post_sel := "bath"             # 選んでいる施設
+var _post_info: Label
+var _post_here: VBoxContainer       # その施設で働く人
+var _post_others: VBoxContainer     # ここに置ける人
 var _post_shown := ""
 var _journal_panel: Panel
 var _system_panel: Panel             # システム（セーブ・TOPへ・最初から・設定・終了）
@@ -2837,6 +2841,9 @@ func _do_step(action: String) -> void:
 		"spring":
 			_open_overlay(_spring_panel, true)
 		"posts":
+			if not GameState.raid.is_empty():   # 襲撃の知らせから来たら、防衛の所を開く
+				_post_sel = "defense"
+				_post_shown = ""
 			_open_overlay(_post_panel, true)
 		"ads":
 			_open_overlay(_ad_panel, true)
@@ -3091,7 +3098,7 @@ func _build_staff_hub() -> void:
 	_staff_hub_title.add_theme_font_size_override("font_size", 18)
 	_staff_hub_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	header.add_child(_staff_hub_title)
-	for pair in [["雇用所", "_office_panel", "人を雇う・雇用所を広げる"], ["配置", "_post_panel", "従業員を湯・食事・宿泊・お土産屋・見張りに置く"], ["遠征", "_quest_panel", "従業員を遠征に出す"]]:
+	for pair in [["雇用所", "_office_panel", "人を雇う・雇用所を広げる"], ["配置", "_post_panel", "施設を選んで、そこで働く人を決める"], ["遠征", "_quest_panel", "従業員を遠征に出す"]]:
 		var b := Button.new()
 		b.text = pair[0]
 		b.tooltip_text = pair[2]
@@ -4267,20 +4274,82 @@ func _build_post_panel() -> void:
 	back.pressed.connect(func(): _open_overlay(_post_panel, false))
 	header.add_child(back)
 
+	# 施設を選ぶ（上の段）→ その施設で働く人（左）と、ここに置ける人（右）
+	var tabs := HBoxContainer.new()
+	tabs.add_theme_constant_override("separation", 2)
+	box.add_child(tabs)
+	for p in GameState.POSTS:
+		var t := Button.new()
+		t.toggle_mode = true
+		t.focus_mode = Control.FOCUS_NONE
+		t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		t.add_theme_font_size_override("font_size", 12)
+		t.add_theme_color_override("font_pressed_color", Color(0.75, 0.3, 0.1))   # 選んでいる施設は文字の色を変える
+		t.tooltip_text = "%s：%s" % [GameState.POSTS[p]["name"], GameState.POSTS[p]["desc"]]
+		var post: String = p
+		t.pressed.connect(func(): _post_sel = post; _post_shown = ""; _refresh_posts())
+		tabs.add_child(t)
+		_post_tabs[p] = t
+	_post_info = Label.new()
+	_post_info.add_theme_font_size_override("font_size", 11)
+	_post_info.modulate = Color(1, 1, 1, 0.75)
+	_post_info.clip_text = true
+	box.add_child(_post_info)
+	var cols := HBoxContainer.new()
+	cols.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	cols.add_theme_constant_override("separation", 8)
+	box.add_child(cols)
+	_post_here = _post_column(cols)
+	_post_others = _post_column(cols)
+
+
+## 配置の画面の1列（スクロールする縦の並び）
+func _post_column(parent: Control) -> VBoxContainer:
 	var scroll := ScrollContainer.new()
+	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	box.add_child(scroll)
-	_post_rows = VBoxContainer.new()
-	_post_rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_post_rows.add_theme_constant_override("separation", 1)
-	scroll.add_child(_post_rows)
-	var hint := Label.new()
-	hint.text = "湯＝体力・食事＝器用・宿泊＝愛想・お土産屋＝知恵・見張り＝胆力が高い人ほど効きます（S〜Dはその能力）。裏方は役割の仕事だけ"
-	hint.add_theme_font_size_override("font_size", 11)
-	hint.modulate = Color(1, 1, 1, 0.7)
-	hint.clip_text = true
-	box.add_child(hint)
+	parent.add_child(scroll)
+	var list := VBoxContainer.new()
+	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	list.add_theme_constant_override("separation", 1)
+	scroll.add_child(list)
+	return list
+
+
+func _post_heading(list: VBoxContainer, text: String) -> void:
+	var l := Label.new()
+	l.text = text
+	l.add_theme_font_size_override("font_size", 12)
+	l.add_theme_color_override("font_color", Color(1.0, 0.86, 0.55))
+	list.add_child(l)
+
+
+## 1人ぶんの行：名前・役割・その施設で効く能力のランク・Lv、右にボタン
+func _post_member_row(list: VBoxContainer, i: int, button_text: String, to_post: String, note: String) -> void:
+	var m: Dictionary = GameState.staff[i]
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 3)
+	list.add_child(row)
+	var l := Label.new()
+	var stat: String = GameState.POSTS[_post_sel]["stat"]
+	var power := ""
+	if stat != "":
+		power = "　%s%s" % [stat, GameState.StaffTraits.rank(GameState.StaffTraits.stat(m, stat))]
+	l.text = "%s（%s）Lv%d%s%s" % [m["name"], m["role"], int(m["level"]), power, note]
+	l.add_theme_font_size_override("font_size", 12)
+	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	l.clip_text = true
+	l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	row.add_child(l)
+	if button_text == "":
+		return
+	var b := Button.new()
+	b.text = button_text
+	b.focus_mode = Control.FOCUS_NONE
+	b.add_theme_font_size_override("font_size", 11)
+	b.pressed.connect(func(): GameState.set_post(i, to_post))
+	row.add_child(b)
 
 
 func _refresh_posts() -> void:
@@ -4293,43 +4362,56 @@ func _refresh_posts() -> void:
 	_post_summary.text = "　" + "・".join(parts) + "・防衛の力 %d" % int(GameState.defense_power())
 	if not GameState.raid.is_empty():
 		_post_summary.text = "　襲撃：%s（%d波目・強さ%d）こちら%d" % [GameState.raid["enemy"]["name"], int(GameState.raid["wave"]) + 1, int(GameState.raid_strength(int(GameState.raid["wave"]))), int(GameState.defense_power())]
-	var key := str(GameState.staff.map(func(m): return [m["name"], m["role"], m.get("post", ""), GameState.is_away(m)]))
+	var key := _post_sel + str(GameState.staff.map(func(m): return [m["name"], m["role"], m["level"], m.get("post", ""), GameState.is_away(m)]))
 	if key == _post_shown:
 		return
 	_post_shown = key
-	for c in _post_rows.get_children():
-		c.queue_free()
+	# 施設の段：人数と上乗せ
+	for p in _post_tabs:
+		var n := 0
+		for m in GameState.staff:
+			if m.get("post", "") == p:
+				n += 1
+		var t: Button = _post_tabs[p]
+		t.button_pressed = p == _post_sel
+		var eff := ""
+		if p in ["bath", "food", "stay", "shop"]:
+			eff = " +%d%%" % int(round(GameState.post_bonus(p) * 100.0))
+		t.text = "%s %d人%s" % [GameState.POSTS[p]["name"], n, eff]
+	var def: Dictionary = GameState.POSTS[_post_sel]
+	var stat: String = def["stat"]
+	_post_info.text = "%s：%s。%s" % [def["name"], def["desc"], ("%sが高い人ほど効きます（S〜D）" % stat) if stat != "" else "配置の効果はなく、役割の仕事だけします"]
+	if _post_sel == "bath" or _post_sel == "food" or _post_sel == "stay" or _post_sel == "shop":
+		_post_info.text += "。上限 +%d%%" % int(GameState.POST_CAP * 100.0)
+	for list in [_post_here, _post_others]:
+		for c in list.get_children():
+			c.queue_free()
 	if GameState.staff.is_empty():
-		var none := Label.new()
-		none.text = "従業員がいません。雇用所で雇いましょう"
-		_post_rows.add_child(none)
+		_post_heading(_post_here, "従業員がいません。雇用所で雇いましょう")
 		return
+	# 左：この施設で働いている人（外すと裏方へ）
+	var here := []
+	var others := []
 	for i in GameState.staff.size():
+		(here if GameState.staff[i].get("post", "") == _post_sel else others).append(i)
+	_post_heading(_post_here, "%sで働く人（%d人）" % [def["name"], here.size()])
+	if here.is_empty():
+		var none := Label.new()
+		none.text = "　まだ誰もいません。右から選んでください"
+		none.add_theme_font_size_override("font_size", 11)
+		none.modulate = Color(1, 1, 1, 0.6)
+		_post_here.add_child(none)
+	for i in here:
+		var away := "・遠征中" if GameState.is_away(GameState.staff[i]) else ""
+		_post_member_row(_post_here, i, "" if _post_sel == "back" else "外す", "back", away)
+	# 右：ほかの人。この施設で効く能力の高い順
+	if stat != "":
+		others.sort_custom(func(a, b): return GameState.StaffTraits.stat(GameState.staff[a], stat) > GameState.StaffTraits.stat(GameState.staff[b], stat))
+	_post_heading(_post_others, "ここに置く" + ("（%sの高い順）" % stat if stat != "" else ""))
+	for i in others:
 		var m: Dictionary = GameState.staff[i]
-		var row := HBoxContainer.new()
-		row.add_theme_constant_override("separation", 3)
-		_post_rows.add_child(row)
-		var name_label := Label.new()
-		name_label.text = "%s（%s）%s" % [m["name"], m["role"], "遠征中" if GameState.is_away(m) else ""]
-		name_label.add_theme_font_size_override("font_size", 12)
-		name_label.custom_minimum_size = Vector2(150, 0)
-		name_label.clip_text = true
-		name_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-		row.add_child(name_label)
-		for p in GameState.POSTS:
-			var b := Button.new()
-			var stat: String = GameState.POSTS[p]["stat"]
-			b.text = GameState.POSTS[p]["name"]
-			if stat != "":
-				b.text += GameState.StaffTraits.rank(GameState.StaffTraits.stat(m, stat))
-			b.toggle_mode = true
-			b.button_pressed = m.get("post", "") == p
-			b.add_theme_font_size_override("font_size", 11)
-			b.custom_minimum_size = Vector2(68, 0)
-			b.tooltip_text = "%s：%s" % [GameState.POSTS[p]["name"], GameState.POSTS[p]["desc"]]
-			var post: String = p
-			b.pressed.connect(func(): GameState.set_post(i, post))
-			row.add_child(b)
+		var now: String = GameState.POSTS.get(m.get("post", ""), {"name": "宿"})["name"]
+		_post_member_row(_post_others, i, "ここへ", _post_sel, "・いま%s%s" % [now, "・遠征中" if GameState.is_away(m) else ""])
 
 
 # ---------------------------------------------------------------- 宿の方針と名物料理
