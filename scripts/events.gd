@@ -182,8 +182,12 @@ func simulate_offline(away_sec: float, earned: float) -> Dictionary:
 func _pick(special: bool = true) -> String:
 	if special:
 		var r0 := _rng.randf()
-		var famous := Famous.for_era(str(GameState.era()["name"]))
+		var famous := GameState.famous_now()   # 来てもらう条件を満たした名物客だけ
 		var famous_chance: float = Famous.CHANCE * GameState.fame_famous()   # 知名度が高いと名物客が来やすい
+		var fresh := famous.filter(func(g): return not GameState.guestbook.has(g["id"]))
+		if not fresh.is_empty():   # まだ宿帳にない人が待っていたら、来やすく、その人が選ばれやすく
+			famous_chance *= Famous.READY_BOOST
+			famous = fresh
 		if r0 < famous_chance and not famous.is_empty():
 			return "famous:" + str(famous[_rng.randi_range(0, famous.size() - 1)]["id"])
 		var old := GameState.visiting_legends()

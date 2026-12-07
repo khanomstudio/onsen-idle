@@ -36,6 +36,7 @@ var _big_title: Label
 var _big_sub: Label                  # 看板の2行目（代・時代・★・季節・今日）
 var _big_coins: Label
 var _big_stats: Label
+var _goal_rows: Array = []   # 大きな画面の「目標」3段：{label, bar, action}
 var _tab := ""                       # 大きな画面で開いている下のボタン（宿・温泉・従業員・お店・設定）
 var _tab_buttons: Dictionary = {}
 var _staff_hub: Panel
@@ -2923,6 +2924,65 @@ func _build_big_ui() -> void:
 	close.pressed.connect(_set_desk.bind(false))
 	_big_ui.add_child(close)
 
+	# 右上の札の下：目標の3段（今日・次・代）。押すとその画面が開く
+	var goals := Panel.new()
+	goals.name = "Goals"
+	goals.add_theme_stylebox_override("panel", _wood_style(Color(0.97, 0.93, 0.84, 0.9)))
+	_big_ui.add_child(goals)
+	var g_box := VBoxContainer.new()
+	g_box.name = "Box"
+	g_box.add_theme_constant_override("separation", 2)
+	goals.add_child(g_box)
+	var tier_colors := [Color(0.75, 0.38, 0.22), Color(0.3, 0.45, 0.62), Color(0.45, 0.32, 0.55)]
+	for i in 3:
+		var btn := Button.new()
+		btn.flat = true
+		btn.custom_minimum_size = Vector2(0, 36)
+		btn.focus_mode = Control.FOCUS_NONE
+		g_box.add_child(btn)
+		var row := HBoxContainer.new()
+		row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		row.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		row.add_theme_constant_override("separation", 8)
+		btn.add_child(row)
+		var tier := Label.new()
+		tier.custom_minimum_size = Vector2(44, 0)
+		tier.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		tier.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		tier.add_theme_font_size_override("font_size", 14)
+		tier.add_theme_color_override("font_color", tier_colors[i])
+		row.add_child(tier)
+		var col := VBoxContainer.new()
+		col.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		col.alignment = BoxContainer.ALIGNMENT_CENTER
+		col.add_theme_constant_override("separation", 2)
+		row.add_child(col)
+		var text := Label.new()
+		text.add_theme_font_size_override("font_size", 12)
+		text.add_theme_color_override("font_color", Color(0.3, 0.2, 0.12))
+		text.clip_text = true
+		text.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		col.add_child(text)
+		var bar := ProgressBar.new()
+		bar.show_percentage = false
+		bar.max_value = 1.0
+		bar.step = 0.0
+		bar.custom_minimum_size = Vector2(0, 6)
+		bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var fill := StyleBoxFlat.new()
+		fill.bg_color = tier_colors[i]
+		fill.set_corner_radius_all(3)
+		var back := StyleBoxFlat.new()
+		back.bg_color = Color(0.5, 0.4, 0.3, 0.25)
+		back.set_corner_radius_all(3)
+		bar.add_theme_stylebox_override("fill", fill)
+		bar.add_theme_stylebox_override("background", back)
+		col.add_child(bar)
+		var entry := {"tier": tier, "text": text, "bar": bar, "button": btn, "action": ""}
+		btn.pressed.connect(func(): _on_goal_pressed(str(entry["action"])))
+		_goal_rows.append(entry)
+
 	# 景色の下のほうに、女将の「次にやること」を1行だけ
 	var step := Panel.new()
 	step.name = "Step"
@@ -3098,6 +3158,12 @@ func _layout_big() -> void:
 	var close: Button = _big_ui.get_node("Close")
 	close.position = Vector2(scene_rect.end.x - 110, status.position.y + status.size.y + 6)
 	close.size = Vector2(100, 26)
+	var goals: Panel = _big_ui.get_node("Goals")
+	goals.size = Vector2(420, 3 * 36 + 2 * 2 + 12)
+	goals.position = Vector2(scene_rect.end.x - goals.size.x - 10, close.position.y + close.size.y + 6)
+	var g_box: VBoxContainer = goals.get_node("Box")
+	g_box.position = Vector2(8, 6)
+	g_box.size = goals.size - Vector2(16, 12)
 	var step: Panel = _big_ui.get_node("Step")
 	step.size = Vector2(minf(820.0, scene_rect.size.x - 40), STEP_HEIGHT - 6)
 	step.position = Vector2(scene_rect.position.x + (scene_rect.size.x - step.size.x) / 2.0, scene_rect.end.y - step.size.y - 10)
@@ -3110,9 +3176,22 @@ func _layout_big() -> void:
 	_event_panel.position = sign.position + Vector2(0, sign.size.y + 8)
 	# お知らせは景色の上に直接出ると読みにくいので、薄い墨色の帯を敷く
 	_notice_label.position = _event_panel.position + Vector2(0, (EVENT_HEIGHT + 6) if _event_panel.visible else 0)
-	_notice_label.size = Vector2(minf(760.0, close.position.x - 10 - _notice_label.position.x), 26)
+	_notice_label.size = Vector2(minf(760.0, goals.position.x - 10 - _notice_label.position.x), 26)
 	_notice_label.add_theme_stylebox_override("normal", _notice_style())
 	DisplayServer.window_set_mouse_passthrough(PackedVector2Array())   # 大きな画面は全体がクリックできる
+
+
+## 目標の段を押したとき：その目標の画面を開く
+func _on_goal_pressed(action: String) -> void:
+	match action:
+		"requests":
+			_open_overlay(_req_panel, true)
+		"rating":
+			_open_overlay(_rating_panel, true)
+		"book":
+			_open_overlay(_book_panel, true)
+		"era":
+			_open_overlay(_era_panel, true)
 
 
 func _notice_style() -> StyleBoxFlat:
@@ -3131,6 +3210,15 @@ func _refresh_big() -> void:
 	_big_sub.text = "%s・%s　★%d　　%s・今日は「%s」" % [_gen_name(GameState.generation), GameState.era()["name"], GameState.stars(), GameState.season()["name"], GameState.daily()["name"]]
 	_big_coins.text = "%s 円" % _format(GameState.coins)
 	_big_stats.text = "1分で約 %s 円　・　従業員 %d/%d" % [_format(GameState.rate() * 60.0), GameState.staff.size(), GameState.max_staff()]
+	var goals := GameState.goals()
+	for i in mini(goals.size(), _goal_rows.size()):
+		var r: Dictionary = _goal_rows[i]
+		var g: Dictionary = goals[i]
+		r["tier"].text = g["tier"]
+		r["text"].text = g["text"]
+		r["button"].tooltip_text = g["text"]
+		r["bar"].value = g["frac"]
+		r["action"] = g["action"]
 	var st := GameState.next_step()
 	_big_step.text = st["text"] + ("　" + st["sub"] if st["sub"] != "" else "")
 	_big_step_button.visible = st["button"] != ""

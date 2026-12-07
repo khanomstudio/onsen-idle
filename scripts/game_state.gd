@@ -533,7 +533,7 @@ func book_sections() -> Array:
 	out.append({"name": "湯のブレンド", "entries": e})
 	e = []
 	for g in Famous.GUESTS:
-		e.append({"name": g["name"], "got": guestbook.has(g["id"])})
+		e.append({"name": g["name"], "got": guestbook.has(g["id"]), "hint": "%s・%sで来る" % [g["era"], Famous.need_text(g)]})
 	out.append({"name": "名物客", "entries": e})
 	e = []
 	for id in Pets.SPECIES:
@@ -1095,6 +1095,29 @@ func fame_visit() -> float:
 
 
 ## 知名度で名物客が来やすくなる倍率
+## 名物客の来てもらう条件を、この代で満たしているか
+func famous_ready(g: Dictionary) -> bool:
+	var n: Dictionary = g.get("need", {})
+	if n.has("stars") and stars() < int(n["stars"]):
+		return false
+	if n.has("springs") and springs.size() < int(n["springs"]):
+		return false
+	if n.has("spring") and not springs.has(n["spring"]):
+		return false
+	if n.has("baths") and baths < int(n["baths"]):
+		return false
+	if n.has("kitchen") and kitchen_level < int(n["kitchen"]):
+		return false
+	if n.has("blend") and blend == "":
+		return false
+	return true
+
+
+## この時代に来られる名物客（条件を満たした人だけ）
+func famous_now() -> Array:
+	return Famous.for_era(era()["name"]).filter(func(g): return famous_ready(g))
+
+
 func fame_famous() -> float:
 	return (1.0 + Ads.FAMOUS_MAX * fame / Ads.MAX) * (1.0 + pet_effect("famous"))
 
@@ -2213,6 +2236,89 @@ func era_progress() -> Array:
 		{"label": "源泉", "have": float(springs.size()), "need": float(g["springs"]), "done": springs.size() >= int(g["springs"])},
 		{"label": "この代で稼いだ額", "have": total_earned, "need": float(g["earned"]), "done": total_earned >= float(g["earned"])},
 	]
+
+
+## 3段の目標（短期・中期・長期）。大きな画面の「目標」にいつも出す。
+## [{tier, text, frac(0〜1), action}]。どれも放っておいても進むもの（押すと早く進むだけ）
+func goals() -> Array:
+	return [_goal_today(), _goal_next(), _goal_era()]
+
+
+## 短期：今日のおもてなし（頼みごと）。片づいた頼みがあればそれを、なければ一番進んでいる頼み
+func _goal_today() -> Dictionary:
+	var g := {"tier": "今日", "text": "頼みごとを待っています", "frac": 0.0, "action": "requests"}
+	var done := 0
+	var best := -1
+	var best_f := -1.0
+	for i in requests.size():
+		if request_def(i).is_empty():
+			continue
+		if request_done(i):
+			done += 1
+			continue
+		var f := request_progress(i) / maxf(1.0, float(requests[i]["need"]))
+		if f > best_f:
+			best_f = f
+			best = i
+	if done > 0:
+		g["text"] = "頼みが%dつ片づきました。お礼を受け取れます" % done
+		g["frac"] = 1.0
+	elif best >= 0:
+		var def := request_def(best)
+		var have := request_progress(best)
+		var need := float(requests[best]["need"])
+		var nums := ("%s/%s" % [_short_yen(have), _short_yen(need)]) if def.get("scale", "") == "rate" else ("%d/%d" % [int(have), int(need)])
+		g["text"] = "%s　%s" % [request_text(best), nums]
+		g["frac"] = best_f
+	return g
+
+
+## 中期：次の★と、この時代の名物客
+func _goal_next() -> Dictionary:
+	var met := 0
+	var famous := Famous.for_era(era()["name"])
+	var waiting := ""   # 条件を満たして、来るのを待っている人
+	var locked := ""    # まだ条件を満たしていない人
+	for f in famous:
+		if guestbook.has(f["id"]):
+			met += 1
+		elif famous_ready(f):
+			if waiting == "":
+				waiting = "「%s」が来るのを待っています" % f["name"]
+		elif locked == "":
+			locked = "「%s」は%sで来る" % [f["name"], Famous.need_text(f)]
+	var fam := "名物客 %d/%d" % [met, famous.size()]
+	if waiting != "" or locked != "":
+		fam += "　" + (waiting if waiting != "" else locked)
+	var s := stars()
+	if s >= 5:
+		return {"tier": "次", "text": "★5の宿です。%s" % fam, "frac": float(met) / maxf(1.0, famous.size()), "action": "book"}
+	var total := param_inn() + param_onsen() + param_food()
+	var prev := 0 if s == 1 else int(STAR_STEPS[s - 2])
+	var next := int(STAR_STEPS[s - 1])
+	return {"tier": "次", "text": "★%dまで あと%d点　・　%s" % [s + 1, next - total, fam],
+		"frac": clampf(float(total - prev) / float(next - prev), 0.0, 1.0), "action": "rating"}
+
+
+## 長期：この時代の目標（満たすと代を譲れる）
+func _goal_era() -> Dictionary:
+	if era_goal_met():
+		return {"tier": "この代", "text": "この時代の目標を果たしました。代を譲れます", "frac": 1.0, "action": "era"}
+	var parts := []
+	var sum := 0.0
+	for p in era_progress():
+		var f := clampf(float(p["have"]) / maxf(1.0, float(p["need"])), 0.0, 1.0)
+		sum += f
+		if p["done"]:
+			continue
+		match str(p["label"]):
+			"源泉":
+				parts.append("源泉 %d/%d" % [int(p["have"]), int(p["need"])])
+			"この代で稼いだ額":
+				parts.append("稼ぎ %d%%" % int(f * 100.0))
+			_:
+				parts.append("★%d" % int(p["need"]))
+	return {"tier": "この代", "text": "代を譲るまで：%s" % "・".join(parts), "frac": sum / 3.0, "action": "era"}
 
 
 func era_goal_met() -> bool:
