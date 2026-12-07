@@ -14,6 +14,7 @@ signal day_started(daily: Dictionary, birthdays: Array)   # 日付が変わっ�
 signal story_page(chapter: int, page: int)         # 女将の日記に新しいページ
 signal book_milestone(level: int)                  # 宿の図鑑が10件ふえた（level = 10件ごとの段）
 signal bustle_changed(on: bool)                   # 大繁盛が始まった／終わった
+signal bout_ended(won: bool, rank_up: bool)       # 湯比べが終わった
 signal shard_found(def: Dictionary)               # 幻の湯のかけらを見つけた
 signal maboroshi_revived                           # 幻の湯がよみがえった（7つそろった）
 signal festival_started(def: Dictionary)          # 湯の勢いが戻って復活祭が始まった
@@ -38,6 +39,7 @@ const Eras := preload("res://scripts/eras.gd")
 const Quests := preload("res://scripts/quests.gd")
 const Famous := preload("res://scripts/famous.gd")
 const Maboroshi := preload("res://scripts/maboroshi.gd")
+const Banzuke := preload("res://scripts/banzuke.gd")
 const Skins := preload("res://scripts/skins.gd")
 const Blends := preload("res://scripts/blends.gd")
 const Policies := preload("res://scripts/policies.gd")
@@ -125,6 +127,11 @@ var era_book: Dictionary = {}       # 図鑑：営んだことのある時代の
 var combo_book: Dictionary = {}     # 見つけた組み合わせ（代を越えて残る）：id → 1
 var shards: Dictionary = {}         # 幻の湯のかけら（代を越えて残る）：id → 見つけた代
 var maboroshi: bool = false         # 幻の湯がよみがえったか（代を越えて残る）
+var banzuke_rank: int = 0           # 湯の番付（Banzuke.RANKS の番号、代を越えて残る）
+var bout_wins: int = 0              # 湯比べに勝った回数（ずっと）
+var bout_left: float = Banzuke.BOUT_SEC   # いまの湯比べの残り（遊んでいる秒）
+var bout_base: float = 0.0          # 湯比べを始めたときの total_earned
+var bout_target: float = 0.0        # ライバルの目標（この額を稼げば勝ち）
 var combos_on: Array = []           # いまそろっている組み合わせの id（2秒ごとに見る）
 var regulars: Dictionary = {}       # 常連客（代を越えて残る）：id → {friend, gens, last_gen}
 var last_day: String = ""          # 今日の出来事を知らせた日（"2026-12-07"）
@@ -219,6 +226,7 @@ func _process(delta: float) -> void:
 	_tick_bustle(delta)
 	_tick_raid(delta)
 	_tick_fame(delta)
+	_tick_bout(delta)
 	_tick_pets(delta)
 	_tick_book(delta)
 	_tick_requests(delta)
@@ -652,6 +660,49 @@ func _tick_combos() -> void:
 	if on != combos_on:
 		combos_on = on
 		changed.emit()
+
+
+# ---------------------------------------------------------------- 湯の番付
+
+func _tick_bout(delta: float) -> void:
+	if opening != "":
+		return
+	if bout_target <= 0.0:
+		_start_bout()
+		return
+	bout_left -= delta
+	if bout_left > 0.0:
+		return
+	var won := total_earned - bout_base >= bout_target
+	var up := false
+	if won:
+		bout_wins += 1
+		earn(rate() * (Banzuke.REWARD_SEC + Banzuke.REWARD_STEP_SEC * banzuke_rank))
+		if banzuke_rank < Banzuke.RANKS.size() - 1:
+			banzuke_rank += 1
+			up = true
+			jot("湯比べで「%s」に勝ち、番付が%sに上がった" % [Banzuke.rival(era()["name"]), Banzuke.RANKS[banzuke_rank]], true)
+	bout_ended.emit(won, up)
+	_start_bout()
+
+
+func _start_bout() -> void:
+	bout_left = Banzuke.BOUT_SEC
+	bout_base = total_earned
+	bout_target = maxf(1.0, rate() * Banzuke.BOUT_SEC * (1.0 + float(Banzuke.EDGE[banzuke_rank])))
+
+
+## 湯比べの段：[あなたの稼ぎ, ライバルの目標]
+func bout_score() -> Vector2:
+	return Vector2(maxf(0.0, total_earned - bout_base), bout_target)
+
+
+func _goal_bout() -> Dictionary:
+	var s := bout_score()
+	var rank: String = Banzuke.RANKS[banzuke_rank]
+	var left := int(ceil(bout_left / 60.0))
+	return {"tier": "番付", "text": "%s　湯比べ：宿 %s円 ／ %s %s円　あと%d分" % [rank, _short_yen(s.x), Banzuke.rival(era()["name"]), _short_yen(s.y), left],
+		"frac": clampf(s.x / maxf(1.0, s.y), 0.0, 1.0), "action": ""}
 
 
 # ---------------------------------------------------------------- 幻の湯
@@ -2360,7 +2411,7 @@ func era_progress() -> Array:
 ## 3段の目標（短期・中期・長期）。大きな画面の「目標」にいつも出す。
 ## [{tier, text, frac(0〜1), action}]。どれも放っておいても進むもの（押すと早く進むだけ）
 func goals() -> Array:
-	return [_goal_today(), _goal_next(), _goal_era(), _goal_maboroshi()]
+	return [_goal_today(), _goal_next(), _goal_era(), _goal_maboroshi(), _goal_bout()]
 
 
 ## 短期：今日のおもてなし（頼みごと）。片づいた頼みがあればそれを、なければ一番進んでいる頼み
@@ -2488,6 +2539,7 @@ func succeed(rule_id: String, legend_indices: Array = []) -> bool:
 
 ## 新しい代の始まり。代を越えて残るもの（家訓・伝説・記録）以外は最初から
 func _reset_generation() -> void:
+	bout_target = 0.0   # 代が替わったら、湯比べは新しいライバルと始め直す
 	gen_log = []
 	gen_started = Time.get_unix_time_from_system()
 	coins = 0.0
@@ -2766,6 +2818,11 @@ func _load_generations(data: Dictionary) -> void:
 	story_pages = _load_counts(data.get("story_pages", {}))
 	last_day = str(data.get("last_day", ""))
 	combo_book = _load_counts(data.get("combo_book", {}))
+	banzuke_rank = int(data.get("banzuke_rank", 0))
+	bout_wins = int(data.get("bout_wins", 0))
+	bout_left = float(data.get("bout_left", Banzuke.BOUT_SEC))
+	bout_base = float(data.get("bout_base", 0.0))
+	bout_target = float(data.get("bout_target", 0.0))
 	shards = _load_counts(data.get("shards", {}))
 	maboroshi = bool(data.get("maboroshi", false))
 	regulars = {}
@@ -3635,6 +3692,11 @@ func save_game() -> void:
 		"last_day": last_day,
 		"regulars": regulars,
 		"combo_book": combo_book,
+		"banzuke_rank": banzuke_rank,
+		"bout_wins": bout_wins,
+		"bout_left": bout_left,
+		"bout_base": bout_base,
+		"bout_target": bout_target,
 		"shards": shards,
 		"maboroshi": maboroshi,
 		"story_unread": story_unread,
@@ -3717,6 +3779,9 @@ func new_game() -> void:
 	story_unread = 0
 	regulars = {}
 	combo_book = {}
+	banzuke_rank = 0
+	bout_wins = 0
+	bout_target = 0.0
 	shards = {}
 	maboroshi = false
 	combos_on = []
