@@ -19,6 +19,7 @@ var _hire_button: Button
 var _baths_row: HBoxContainer
 var _staff_title: Label
 var _staff_list: VBoxContainer
+var _scene: Node2D
 var _event_panel: Panel
 var _event_label: Label
 var _welcome_button: Button
@@ -54,6 +55,9 @@ func _inn_position() -> Vector2:
 
 
 func _build_ui() -> void:
+	_scene = preload("res://scripts/inn_scene.gd").new()
+	add_child(_scene)
+
 	_inn = Panel.new()
 	_inn.position = _inn_position()
 	_inn.size = INN_SIZE
@@ -169,6 +173,7 @@ func _update_click_area() -> void:
 	if _inn == null:
 		return
 	_inn.position = _inn_position()
+	_scene.place(Vector2(_inn.position.x - 16, get_window().size.y - 8))
 	_event_panel.position = _inn.position - Vector2(0, EVENT_HEIGHT + EVENT_GAP)
 	_notice_label.position = _event_panel.position - Vector2(0, 24)
 	var p := _inn.position
