@@ -12,6 +12,7 @@ signal license_failed(member: Dictionary, license: Dictionary)
 signal career_up(member: Dictionary, role: String, rank: String)
 signal succeeded(generation: int, rule: Dictionary)
 signal quest_done(result: Dictionary)
+signal journal_added(entry: Dictionary)
 
 const Skills := preload("res://scripts/skills.gd")
 const Items := preload("res://scripts/items.gd")
@@ -78,6 +79,11 @@ var feats: Dictionary = {}          # この代の功績（家訓の候補を決
 var _rule_choices: Array = []       # いま出ている家訓の候補（代を譲るまで同じものを出す）
 var legends: Array = []             # 伝説の従業員 [{name, role, stats, talents, generation}]
 var expeditions: Array = []        # 遠征中 [{quest, party: [名前], ends_at: unix秒, sec: かかる秒数, repeat}]
+var journal: Array = []            # 宿の日誌（新しい順）[{t: unix秒, text, rare}]。留守番日誌と遠征の土産話
+var journal_unread: int = 0         # まだ読んでいない日誌の数
+var offline_away: float = 0.0
+var _quiet_items := false
+var _quest_time := 0.0              # いま片づけている遠征が帰ってきた時刻           # 遠征のおみやげは土産話に書くので、アイテムの行は書かない       # 前回からの留守の秒数（起動時）
 var quest_log: Array = []           # 最近の遠征の結果（新しい順、最大 QUEST_LOG_MAX）
 var history: Array = []
 var auto_mode: bool = false         # オート（おまかせ）全体のオン／オフ
@@ -100,6 +106,14 @@ var _hour := 12                     # いまの時刻（早起き・夜型の特
 func _ready() -> void:
 	_rng.randomize()
 	Events.ended.connect(_on_event_ended)
+	# 日誌に書くこと（留守中に起きたことも、読み込みの間にここで書かれる）
+	staff_leveled.connect(_jot_level)
+	career_up.connect(func(m, role, rank): jot("%sが%sとして「%s」になった" % [m["name"], role, rank]))
+	license_got.connect(func(m, def): jot("%sが「%s」に合格した" % [m["name"], def["name"]], Licenses.is_rare(def.get("id", ""))))
+	license_failed.connect(func(m, def): jot("%sは「%s」に落ちてしまった。また挑戦するそうだ" % [m["name"], def["name"]]))
+	spring_found.connect(func(sp): jot("%sを掘り当てた！ 収入 ×%.2f" % [sp["name"], sp["mult"]], true))
+	item_found.connect(_jot_item)
+	quest_done.connect(_jot_quest)
 	Rhythm.break_ended.connect(_on_break_ended)
 	_update_hour()
 	load_game()
@@ -282,6 +296,7 @@ func _refill_candidates() -> void:
 	# 伝説の従業員の子や孫が、ときどき雇用所に来る
 	if not legends.is_empty() and _rng.randf() < LEGEND_CHILD_CHANCE:
 		candidates[0] = _make_descendant(legends[_rng.randi_range(0, legends.size() - 1)])
+		jot("雇用所に%s（%s）が来ている" % [candidates[0]["lineage"], candidates[0]["name"]], true)
 	office_refresh_left = float(office()["refresh"])
 	changed.emit()
 
@@ -1106,6 +1121,120 @@ func _load_generations(data: Dictionary) -> void:
 			history.append(h)
 
 
+# ---------------------------------------------------------------- 日誌
+# 遠征の土産話・従業員の出来事・留守番日誌を、ポップアップにせず日誌にまとめる。
+# 珍しい出来事（rare）だけ目立つ色で、画面にも小さく知らせる。
+
+const JOURNAL_MAX := 80
+const OFFLINE_JOURNAL_SEC := 300.0  # これより長く留守にしたら留守番日誌を書く
+const FLAVOR_ONE := [
+	"%sが湯船をぴかぴかに磨いていた", "%sが常連さんの肩をもんであげていた", "%sが新しいまかないを試していた",
+	"%sが庭で猫と昼寝していた", "%sが帳場で居眠りしていた", "%sが窓から星を数えていた",
+	"%sが迷子の子どもを家まで送っていった", "%sが湯の花を集めて小瓶に詰めていた",
+]
+const FLAVOR_TWO := [
+	"%sと%sが縁側でお茶を飲んでいた", "%sと%sが将棋で勝負していた（%sの勝ち）",
+	"%sが%sに包丁の研ぎ方を教わっていた", "%sと%sが新しい看板の文字でもめていた",
+]
+
+
+func _jot_item(it: Dictionary) -> void:
+	if not _quiet_items:
+		jot("%sを手に入れた（%s）" % [it["display"], Items.describe(it["key"])], Items.parse(it["key"])["grade"] >= 3)
+
+
+func _jot_level(m: Dictionary) -> void:
+	if int(m["level"]) % 5 == 0:
+		jot("%s（%s）が Lv%d になった" % [m["name"], m["role"], m["level"]])
+
+
+func jot(text: String, rare: bool = false, when: float = -1.0) -> void:
+	var e := {"t": when if when > 0.0 else Time.get_unix_time_from_system(), "text": text, "rare": rare}
+	journal.push_front(e)
+	if journal.size() > JOURNAL_MAX:
+		journal.resize(JOURNAL_MAX)
+	journal_unread += 1
+	journal_added.emit(e)
+
+
+func read_journal() -> void:
+	journal_unread = 0
+
+
+## 日誌に珍しい出来事でまだ読んでいないものがあるか
+func journal_has_rare() -> bool:
+	for i in mini(journal_unread, journal.size()):
+		if journal[i].get("rare", false):
+			return true
+	return false
+
+
+func _jot_quest(r: Dictionary) -> void:
+	var def := Quests.get_def(str(r.get("quest", "")))
+	var who := "・".join(r.get("party", []))
+	var rare: bool = (r.get("ok", false) and int(def.get("stars", 1)) >= 4) or int(r.get("grade", -1)) >= 3
+	# くり返しの遠征で、ただ帰ってきただけのときは前の行にまとめる
+	var key := "%s|%s" % [r.get("quest", ""), who]
+	if not rare and str(r.get("item", "")) == "" and not journal.is_empty() and journal[0].get("quest_key", "") == key:
+		var top: Dictionary = journal[0]
+		top["n"] = int(top.get("n", 1)) + 1
+		top["coins"] = float(top.get("coins", 0.0)) + float(r["coins"])
+		top["t"] = float(r.get("t", top["t"]))
+		top["text"] = "%sが%sから帰ってきた（%d回ぶん、合わせて%s円）" % [who, r["name"], top["n"], _fmt_yen(top["coins"])]
+		return
+	var text := ""
+	if r.get("ok", false):
+		text = "%sが%sから帰ってきた。うまくいった！ %s円" % [who, r["name"], _fmt_yen(float(r["coins"]))]
+	else:
+		text = "%sが%sから帰ってきた。今回はうまくいかなかった（%s円）" % [who, r["name"], _fmt_yen(float(r["coins"]))]
+	if str(r.get("item", "")) != "":
+		text += "。おみやげに%s" % r["item"]
+	jot(text, rare, float(r.get("t", -1.0)))
+	if str(r.get("item", "")) == "" and not rare:
+		journal[0]["quest_key"] = key
+		journal[0]["coins"] = float(r["coins"])
+
+
+func _fmt_yen(v: float) -> String:
+	var s := str(int(v))
+	var out := ""
+	while s.length() > 3:
+		out = "," + s.substr(s.length() - 3) + out
+		s = s.substr(0, s.length() - 3)
+	return s + out
+
+
+## 留守番日誌の見出しと、従業員のちょっとしたエピソード
+func _jot_offline(away: float) -> void:
+	var h := int(away / 3600.0)
+	var m := int(fmod(away, 3600.0) / 60.0)
+	var t := "%d時間%d分" % [h, m] if h > 0 else "%d分" % m
+	var parts := ["売上 %s円" % _fmt_yen(offline_earned)]
+	if int(offline_events.get("guests", 0)) > 0:
+		parts.append("お客さん%d組をもてなした" % int(offline_events["guests"]))
+	if int(offline_events.get("animals", 0)) > 0:
+		parts.append("動物が%d回来た" % int(offline_events["animals"]))
+	if offline_levelups > 0:
+		parts.append("みんなのレベルが合わせて%d上がった" % offline_levelups)
+	if not staff.is_empty():
+		var names := staff.map(func(x): return x["name"])
+		names.shuffle()
+		if names.size() >= 2 and _rng.randf() < 0.5:
+			var f: String = FLAVOR_TWO[_rng.randi_range(0, FLAVOR_TWO.size() - 1)]
+			jot(f % ([names[0], names[1], names[0]].slice(0, f.count("%s"))))
+		else:
+			jot(FLAVOR_ONE[_rng.randi_range(0, FLAVOR_ONE.size() - 1)] % names[0])
+	jot("【留守番日誌】%sの留守。%s" % [t, "、".join(parts)])
+
+
+func _load_journal(data: Dictionary) -> void:
+	journal = []
+	for e in data.get("journal", []):
+		if typeof(e) == TYPE_DICTIONARY and e.has("text"):
+			journal.append({"t": float(e.get("t", 0)), "text": str(e["text"]), "rare": bool(e.get("rare", false))})
+	journal_unread = clampi(int(data.get("journal_unread", 0)), 0, journal.size())
+
+
 func _on_break_ended(_minutes: int, totonoi_min: int) -> void:
 	if totonoi_min > 0:
 		add_feat("totonoi")
@@ -1119,6 +1248,7 @@ func _on_event_ended(def: Dictionary, result: String) -> void:
 		add_feat("chased")
 	elif result == "tamed":
 		add_feat("chased", 3.0)
+		jot("%sが懐いて、宿の名物になった" % def.get("name", "動物"), true)
 
 
 # ---------------------------------------------------------------- オート（おまかせ）
@@ -1338,6 +1468,7 @@ func _tick_expeditions() -> void:
 			if party.is_empty():
 				expeditions.erase(e)
 				break
+			_quest_time = float(e["ends_at"])
 			_finish_quest(e["quest"], party)
 			done = true
 			if not e["repeat"]:
@@ -1366,7 +1497,9 @@ func _finish_quest(id: String, party: Array) -> void:
 	var item := {}
 	var item_chance := float(def.get("item", 0.0)) * share + float(est["eye"]) / party.size() / 500.0
 	if _rng.randf() < item_chance:
+		_quiet_items = true
 		item = give_item(Items.roll(_rng, _rng.randf() < 0.6))
+		_quiet_items = false
 	var xp := float(def.get("min", 10)) * Quests.XP_PER_MIN * share
 	for m in party:
 		m["xp"] += xp
@@ -1374,6 +1507,7 @@ func _finish_quest(id: String, party: Array) -> void:
 	var result := {
 		"quest": id, "name": def["name"], "ok": ok, "coins": coins_got,
 		"item": item.get("display", ""), "party": party.map(func(m): return m["name"]),
+		"grade": Items.parse(item["key"])["grade"] if item.has("key") else -1, "t": _quest_time,
 	}
 	quest_log.push_front(result)
 	if quest_log.size() > QUEST_LOG_MAX:
@@ -1429,6 +1563,8 @@ func save_game() -> void:
 		"auto_mode": auto_mode,
 		"auto": auto,
 		"quest_log": quest_log,
+		"journal": journal,
+		"journal_unread": journal_unread,
 		"saved_at": Time.get_unix_time_from_system(),
 	}
 	var f := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
@@ -1492,6 +1628,7 @@ func load_game() -> void:
 
 	_load_generations(data)
 	_load_expeditions(data)
+	_load_journal(data)
 	auto_mode = bool(data.get("auto_mode", false))
 	auto = {}
 	var auto_data = data.get("auto", {})
@@ -1522,6 +1659,9 @@ func load_game() -> void:
 	var found := _drill(away)
 	if not found.is_empty():
 		offline_spring = found["name"]
+	offline_away = away
+	if away >= OFFLINE_JOURNAL_SEC:
+		_jot_offline(away)
 
 
 ## セーブから従業員を1人読み込む。能力値や特技がない古いセーブは、ここで作る
