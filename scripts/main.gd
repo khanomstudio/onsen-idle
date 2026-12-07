@@ -23,6 +23,11 @@ var _baths_row: HBoxContainer
 var _staff_title: Label
 var _staff_list: VBoxContainer
 var _scene: Node2D
+var _skill_button: Button
+var _skill_panel: Panel
+var _skill_header: Label
+var _skill_hover := ""             # マウスを乗せているスキルの説明
+var _skill_buttons: Dictionary = {}   # スキルid → Button
 var _event_panel: Panel
 var _event_label: Label
 var _welcome_button: Button
@@ -37,6 +42,7 @@ func _ready() -> void:
 	get_window().size_changed.connect(_update_click_area)
 	GameState.changed.connect(_refresh)
 	GameState.staff_leveled.connect(_on_staff_leveled)
+	GameState.reputation_up.connect(func(_n): _show_notice("評判が上がった！ スキルポイント +1（「スキル」から使えます）"))
 	GameState.spring_found.connect(func(sp): _show_notice("%sを掘り当てました！ 収入が×%.2fになります" % [sp["name"], sp["mult"]]))
 	Events.started.connect(func(_ev): _refresh(); _update_click_area())
 	Events.ended.connect(_on_event_ended)
@@ -123,6 +129,10 @@ func _build_ui() -> void:
 	_staff_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	header.add_child(_staff_title)
 
+	_skill_button = Button.new()
+	_skill_button.pressed.connect(func(): _set_skills_open(not _skill_panel.visible))
+	header.add_child(_skill_button)
+
 	var quit_button := Button.new()
 	quit_button.text = "×"
 	quit_button.tooltip_text = "セーブして終了"
@@ -140,6 +150,7 @@ func _build_ui() -> void:
 	scroll.add_child(_staff_list)
 
 	_build_event_bar()
+	_build_skill_panel()
 
 	_notice_label = Label.new()
 	_notice_label.size = Vector2(INN_SIZE.x, 24)
@@ -147,6 +158,89 @@ func _build_ui() -> void:
 	_notice_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_notice_label.modulate = Color(1, 1, 1, 0)
 	add_child(_notice_label)
+
+
+## スキルツリーの画面（宿パネルの上に重ねて出す）
+func _build_skill_panel() -> void:
+	_skill_panel = Panel.new()
+	_skill_panel.size = INN_SIZE
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(0.22, 0.18, 0.15, 0.97)
+	style.set_corner_radius_all(10)
+	_skill_panel.add_theme_stylebox_override("panel", style)
+	_skill_panel.visible = false
+	add_child(_skill_panel)
+
+	var box := VBoxContainer.new()
+	box.position = Vector2(12, 8)
+	box.size = INN_SIZE - Vector2(24, 16)
+	box.add_theme_constant_override("separation", 2)
+	_skill_panel.add_child(box)
+
+	var header := HBoxContainer.new()
+	box.add_child(header)
+	_skill_header = Label.new()
+	_skill_header.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	header.add_child(_skill_header)
+	var back := Button.new()
+	back.text = "戻る"
+	back.pressed.connect(func(): _set_skills_open(false))
+	header.add_child(back)
+
+
+	var cols := HBoxContainer.new()
+	cols.add_theme_constant_override("separation", 6)
+	box.add_child(cols)
+	for branch in GameState.Skills.BRANCHES:
+		var col := VBoxContainer.new()
+		col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		col.add_theme_constant_override("separation", 2)
+		cols.add_child(col)
+		var title := Label.new()
+		title.text = branch
+		title.custom_minimum_size = Vector2(0, 18)
+		title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		title.add_theme_font_size_override("font_size", 13)
+		col.add_child(title)
+		for def in GameState.Skills.in_branch(branch):
+			var b := Button.new()
+			b.add_theme_font_size_override("font_size", 12)
+			b.custom_minimum_size = Vector2(0, 20)
+			b.tooltip_text = def["desc"]
+			var id: String = def["id"]
+			b.pressed.connect(func(): GameState.learn(id))
+			b.mouse_entered.connect(func(): _skill_hover = "%s：%s（%dポイント）" % [def["name"], def["desc"], def["cost"]]; _refresh_skills())
+			b.mouse_exited.connect(func(): _skill_hover = ""; _refresh_skills())
+			col.add_child(b)
+			_skill_buttons[id] = b
+
+
+func _set_skills_open(open: bool) -> void:
+	_skill_panel.visible = open
+	_inn.visible = not open
+	_refresh()
+
+
+func _refresh_skills() -> void:
+	var free_pts := GameState.reputation_free()
+	_skill_button.text = "スキル（%d）" % free_pts if free_pts > 0 else "スキル"
+	_skill_panel.position = _inn.position
+	if not _skill_panel.visible:
+		return
+	var next_at := GameState.Skills.next_reputation_at(GameState.total_earned)
+	if _skill_hover != "":
+		_skill_header.text = _skill_hover
+	else:
+		_skill_header.text = "評判ポイント 残り %d　・　次の1ポイントまで あと %s 円" % [free_pts, _format(next_at - GameState.total_earned)]
+	for id in _skill_buttons:
+		var def := GameState.Skills.get_def(id)
+		var b: Button = _skill_buttons[id]
+		if GameState.has_skill(id):
+			b.text = "✓ %s" % def["name"]
+			b.disabled = true
+		else:
+			b.text = "%s（%d）" % [def["name"], def["cost"]]
+			b.disabled = not GameState.can_learn(id)
 
 
 ## 宿の上に出るイベントの帯（イベントがないときは隠す）
@@ -234,6 +328,7 @@ func _refresh() -> void:
 
 	_refresh_baths()
 	_refresh_staff()
+	_refresh_skills()
 	_refresh_event()
 
 
@@ -288,7 +383,7 @@ func _on_event_ended(def: Dictionary, result: String) -> void:
 		"chased":
 			_show_notice("%sを追い払いました！ ご褒美をもらいました" % animal)
 		"guarded":
-			_show_notice("湯番が%sを追い払ってくれました" % animal)
+			_show_notice("見張りの従業員が%sを追い払ってくれました" % animal)
 		"fed":
 			_show_notice("%sに餌をあげました。少し懐いたようです" % animal)
 		"tamed":
