@@ -84,13 +84,17 @@ func outline_points() -> PackedVector2Array:
 	var inn_w := _inn.texture.get_width() * SCALE
 	var inn_h := _inn.texture.get_height() * SCALE + 4
 	var strip := 60.0                                   # 人・湯船・湯気が収まる高さ
+	var drill_w := _drill.texture.get_width() * SCALE
+	var drill_h := _drill.texture.get_height() * SCALE + 4
 	var right := _left + WIDTH
 	return PackedVector2Array([
 		Vector2(_left, bottom),
 		Vector2(_left, _ground - inn_h),
 		Vector2(_left + inn_w, _ground - inn_h),
 		Vector2(_left + inn_w, _ground - strip),
-		Vector2(right, _ground - strip),
+		Vector2(right - drill_w, _ground - strip),
+		Vector2(right - drill_w, _ground - drill_h),
+		Vector2(right, _ground - drill_h),
 	])
 
 
