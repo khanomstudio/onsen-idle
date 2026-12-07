@@ -20,6 +20,11 @@ var _bar_sub: Label
 var _bar_action: Button
 var _bar_step_action := ""
 var _desk_open := false              # 帳場を開いているか（閉じていると景色が主役）
+var _open_panel: Panel              # 開業（宿の名前とのれん → 最初の泉 → 最初の従業員）
+var _open_box: VBoxContainer
+var _open_shown := ""
+var _open_name: LineEdit
+var _open_noren := "shu"
 var _skin_panel: Panel               # お土産屋：見た目（のれん・浴衣・湯船）
 var _skin_buttons: Dictionary = {}   # "slot|id" → Button
 var _coin_label: Label
@@ -169,6 +174,9 @@ func _ready() -> void:
 ## TOP画面から宿へ入るとき（起動時にTOP画面を出さない設定なら、すぐここ）
 func _enter_game() -> void:
 	_show_title(false)
+	if GameState.opening != "":
+		_show_opening()
+		return
 	_show_offline_notice()
 	if GameState.offline_away >= GameState.OFFLINE_JOURNAL_SEC and Settings.get_value("open_diary"):
 		_open_overlay(_journal_panel, true)   # 戻ってきたら留守番日誌から
@@ -340,8 +348,9 @@ func _build_ui() -> void:
 	_build_system_panel()
 	_build_title_panel()
 	_build_skin_panel()
+	_build_opening_panel()
 	var theme := _make_theme()
-	for c in [_inn, _skill_panel, _equip_panel, _staff_skill_panel, _profile_panel, _office_panel, _rest_panel, _career_panel, _rating_panel, _era_panel, _quest_panel, _auto_panel, _journal_panel, _system_panel, _title_panel, _skin_panel, _bar, _event_panel]:
+	for c in [_inn, _skill_panel, _equip_panel, _staff_skill_panel, _profile_panel, _office_panel, _rest_panel, _career_panel, _rating_panel, _era_panel, _quest_panel, _auto_panel, _journal_panel, _system_panel, _title_panel, _skin_panel, _open_panel, _bar, _event_panel]:
 		c.theme = theme
 
 	_notice_label = Label.new()
@@ -1325,7 +1334,7 @@ func _set_skills_open(open: bool) -> void:
 
 ## 宿パネルの上に重ねる画面（スキル・装備・評価）を1つだけ開く。open=false で閉じる
 func _open_overlay(panel: Panel, open: bool) -> void:
-	for p in [_skill_panel, _equip_panel, _rating_panel, _staff_skill_panel, _profile_panel, _office_panel, _rest_panel, _career_panel, _era_panel, _quest_panel, _auto_panel, _journal_panel, _system_panel, _title_panel, _skin_panel]:
+	for p in [_skill_panel, _equip_panel, _rating_panel, _staff_skill_panel, _profile_panel, _office_panel, _rest_panel, _career_panel, _era_panel, _quest_panel, _auto_panel, _journal_panel, _system_panel, _title_panel, _skin_panel, _open_panel]:
 		p.visible = open and p == panel
 	# 画面を閉じたら、帳場を開いていたなら帳場へ、景色だったなら小さな帳場へ戻る
 	_inn.visible = not open and _desk_open
@@ -1578,6 +1587,7 @@ func _on_rule_chosen(id: String) -> void:
 		_era_legend_shown = ""
 		_set_era_page(_era_page_era)
 		_open_overlay(_era_panel, false)
+		_show_opening()   # 新しい代は最初の泉から
 
 
 func _toggle_legend(i: int) -> void:
@@ -1693,7 +1703,7 @@ func _refresh_era() -> void:
 
 ## 年表：代々の家訓の効き目と、各代の記録
 func _history_text() -> String:
-	var lines := []
+	var lines := ["宿の名前：%s" % GameState.display_inn_name()]
 	if GameState.house_rules.is_empty():
 		lines.append("まだ家訓はありません。代を譲るときに、その代の功績から1つ選んで残せます。")
 	else:
@@ -1713,6 +1723,11 @@ func _history_text() -> String:
 			int(h.get("stars", 0)), int(h.get("springs", 0)), rule.get("name", "―"),
 			"　伝説：" + "、".join(legends) if not legends.is_empty() else ""])
 	lines.append("%s・%s（いま）" % [_gen_name(GameState.generation), GameState.era()["name"]])
+	# 泉質図鑑（代を越えて残る）
+	var sps := []
+	for sp in GameState.SPRINGS:
+		sps.append(sp["name"] if GameState.spring_book.has(sp["id"]) else "？？？")
+	lines.append("泉質図鑑（%d/%d）：%s" % [GameState.spring_book.size(), GameState.SPRINGS.size(), "、".join(sps)])
 	# 宿帳と蔵（代を越えて残る）
 	var names := []
 	for g in GameState.Famous.GUESTS:
@@ -2567,6 +2582,190 @@ func _on_scene_clicked(what: String) -> void:
 			_open_overlay(_skin_panel, true)
 		"pool":
 			_open_overlay(_rating_panel, true)
+
+
+# ---------------------------------------------------------------- 開業
+
+func _build_opening_panel() -> void:
+	_open_panel = Panel.new()
+	_open_panel.size = INN_SIZE
+	_open_panel.add_theme_stylebox_override("panel", _panel_style(Color(0.24, 0.2, 0.16, 0.98)))
+	_open_panel.visible = false
+	add_child(_open_panel)
+	_open_box = VBoxContainer.new()
+	_open_box.position = Vector2(16, 10)
+	_open_box.size = INN_SIZE - Vector2(32, 20)
+	_open_box.add_theme_constant_override("separation", 8)
+	_open_panel.add_child(_open_box)
+
+
+## 開業の画面を出す（いまの段階の中身を作り直す）。終わっていれば閉じる
+func _show_opening() -> void:
+	_open_panel.position = _inn.position
+	if GameState.opening == "":
+		Events.process_mode = Node.PROCESS_MODE_INHERIT
+		_open_shown = ""
+		_open_overlay(_open_panel, false)
+		return
+	Events.process_mode = Node.PROCESS_MODE_DISABLED   # 開業のあいだはイベントを止める
+	_open_overlay(_open_panel, true)
+	if _open_shown == GameState.opening:
+		return
+	_open_shown = GameState.opening
+	for c in _open_box.get_children():
+		c.queue_free()
+	match GameState.opening:
+		"name":
+			_opening_name_page()
+		"spring":
+			_opening_spring_page()
+		"staff":
+			_opening_staff_page()
+
+
+func _opening_title(text: String, sub: String) -> void:
+	var t := Label.new()
+	t.text = text
+	t.add_theme_font_size_override("font_size", 18)
+	_open_box.add_child(t)
+	var s2 := Label.new()
+	s2.text = sub
+	s2.add_theme_font_size_override("font_size", 12)
+	s2.modulate = Color(1, 1, 1, 0.75)
+	_open_box.add_child(s2)
+
+
+func _opening_name_page() -> void:
+	_opening_title("開業：宿の名前と、のれんを決めましょう", "名前は代替わりしても残ります。のれんはあとでお土産屋から変えられます")
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 8)
+	_open_box.add_child(row)
+	var l := Label.new()
+	l.text = "宿の名前"
+	l.custom_minimum_size = Vector2(80, 0)
+	row.add_child(l)
+	_open_name = LineEdit.new()
+	_open_name.text = GameState.random_inn_name()
+	_open_name.max_length = GameState.INN_NAME_MAX
+	_open_name.custom_minimum_size = Vector2(220, 0)
+	row.add_child(_open_name)
+	var dice := Button.new()
+	dice.text = "おまかせ"
+	dice.pressed.connect(func(): _open_name.text = GameState.random_inn_name())
+	row.add_child(dice)
+
+	var nrow := HBoxContainer.new()
+	nrow.add_theme_constant_override("separation", 6)
+	_open_box.add_child(nrow)
+	var nl := Label.new()
+	nl.text = "のれん"
+	nl.custom_minimum_size = Vector2(80, 0)
+	nrow.add_child(nl)
+	_open_noren = GameState.skin("noren")
+	var group := ButtonGroup.new()
+	for sk in GameState.Skins.SLOTS["noren"]["list"]:
+		var b := Button.new()
+		b.text = sk["name"]
+		b.toggle_mode = true
+		b.button_group = group
+		b.custom_minimum_size = Vector2(70, 0)
+		b.button_pressed = sk["id"] == _open_noren
+		b.pressed.connect(_on_opening_noren.bind(sk["id"]))
+		nrow.add_child(b)
+
+	var go := Button.new()
+	go.text = "この名前で開業する"
+	go.size_flags_horizontal = Control.SIZE_SHRINK_END
+	go.pressed.connect(func(): GameState.opening_set_name(_open_name.text, _open_noren); _show_opening())
+	_open_box.add_child(go)
+
+
+## のれんを選んだら、景色の宿にもすぐ反映する
+func _on_opening_noren(id: String) -> void:
+	_open_noren = id
+	GameState.set_skin("noren", id)
+
+
+func _opening_spring_page() -> void:
+	var era: Dictionary = GameState.era()
+	_opening_title("%s：最初の泉を掘りましょう" % GameState.display_inn_name(),
+		"%sの地面の下に、どんな湯が眠っているか。たいてい単純泉、たまに炭酸泉、まれに硫黄泉" % era["name"])
+	var bar := ProgressBar.new()
+	bar.custom_minimum_size = Vector2(0, 18)
+	bar.show_percentage = false
+	bar.max_value = 100.0
+	var fill := StyleBoxFlat.new()
+	fill.bg_color = Color(0.45, 0.75, 0.9)
+	fill.set_corner_radius_all(4)
+	bar.add_theme_stylebox_override("fill", fill)
+	_open_box.add_child(bar)
+	var result := Label.new()
+	result.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_open_box.add_child(result)
+	var dig := Button.new()
+	dig.text = "掘る！"
+	dig.size_flags_horizontal = Control.SIZE_SHRINK_END
+	_open_box.add_child(dig)
+	dig.pressed.connect(_on_opening_dig.bind(dig, bar, result))
+
+
+func _on_opening_dig(dig: Button, bar: ProgressBar, result: Label) -> void:
+	dig.disabled = true
+	dig.text = "掘っています…"
+	var tw := create_tween()
+	tw.tween_property(bar, "value", 100.0, 6.0).set_trans(Tween.TRANS_SINE)
+	tw.tween_callback(func():
+		var sp := GameState.opening_dig()
+		result.text = "%sが湧いた！ 収入 ×%.2f\n%s" % [sp["name"], sp["mult"], GameState.SPRING_FLAVOR.get(sp["id"], "")]
+		dig.text = "次へ"
+		dig.disabled = false
+		for c in dig.pressed.get_connections():
+			dig.pressed.disconnect(c["callable"])
+		dig.pressed.connect(_show_opening))
+
+
+func _opening_staff_page() -> void:
+	_opening_title("最初の従業員を1人選びましょう（無料）", "だれと宿を始めるか。残りの人は雇用所に来ることもあります")
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 8)
+	row.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_open_box.add_child(row)
+	for i in GameState.opening_choices.size():
+		var m: Dictionary = GameState.opening_choices[i]
+		var card := PanelContainer.new()
+		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		card.add_theme_stylebox_override("panel", _panel_style(Color(0.36, 0.27, 0.2, 1.0)))
+		row.add_child(card)
+		var h := HBoxContainer.new()
+		h.add_theme_constant_override("separation", 6)
+		card.add_child(h)
+		var face := TextureRect.new()
+		face.texture = _face_texture(m)
+		face.custom_minimum_size = Vector2(54, 54)
+		face.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		face.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		face.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+		h.add_child(face)
+		var v := VBoxContainer.new()
+		v.add_theme_constant_override("separation", 0)
+		v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		h.add_child(v)
+		var name_label := Label.new()
+		name_label.text = "%s%s" % [m["name"], "（%s）" % m["lineage"] if m.has("lineage") else ""]
+		name_label.clip_text = true
+		name_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		v.add_child(name_label)
+		var info := Label.new()
+		var tals: Array = GameState.StaffTraits.talent_names(m)
+		info.text = "%s・%s\n%s" % [m["role"], m["trait"], "★" + "・".join(tals) if not tals.is_empty() else ""]
+		info.add_theme_font_size_override("font_size", 12)
+		info.modulate = Color(1, 1, 1, 0.85)
+		v.add_child(info)
+		var pick := Button.new()
+		pick.text = "この人と始める"
+		pick.add_theme_font_size_override("font_size", 12)
+		pick.pressed.connect(func(): GameState.opening_hire(i); _show_opening(); _show_notice("開業しました！ 女将の「次にやること」を見てみましょう"))
+		v.add_child(pick)
 
 
 # ---------------------------------------------------------------- お土産屋（見た目）
