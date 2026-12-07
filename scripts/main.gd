@@ -3159,7 +3159,7 @@ func _layout_big() -> void:
 	close.position = Vector2(scene_rect.end.x - 110, status.position.y + status.size.y + 6)
 	close.size = Vector2(100, 26)
 	var goals: Panel = _big_ui.get_node("Goals")
-	goals.size = Vector2(340, 3 * 36 + 2 * 2 + 12)
+	goals.size = Vector2(420, 3 * 36 + 2 * 2 + 12)
 	goals.position = Vector2(scene_rect.end.x - goals.size.x - 10, close.position.y + close.size.y + 6)
 	var g_box: VBoxContainer = goals.get_node("Box")
 	g_box.position = Vector2(8, 6)
@@ -3176,7 +3176,7 @@ func _layout_big() -> void:
 	_event_panel.position = sign.position + Vector2(0, sign.size.y + 8)
 	# お知らせは景色の上に直接出ると読みにくいので、薄い墨色の帯を敷く
 	_notice_label.position = _event_panel.position + Vector2(0, (EVENT_HEIGHT + 6) if _event_panel.visible else 0)
-	_notice_label.size = Vector2(minf(760.0, close.position.x - 10 - _notice_label.position.x), 26)
+	_notice_label.size = Vector2(minf(760.0, goals.position.x - 10 - _notice_label.position.x), 26)
 	_notice_label.add_theme_stylebox_override("normal", _notice_style())
 	DisplayServer.window_set_mouse_passthrough(PackedVector2Array())   # 大きな画面は全体がクリックできる
 

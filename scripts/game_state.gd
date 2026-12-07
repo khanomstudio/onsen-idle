@@ -533,7 +533,7 @@ func book_sections() -> Array:
 	out.append({"name": "湯のブレンド", "entries": e})
 	e = []
 	for g in Famous.GUESTS:
-		e.append({"name": g["name"], "got": guestbook.has(g["id"])})
+		e.append({"name": g["name"], "got": guestbook.has(g["id"]), "hint": "%s・%sで来る" % [g["era"], Famous.need_text(g)]})
 	out.append({"name": "名物客", "entries": e})
 	e = []
 	for id in Pets.SPECIES:
@@ -1095,6 +1095,29 @@ func fame_visit() -> float:
 
 
 ## 知名度で名物客が来やすくなる倍率
+## 名物客の来てもらう条件を、この代で満たしているか
+func famous_ready(g: Dictionary) -> bool:
+	var n: Dictionary = g.get("need", {})
+	if n.has("stars") and stars() < int(n["stars"]):
+		return false
+	if n.has("springs") and springs.size() < int(n["springs"]):
+		return false
+	if n.has("spring") and not springs.has(n["spring"]):
+		return false
+	if n.has("baths") and baths < int(n["baths"]):
+		return false
+	if n.has("kitchen") and kitchen_level < int(n["kitchen"]):
+		return false
+	if n.has("blend") and blend == "":
+		return false
+	return true
+
+
+## この時代に来られる名物客（条件を満たした人だけ）
+func famous_now() -> Array:
+	return Famous.for_era(era()["name"]).filter(func(g): return famous_ready(g))
+
+
 func fame_famous() -> float:
 	return (1.0 + Ads.FAMOUS_MAX * fame / Ads.MAX) * (1.0 + pet_effect("famous"))
 
@@ -2254,10 +2277,19 @@ func _goal_today() -> Dictionary:
 func _goal_next() -> Dictionary:
 	var met := 0
 	var famous := Famous.for_era(era()["name"])
+	var waiting := ""   # 条件を満たして、来るのを待っている人
+	var locked := ""    # まだ条件を満たしていない人
 	for f in famous:
 		if guestbook.has(f["id"]):
 			met += 1
+		elif famous_ready(f):
+			if waiting == "":
+				waiting = "「%s」が来るのを待っています" % f["name"]
+		elif locked == "":
+			locked = "「%s」は%sで来る" % [f["name"], Famous.need_text(f)]
 	var fam := "名物客 %d/%d" % [met, famous.size()]
+	if waiting != "" or locked != "":
+		fam += "　" + (waiting if waiting != "" else locked)
 	var s := stars()
 	if s >= 5:
 		return {"tier": "次", "text": "★5の宿です。%s" % fam, "frac": float(met) / maxf(1.0, famous.size()), "action": "book"}
