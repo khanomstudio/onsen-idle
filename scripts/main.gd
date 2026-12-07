@@ -66,6 +66,12 @@ var _office_hint: Label
 var _office_upgrade: Button
 var _office_reroll: Button
 var _office_shown := ""               # いま並べている候補（変わったら作り直す）
+var _rest_button: Button              # 「あなたも宿の客」：作業・休憩の状態と、湯治の記録を開く
+var _rest_panel: Panel
+var _rest_header: Label
+var _rest_body: Label
+var _rest_take: Button
+var _rest_nudge: OptionButton
 var _event_panel: Panel
 var _event_label: Label
 var _event_picture: TextureRect
@@ -168,6 +174,12 @@ func _build_ui() -> void:
 	_staff_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	header.add_child(_staff_title)
 
+	_rest_button = Button.new()
+	_rest_button.add_theme_font_size_override("font_size", 12)
+	_rest_button.tooltip_text = "あなたの作業と休憩。休むと宿がととのう"
+	_rest_button.pressed.connect(func(): _open_overlay(_rest_panel, not _rest_panel.visible))
+	header.add_child(_rest_button)
+
 	_rating_button = Button.new()
 	_rating_button.pressed.connect(func(): _open_overlay(_rating_panel, not _rating_panel.visible))
 	header.add_child(_rating_button)
@@ -198,9 +210,10 @@ func _build_ui() -> void:
 	_build_staff_skill_panel()
 	_build_profile_panel()
 	_build_office_panel()
+	_build_rest_panel()
 	_build_rating_panel()
 	var theme := _make_theme()
-	for c in [_inn, _skill_panel, _equip_panel, _staff_skill_panel, _profile_panel, _office_panel, _rating_panel, _event_panel]:
+	for c in [_inn, _skill_panel, _equip_panel, _staff_skill_panel, _profile_panel, _office_panel, _rest_panel, _rating_panel, _event_panel]:
 		c.theme = theme
 
 	_notice_label = Label.new()
@@ -830,6 +843,96 @@ func _fill_role_options(m: Dictionary) -> void:
 	_filling_roles = false
 
 
+## 湯治の記録：あなたの作業と休憩
+func _build_rest_panel() -> void:
+	_rest_panel = Panel.new()
+	_rest_panel.size = INN_SIZE
+	_rest_panel.add_theme_stylebox_override("panel", _panel_style(Color(0.18, 0.22, 0.27, 0.97)))
+	_rest_panel.visible = false
+	add_child(_rest_panel)
+
+	var box := VBoxContainer.new()
+	box.position = Vector2(12, 8)
+	box.size = INN_SIZE - Vector2(24, 16)
+	box.add_theme_constant_override("separation", 6)
+	_rest_panel.add_child(box)
+
+	var header := HBoxContainer.new()
+	box.add_child(header)
+	_rest_header = Label.new()
+	_rest_header.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	header.add_child(_rest_header)
+	var back := Button.new()
+	back.text = "戻る"
+	back.pressed.connect(func(): _open_overlay(_rest_panel, false))
+	header.add_child(back)
+
+	_rest_body = Label.new()
+	_rest_body.add_theme_font_size_override("font_size", 13)
+	_rest_body.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	box.add_child(_rest_body)
+
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 10)
+	box.add_child(row)
+	_rest_take = Button.new()
+	_rest_take.text = "一息つく（いまから休憩）"
+	_rest_take.pressed.connect(func(): Rhythm.take_break(); _open_overlay(_rest_panel, false))
+	row.add_child(_rest_take)
+	var nudge_label := Label.new()
+	nudge_label.text = "声をかけるまで"
+	nudge_label.add_theme_font_size_override("font_size", 12)
+	row.add_child(nudge_label)
+	_rest_nudge = OptionButton.new()
+	_rest_nudge.add_theme_font_size_override("font_size", 12)
+	for m in Rhythm.NUDGE_CHOICES:
+		_rest_nudge.add_item("%d分" % m if m > 0 else "かけない")
+	_rest_nudge.select(maxi(0, Rhythm.NUDGE_CHOICES.find(Rhythm.nudge_min)))
+	_rest_nudge.item_selected.connect(func(i): Rhythm.set_nudge_min(Rhythm.NUDGE_CHOICES[i]))
+	row.add_child(_rest_nudge)
+
+	var hint := Label.new()
+	hint.text = "マウスを%d分動かさないと休憩。戻ると「ととのい」で収入 ×%.1f（10分＋休んだ分、最大%d分）" % [int(Rhythm.BREAK_MIN), Rhythm.TOTONOI_MULT, int(Rhythm.TOTONOI_BASE_MIN + Rhythm.BREAK_CAP_MIN)]
+	hint.add_theme_font_size_override("font_size", 12)
+	hint.modulate = Color(1, 1, 1, 0.7)
+	hint.clip_text = true
+	hint.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	box.add_child(hint)
+
+	Rhythm.nudged.connect(func(m): _show_notice("%d分がんばりましたね。そろそろ一息どうですか（休むと宿がととのいます）" % m))
+	Rhythm.break_ended.connect(_on_break_ended)
+
+
+func _on_break_ended(minutes: int, totonoi_min: int) -> void:
+	if totonoi_min > 0:
+		_show_notice("おかえりなさい。%d分休んで、ととのいました！ %d分間 収入 ×%.1f" % [minutes, totonoi_min, Rhythm.TOTONOI_MULT])
+	_refresh()
+
+
+func _refresh_rest() -> void:
+	if Rhythm.on_break:
+		_rest_button.text = "休憩中 %d分" % int(Rhythm.break_sec / 60.0)
+	elif Rhythm.totonoi_left > 0.0:
+		_rest_button.text = "♨ととのい %d分" % ceili(Rhythm.totonoi_left / 60.0)
+	else:
+		_rest_button.text = "作業 %d分" % int(Rhythm.work_sec / 60.0)
+	_rest_panel.position = _inn.position
+	if not _rest_panel.visible:
+		return
+	var today := Rhythm.today_record()
+	_rest_header.text = "湯治の記録　あなたもこの宿のお客さんです"
+	var now := ""
+	if Rhythm.on_break:
+		now = "いまは休憩中（%d分）" % int(Rhythm.break_sec / 60.0)
+	else:
+		now = "いまは作業中（続けて %d分）" % int(Rhythm.work_sec / 60.0)
+	if Rhythm.totonoi_left > 0.0:
+		now += "　♨ ととのい中：あと%d分 収入 ×%.1f" % [ceili(Rhythm.totonoi_left / 60.0), Rhythm.TOTONOI_MULT]
+	_rest_body.text = "%s\n今日の作業 %d時間%d分　・　休憩 %d回\n休憩をとれた日が %d日 続いています" % [
+		now, int(today["work"]) / 3600, int(today["work"]) / 60 % 60, int(today["breaks"]), Rhythm.streak_days()]
+	_rest_take.disabled = Rhythm.on_break
+
+
 func _rank_color(r: String) -> Color:
 	match r:
 		"S":
@@ -849,7 +952,7 @@ func _set_skills_open(open: bool) -> void:
 
 ## 宿パネルの上に重ねる画面（スキル・装備・評価）を1つだけ開く。open=false で閉じる
 func _open_overlay(panel: Panel, open: bool) -> void:
-	for p in [_skill_panel, _equip_panel, _rating_panel, _staff_skill_panel, _profile_panel, _office_panel]:
+	for p in [_skill_panel, _equip_panel, _rating_panel, _staff_skill_panel, _profile_panel, _office_panel, _rest_panel]:
 		p.visible = open and p == panel
 	_inn.visible = not open
 	_refresh()
@@ -1081,6 +1184,7 @@ func _refresh() -> void:
 	_refresh_staff_skills()
 	_refresh_profile()
 	_refresh_office()
+	_refresh_rest()
 	_refresh_event()
 
 

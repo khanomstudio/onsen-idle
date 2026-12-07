@@ -115,7 +115,7 @@ func rate() -> float:
 	for member in staff:
 		item_income += Items.effect(member.get("item", ""), "income")
 	var base := (baths * 1.0 * (1.0 + role_sum("bath")) + role_sum("flat")) * (1.0 + role_sum("mult"))
-	return base * (1.0 + skill_sum("income") + item_income) * onsen_multiplier() * star_multiplier() * spring_multiplier() * Events.income_multiplier()
+	return base * (1.0 + skill_sum("income") + item_income) * onsen_multiplier() * star_multiplier() * spring_multiplier() * Events.income_multiplier() * Rhythm.multiplier()
 
 
 ## 役割の効果（roles.gd の per_lv）を、全員ぶん「働きの強さ」を掛けて足したもの
