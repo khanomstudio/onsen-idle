@@ -60,7 +60,6 @@ const AUTOSAVE_SEC := 30.0
 # --- 従業員の定義 ---
 # 役割（受付・湯番・料理人・仲居・農家…）は roles.gd にまとめてある
 const NAMES := ["ゆず", "こはく", "すず", "はな", "そら", "もも", "りん", "たろう", "げん", "うめ", "きく", "ぽん", "なぎ", "ちよ"]
-# 性格：経験値のたまりやすさ
 # 名前 → 絵のファイル名（art/placeholder/head_<名前>.png）
 const NAME_ART := {
 	"ゆず": "yuzu", "こはく": "kohaku", "すず": "suzu", "はな": "hana", "そら": "sora",
@@ -71,7 +70,6 @@ const NAME_ART := {
 func role_art(role: String) -> Array:
 	var def := Roles.get_def(role)
 	return [def.get("art", "desk"), def.get("hat", "")]
-const TRAITS := {"ふつう": 1.0, "働き者": 1.5, "物覚えがいい": 2.0, "のんびり": 0.7}
 
 # --- 温泉採掘 ---
 # 掘り始めると、留守中も含めて少しずつ深く掘り進む。目標の深さに届くと源泉が見つかる。
@@ -1459,7 +1457,9 @@ func _make_candidate() -> Dictionary:
 		"stats": stats,
 		"talents": StaffTraits.roll_talents(_rng, float(office()["two_talents"])),
 		"birthday": _roll_birthday(),
+		"rarity": StaffTraits.roll_rarity(_rng, office_level),
 	}
+	StaffTraits.apply_birth(m)   # 性格とレア度で能力が変わる
 	m["role"] = StaffTraits.best_role(m, unlocked_roles())
 	# まれにレア役割の人が来る（雇用所のランクが高いほど来やすい）
 	if _rng.randf() < Roles.RARE_CHANCE_PER_OFFICE * office_level:
@@ -1623,7 +1623,7 @@ func _gain_xp(member: Dictionary, seconds: float) -> int:
 		if not is_same(other, member):
 			team += member_bonus(other, "team_xp")
 	team += kakun_sum("team_xp")
-	member["xp"] += seconds * TRAITS.get(member["trait"], 1.0) * StaffTraits.xp_multiplier(member) * (1.0 + Items.effect(member.get("item", ""), "xp") + member_bonus(member, "xp") + team + blend_effect("xp") + inn_effect("xp") + (Seasons.BIRTHDAY_XP if is_birthday(member) else 0.0)) * festival_multiplier("kagura", 2.0)
+	member["xp"] += seconds * float(StaffTraits.personality(member)["xp"]) * StaffTraits.xp_multiplier(member) * (1.0 + Items.effect(member.get("item", ""), "xp") + member_bonus(member, "xp") + team + blend_effect("xp") + inn_effect("xp") + (Seasons.BIRTHDAY_XP if is_birthday(member) else 0.0)) * festival_multiplier("kagura", 2.0)
 	var ups := 0
 	while member["xp"] >= xp_to_next(member["level"]):
 		member["xp"] -= xp_to_next(member["level"])
@@ -1653,15 +1653,7 @@ func _pick_name(used: Dictionary = {}) -> String:
 
 
 func _pick_trait() -> String:
-	# ふつう 50%、働き者 25%、のんびり 15%、物覚えがいい 10%
-	var r := _rng.randf()
-	if r < 0.5:
-		return "ふつう"
-	elif r < 0.75:
-		return "働き者"
-	elif r < 0.9:
-		return "のんびり"
-	return "物覚えがいい"
+	return StaffTraits.roll_personality(_rng)
 
 
 # ---------------------------------------------------------------- 温泉採掘
@@ -2630,6 +2622,7 @@ func _make_descendant(legend: Dictionary) -> Dictionary:
 		m["heir"] = "child"
 	if m.get("rare_role", "") == "":
 		m["role"] = parent_role if unlocked_roles().has(parent_role) else StaffTraits.best_role(m, unlocked_roles())
+	m["rarity"] = maxi(int(m["rarity"]), 3)   # 伝説の子孫は★3以上
 	return m
 
 
@@ -3952,6 +3945,8 @@ func _load_member(m: Dictionary) -> Dictionary:
 		out["stats"] = StaffTraits.roll_stats(out["name"], _rng)
 		for _i in out["level"] - 1:
 			StaffTraits.grow(out, _rng)
+	if m.has("rarity"):
+		out["rarity"] = clampi(int(m["rarity"]), 1, 5)
 	out["career"] = {}
 	var career = m.get("career", null)
 	if typeof(career) == TYPE_DICTIONARY:

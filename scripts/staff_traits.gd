@@ -35,15 +35,32 @@ const NAME_BASE := {
 	"ちよ": {"知恵": 65, "愛想": 60},
 }
 
-## レベルが1つ上がったときの伸び。全員どの能力も +1、性格の得意な能力はさらに +2
-const GROWTH_BASE := 1
-const GROWTH_FAVORED := {
-	"働き者": "体力",
-	"物覚えがいい": "知恵",
-	"のんびり": "愛想",
-	"ふつう": "",            # ふつうはランダムな能力が1つ +2
+## 性格（セーブでは "trait"）。雇うときに決まり、ずっと変わらない
+##   mods … 雇うときの能力の上げ下げ
+##   grow … レベルが上がったときに大きく伸びる能力（"" ならランダムに1つ）
+##   xp   … 経験値のたまりやすさ
+##   weight … 来やすさ
+const PERSONALITIES := {
+	"ふつう": {"mods": {}, "grow": "", "xp": 1.0, "weight": 30, "desc": "どの能力もふつう。伸びる能力はその時しだい"},
+	"働き者": {"mods": {"体力": 8, "愛想": -4}, "grow": "体力", "xp": 1.5, "weight": 15, "desc": "体力が高く、経験をよく積む。少し無愛想"},
+	"物覚えがいい": {"mods": {"知恵": 8, "体力": -4}, "grow": "知恵", "xp": 2.0, "weight": 7, "desc": "知恵が高く、経験がとてもたまりやすい。体は弱め"},
+	"のんびり": {"mods": {"愛想": 10, "胆力": -4}, "grow": "愛想", "xp": 0.7, "weight": 10, "desc": "愛想がよく客に好かれる。経験はゆっくり"},
+	"几帳面": {"mods": {"器用": 10, "胆力": -5}, "grow": "器用", "xp": 1.0, "weight": 10, "desc": "器用で仕事がていねい。こわがり"},
+	"豪胆": {"mods": {"胆力": 12, "器用": -5}, "grow": "胆力", "xp": 1.0, "weight": 10, "desc": "肝がすわっていて襲撃や動物に強い。手先は大ざっぱ"},
+	"人なつこい": {"mods": {"愛想": 8, "知恵": -3}, "grow": "愛想", "xp": 1.1, "weight": 10, "desc": "だれとでもすぐ仲良くなる"},
+	"照れ屋": {"mods": {"知恵": 6, "器用": 6, "愛想": -8}, "grow": "知恵", "xp": 1.0, "weight": 8, "desc": "人前は苦手だが、頭も手先もよく回る"},
 }
+
+## レベルが1つ上がったときの伸び。全員どの能力も +1、性格の得意な能力はさらに +2（レア度が高いと、もっと伸びる）
+const GROWTH_BASE := 1
 const GROWTH_EXTRA := 2
+
+## レア度（★1〜★5）。雇うときに決まる。高いほど能力が高く、よく伸びる。雇用所のランクが高いほど、高いレア度が来やすい
+const RARITY_WEIGHTS := [52.0, 30.0, 13.0, 4.0, 1.0]
+const RARITY_STAT := [0, 4, 8, 13, 20]          # 雇うときに全部の能力に足す
+const RARITY_GROWTH := [0, 0, 1, 1, 2]          # レベルが上がったとき、得意な能力にさらに足す
+const RARITY_LUCK_PER_OFFICE := 0.25            # 雇用所のランク1つごとに、★2以上の来やすさが（1+これ）^(★-1) 倍
+const RARITY_NAMES := ["並", "良", "上", "特上", "伝説"]
 
 ## 役割の働きの計算に使う能力の重みは roles.gd の weights
 const Roles := preload("res://scripts/roles.gd")
@@ -90,12 +107,74 @@ static func roll_stats(name_: String, rng: RandomNumberGenerator) -> Dictionary:
 ## レベルが1つ上がったときに能力を伸ばす
 static func grow(member: Dictionary, rng: RandomNumberGenerator) -> void:
 	var stats: Dictionary = member["stats"]
-	var fav: String = GROWTH_FAVORED.get(member.get("trait", "ふつう"), "")
+	var fav: String = personality(member)["grow"]
 	if fav == "":
 		fav = STATS[rng.randi_range(0, STATS.size() - 1)]
 	for s in STATS:
-		var add := GROWTH_BASE + (GROWTH_EXTRA if s == fav else 0)
+		var add := GROWTH_BASE + (GROWTH_EXTRA + int(RARITY_GROWTH[rarity(member) - 1]) if s == fav else 0)
 		stats[s] = mini(STAT_MAX, int(stats.get(s, DEFAULT_STAT)) + add)
+
+
+# ---------------------------------------------------------------- 性格とレア度
+
+static func personality(member: Dictionary) -> Dictionary:
+	return PERSONALITIES.get(str(member.get("trait", "ふつう")), PERSONALITIES["ふつう"])
+
+
+static func roll_personality(rng: RandomNumberGenerator) -> String:
+	var total := 0.0
+	for k in PERSONALITIES:
+		total += float(PERSONALITIES[k]["weight"])
+	var x := rng.randf() * total
+	for k in PERSONALITIES:
+		x -= float(PERSONALITIES[k]["weight"])
+		if x <= 0.0:
+			return k
+	return "ふつう"
+
+
+static func roll_rarity(rng: RandomNumberGenerator, office_level: int) -> int:
+	var luck := 1.0 + RARITY_LUCK_PER_OFFICE * maxi(0, office_level - 1)
+	var w := []
+	var total := 0.0
+	for i in RARITY_WEIGHTS.size():
+		var v: float = RARITY_WEIGHTS[i] * pow(luck, i)
+		w.append(v)
+		total += v
+	var x := rng.randf() * total
+	for i in w.size():
+		x -= w[i]
+		if x <= 0.0:
+			return i + 1
+	return 1
+
+
+## 雇うときの能力に、性格とレア度の分を足す
+static func apply_birth(member: Dictionary) -> void:
+	var stats: Dictionary = member["stats"]
+	var mods: Dictionary = personality(member)["mods"]
+	var plus: int = RARITY_STAT[rarity(member) - 1]
+	for s in STATS:
+		stats[s] = clampi(int(stats.get(s, DEFAULT_STAT)) + int(mods.get(s, 0)) + plus, STAT_MIN, STAT_MAX)
+
+
+## レア度（★の数）。レア度がない古いセーブの人は、能力の平均から決める
+static func rarity(member: Dictionary) -> int:
+	if member.has("rarity"):
+		return clampi(int(member["rarity"]), 1, 5)
+	var avg := 0.0
+	for s in STATS:
+		avg += stat(member, s)
+	avg /= STATS.size()
+	return 4 if avg >= 70 else 3 if avg >= 60 else 2 if avg >= 50 else 1
+
+
+## 総合力：能力の合計に、レベルの分を掛けたもの（一覧の並び替えと「総合」の表示用）
+static func overall(member: Dictionary) -> int:
+	var sum := 0
+	for s in STATS:
+		sum += stat(member, s)
+	return int(sum * (1.0 + 0.05 * (int(member.get("level", 1)) - 1)))
 
 
 static func stat(member: Dictionary, s: String) -> int:
