@@ -7,12 +7,14 @@ const DEFAULTS := {
 	"show_title": true,        # 起動したらTOP画面から
 	"open_diary": true,        # 留守から戻ったら留守番日誌を開く
 	"sound": true,             # 効果音を鳴らす
+	"day_night": true,         # 時刻で景色の明るさを変える
 }
 const LABELS := {
 	"always_on_top": "いつも手前に表示する",
 	"show_title": "起動したらTOP画面から始める",
 	"open_diary": "留守から戻ったら留守番日誌を開く",
 	"sound": "効果音を鳴らす",
+	"day_night": "昼と夜で景色の明るさを変える",
 }
 
 
