@@ -27,7 +27,9 @@ const CHIBI := "res://art/chibi_wc/"
 const CHIBI_H := 54.0         # 景色の中での背の高さ（拡大後のpx）
 const CHIBI_HOP := 2.5        # 歩くときに跳ねる高さ（拡大後のpx）
 # 水彩の客（横向きの絵だけ：art/chibi_wc/guest_<種類>_left.png / _right.png）。種類 → 背の高さの倍率
-const GUEST_WC := {"father": 1.0, "tourist": 1.0, "toji": 1.0, "woman": 1.0, "child": 0.8}
+## 水彩の客の種類と大きさ。dad〜traveler は横向きだけの別の5人（正面・湯につかった絵はない。止まっても横向きのまま）
+const GUEST_WC := {"father": 1.0, "tourist": 1.0, "toji": 1.0, "woman": 1.0, "child": 0.8,
+	"dad": 1.0, "mom": 1.0, "girl": 0.8, "granny": 0.95, "traveler": 0.9}
 const SOAK_PART := 0.55       # 水彩の二頭身が湯につかるとき、上から見せる割合（頭と肩）
 const BATH_SEATS := [0.0, 0.5, 1.0]   # 湯船の席の横位置（_water_x の 0〜1）。客どうしが近すぎないように3席
 const BATH_H := 0.62          # 湯につかった絵（guest_<種類>_bath.png、肩から上）の高さ。歩く背の高さに対する割合
@@ -356,9 +358,11 @@ func _sync_skins() -> void:
 
 
 ## 景色を歩く客の絵：宿の浴衣（お土産屋で選ぶ）で、髪の色ちがい。たまにおじいさん
-func _guest_tex() -> String:
+func _guest_tex(soak := false) -> String:
 	var kinds: Array = []
 	for k in GUEST_WC:
+		if soak and not ResourceLoader.exists(CHIBI + "guest_%s_bath.png" % k):   # 湯につかる客は、湯につかった絵のある人から
+			continue
 		if ResourceLoader.exists(CHIBI + "guest_%s_left.png" % k):
 			kinds.append(k)
 	if not kinds.is_empty():   # 水彩の客がいれば、景色はそちらで
@@ -586,7 +590,7 @@ func _on_guest_visit(visit: Dictionary) -> void:
 	if _guests.size() >= _max_guests():
 		return
 	var shop: bool = visit["uses"].has("shop")
-	var tex := _guest_tex()
+	var tex := _guest_tex(true)
 	_spawn_guest(tex, 0.0, true, shop)
 	for i in range(1, int(visit.get("party", 1))):   # 連れ（いっしょに歩くだけ）
 		_spawn_guest("", 0.5 * i)
@@ -613,7 +617,7 @@ func _on_facility_paid(facility: String, amount: float) -> void:
 ## 入口から出てくる客。湯につかる客（soak）と、ぶらぶら歩いて景色を眺める客がいる。shop ならお土産屋に寄って帰る
 func _spawn_guest(tex := "", delay := 0.0, soak := false, shop := false) -> void:
 	if tex == "":
-		tex = _guest_tex()
+		tex = _guest_tex(soak)
 	var sp := _wc_guest(tex.substr(3)) if tex.begins_with("wc:") else _sprite(tex, GUEST_FRAMES)
 	sp.visible = delay <= 0.0
 	var door := _inn.position.x + _size(_inn).x * (NOREN_AT.x if _is_wc(_inn) else 0.5) - 15
