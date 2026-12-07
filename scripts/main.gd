@@ -922,7 +922,18 @@ func _refresh_profile() -> void:
 	if candidate:
 		_profile_hint.text = "能力は名前ごとに得意なものがあり、レベルが上がると伸びます。役割は雇う前に選べます"
 	else:
-		_profile_hint.text = "役割を変えると技は覚え直し（使ったポイントは戻ります）。働き ×%.2f" % traits.aptitude_multiplier(m)
+		_profile_hint.text = _bond_text(m) + "役割を変えると技は覚え直し（使ったポイントは戻ります）。働き ×%.2f" % traits.aptitude_multiplier(m)
+
+
+## 縁の一言（「♥ ○○と夫婦　」「縁：○○ 60　」）。なければ空
+func _bond_text(m: Dictionary) -> String:
+	var sp := GameState.spouse_of(m)
+	if not sp.is_empty():
+		return "♥ %sと夫婦　" % sp["name"]
+	var best := GameState.best_bond(m)
+	if best.is_empty() or float(best["bond"]) < 30.0:
+		return ""
+	return "縁：%s %d　" % [best["member"]["name"], int(best["bond"])]
 
 
 ## 雇用所：候補が並び、押すと能力の画面。ランクを上げると良い人が来る
@@ -1699,7 +1710,7 @@ func _refresh_era() -> void:
 			row["label"].text = "%s%s　%s / %s" % ["✓ " if p["done"] else "", p["label"], have, need]
 			row["label"].modulate = Color(0.75, 1, 0.7) if p["done"] else Color.WHITE
 		_era_legend_pick = _era_legend_pick.filter(func(i): return i < GameState.staff.size())
-		var key := "%s|%s" % [_era_legend_pick, GameState.staff.map(func(m): return m["name"])]
+		var key := "%s|%s|%s" % [_era_legend_pick, GameState.staff.map(func(m): return m["name"]), GameState.spouses]
 		if key != _era_legend_shown:
 			_era_legend_shown = key
 			for c in _era_legend_row.get_children():
@@ -1709,7 +1720,9 @@ func _refresh_era() -> void:
 				var b := Button.new()
 				b.add_theme_font_size_override("font_size", 12)
 				var on := _era_legend_pick.has(i)
-				b.text = "%s%s（%s）" % ["◆" if on else "", m["name"], m["role"]]
+				var sp := GameState.spouse_of(m)
+				b.text = "%s%s（%s）%s" % ["◆" if on else "", m["name"], m["role"], "♥" if not sp.is_empty() else ""]
+				b.tooltip_text = "%sと夫婦：次の代に2人の子が来る" % sp["name"] if not sp.is_empty() else "次の代に弟子が来る"
 				if on:
 					b.add_theme_color_override("font_color", Color(0.62, 0.38, 0.05))
 				b.pressed.connect(func(): _toggle_legend(i))
@@ -1726,7 +1739,7 @@ func _refresh_era() -> void:
 		_era_succeed.disabled = not met
 		_era_succeed.text = "代を譲る → %s（家訓を選ぶ）" % next_name
 		var legends: Array = GameState.legends.map(func(l): return l["name"])
-		_era_note.text = "伝説：%s" % ("、".join(legends) if not legends.is_empty() else "まだいない")
+		_era_note.text = "伝説：%s　（伝説は弟子を残す。♥夫婦なら2人の子）" % ("、".join(legends) if not legends.is_empty() else "まだいない")
 	elif _era_page_rule.visible:
 		var choices := GameState.rule_choices()
 		var key := str(choices) + str(GameState.house_rules.size())

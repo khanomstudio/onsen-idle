@@ -6,6 +6,7 @@ signal changed
 signal staff_leveled(member: Dictionary)
 signal spring_found(spring: Dictionary)
 signal blend_made(def: Dictionary, first: bool)   # 湯を混ぜた（first は図鑑にはじめて載ったとき）
+signal married(a: Dictionary, b: Dictionary)
 signal festival_started(def: Dictionary)          # 湯の勢いが戻って復活祭が始まった
 signal reputation_up(total: int)
 signal item_found(item: Dictionary)
@@ -84,7 +85,10 @@ var generation: int = 1             # いまが何代目か（時代は Eras.era
 var house_rules: Array = []         # 代々の家訓 [{id, generation, era}]（代を譲るときに1つずつ増える）
 var feats: Dictionary = {}          # この代の功績（家訓の候補を決める）: 名前 → 数
 var _rule_choices: Array = []       # いま出ている家訓の候補（代を譲るまで同じものを出す）
-var legends: Array = []             # 伝説の従業員 [{name, role, stats, talents, generation}]
+var legends: Array = []             # 伝説の従業員 [{name, role, stats, talents, generation, spouse?}]
+var bonds: Dictionary = {}          # 従業員どうしの縁（その代だけ）："名前|名前" → 0〜BOND_MAX
+var spouses: Dictionary = {}        # 夫婦（その代だけ）：名前 → 相手の名前
+var _bond_tick := 0.0
 var guestbook: Dictionary = {}      # 宿帳（代を越えて残る）：名物客の id → もてなした回数
 var keepsakes: Array = []           # 宿の蔵（代を越えて残る）：忘れ物 [{id, name, from, era, generation, found}]
 var inn_name: String = ""            # 宿の名前（開業のときに決める。代を越えて残る）
@@ -154,6 +158,7 @@ func _process(delta: float) -> void:
 		_work_time(member, delta)
 	_drill(delta)
 	_tick_vigor(delta)
+	_tick_bonds(delta)
 	_tick_ingredients(delta)
 	_tick_expeditions()
 	_auto_tick += delta
@@ -1262,10 +1267,14 @@ func succeed(rule_id: String, legend_indices: Array = []) -> bool:
 	var names := []
 	for i in chosen:
 		var m: Dictionary = staff[i]
-		legends.append({
+		var legend := {
 			"name": m["name"], "role": m["role"], "stats": m["stats"].duplicate(),
 			"talents": m.get("talents", []).duplicate(), "generation": generation,
-		})
+		}
+		var sp := spouse_of(m)
+		if not sp.is_empty():   # 夫婦なら、子に相手の能力と特技も受け継がせる
+			legend["spouse"] = {"name": sp["name"], "stats": sp["stats"].duplicate(), "talents": sp.get("talents", []).duplicate()}
+		legends.append(legend)
 		names.append(m["name"])
 	var rule := {"id": rule_id, "generation": generation, "era": era()["name"]}
 	house_rules.append(rule)
@@ -1310,6 +1319,8 @@ func _reset_generation() -> void:
 	feats = {}
 	_rule_choices = []
 	gen_famous = []
+	bonds = {}
+	spouses = {}
 	_payments = []
 	Events.tame = {}
 	_refill_candidates()
@@ -1318,31 +1329,149 @@ func _reset_generation() -> void:
 		candidates[0] = _make_descendant(legends[legends.size() - 1])
 
 
-## 伝説の従業員の子や孫を作る。能力の一部と特技を1つ受け継ぐ
+## 伝説の従業員の跡継ぎを作る。夫婦だった伝説は子（両親の能力の平均に寄り、特技を1つずつ受け継ぐ）、
+## そうでなければ弟子（師匠の能力に寄り、特技を1つと、師匠の役割の職歴「一人前」を受け継ぐ）。
+## 代が離れると 孫・子孫／孫弟子・一門 になる
 func _make_descendant(legend: Dictionary) -> Dictionary:
 	var m := _make_candidate()
-	if m["name"] == legend.get("name", ""):
-		var used := {legend["name"]: true}
-		for c in candidates:
-			used[c["name"]] = true
+	var sp: Dictionary = legend.get("spouse", {})
+	var used := {}
+	for c in candidates:
+		used[c["name"]] = true
+	if m["name"] == legend.get("name", "") or m["name"] == sp.get("name", ""):
+		used[legend.get("name", "")] = true
+		used[sp.get("name", "")] = true
 		m["name"] = _pick_name(used)
 	var steps := maxi(1, generation - int(legend.get("generation", generation - 1)))
-	var kin := "子" if steps <= 1 else ("孫" if steps == 2 else "子孫")
 	var plus := int(kakun_sum("legend_bonus"))
 	for st in StaffTraits.STATS:
 		var mine := float(m["stats"].get(st, StaffTraits.DEFAULT_STAT))
 		var theirs := float(legend.get("stats", {}).get(st, mine))
+		if not sp.is_empty():
+			theirs = (theirs + float(sp.get("stats", {}).get(st, mine))) / 2.0
 		m["stats"][st] = clampi(int(lerpf(mine, theirs, LEGEND_INHERIT)) + plus, StaffTraits.STAT_MIN, StaffTraits.STAT_MAX)
-	var tals: Array = legend.get("talents", [])
-	if not tals.is_empty():
-		var t: String = tals[_rng.randi_range(0, tals.size() - 1)]
-		if not m["talents"].has(t):
-			m["talents"] = [t] + m["talents"].slice(0, 1)
-	m["lineage"] = "%sの%s" % [legend.get("name", "?"), kin]
+	var inherit := []
+	for parent in [legend, sp]:
+		var tals: Array = parent.get("talents", [])
+		if not tals.is_empty():
+			var t: String = tals[_rng.randi_range(0, tals.size() - 1)]
+			if not inherit.has(t):
+				inherit.append(t)
+	for t in m["talents"]:
+		if inherit.size() >= 2:
+			break
+		if not inherit.has(t):
+			inherit.append(t)
+	if not inherit.is_empty():
+		m["talents"] = inherit
+	var parent_role: String = legend.get("role", "")
+	if sp.is_empty():
+		var kin := "弟子" if steps <= 1 else ("孫弟子" if steps == 2 else "一門")
+		m["lineage"] = "%sの%s" % [legend.get("name", "?"), kin]
+		m["heir"] = "apprentice"
+		if not Roles.get_def(parent_role).is_empty():   # 師匠の役割を一人前まで仕込まれている
+			m["career"][parent_role] = maxf(float(m["career"].get(parent_role, 0.0)), APPRENTICE_CAREER)
+	else:
+		var kin := "子" if steps <= 1 else ("孫" if steps == 2 else "子孫")
+		m["lineage"] = "%sと%sの%s" % [legend.get("name", "?"), sp.get("name", "?"), kin]
+		m["heir"] = "child"
 	if m.get("rare_role", "") == "":
-		var parent_role: String = legend.get("role", "")
 		m["role"] = parent_role if unlocked_roles().has(parent_role) else StaffTraits.best_role(m, unlocked_roles())
 	return m
+
+
+# ---------------------------------------------------------------- 縁（恋愛は控えめに：縁のゲージと一言の出来事）
+# 宿で一緒に働いていると、ときどき2人の縁が深まる。一番縁の深い2人ほど深まりやすい。
+# 縁が BOND_MAX になると夫婦になり、どちらかを伝説にすると、次の代に2人の子が来る。
+
+const BOND_MAX := 100.0
+const BOND_EVERY := 20.0           # 何秒ごとに縁が動くか
+const BOND_FOCUS := 0.4            # 一番縁の深い2人が選ばれる確率
+const APPRENTICE_CAREER := 1800.0  # 弟子が受け継ぐ職歴（一人前＝30分）
+const BOND_LINES := {
+	30: ["%sと%sが、休憩のたびに話しこんでいる", "%sが%sに湯上がりの牛乳をおごった", "%sと%sが、同じ歌を口ずさんでいた"],
+	60: ["%sが%sのために、まかないを多めに作っていた", "%sと%sが、閉店後に並んで星を見ていた", "%sが%sの手ぬぐいを、こっそり繕っていた"],
+}
+
+
+static func bond_key(a: String, b: String) -> String:
+	return a + "|" + b if a < b else b + "|" + a
+
+
+func bond_between(a: Dictionary, b: Dictionary) -> float:
+	return float(bonds.get(bond_key(a["name"], b["name"]), 0.0))
+
+
+## 夫婦の相手（いなければ空）
+func spouse_of(m: Dictionary) -> Dictionary:
+	var name_: String = spouses.get(m["name"], "")
+	for other in staff:
+		if other["name"] == name_:
+			return other
+	return {}
+
+
+## いちばん縁の深い相手 {member, bond}（いなければ空）
+func best_bond(m: Dictionary) -> Dictionary:
+	var out := {}
+	for other in staff:
+		if is_same(other, m):
+			continue
+		var b := bond_between(m, other)
+		if b > 0.0 and (out.is_empty() or b > float(out["bond"])):
+			out = {"member": other, "bond": b}
+	return out
+
+
+func _tick_bonds(delta: float) -> void:
+	_bond_tick += delta
+	if _bond_tick < BOND_EVERY:
+		return
+	_bond_tick = 0.0
+	var free := staff.filter(func(m): return not spouses.has(m["name"]) and not is_away(m))
+	if free.size() < 2:
+		return
+	var a: Dictionary
+	var b: Dictionary
+	var top := _top_free_pair(free)
+	if not top.is_empty() and _rng.randf() < BOND_FOCUS:
+		a = top[0]
+		b = top[1]
+	else:
+		var i := _rng.randi_range(0, free.size() - 1)
+		var j := _rng.randi_range(0, free.size() - 2)
+		if j >= i:
+			j += 1
+		a = free[i]
+		b = free[j]
+	var key := bond_key(a["name"], b["name"])
+	var before := float(bonds.get(key, 0.0))
+	# 愛想の高い2人ほど縁が深まりやすい
+	var gain := _rng.randf_range(2.0, 5.0) * (0.75 + (StaffTraits.stat(a, "愛想") + StaffTraits.stat(b, "愛想")) / 200.0)
+	var after := minf(BOND_MAX, before + gain)
+	bonds[key] = after
+	for at in BOND_LINES:
+		if before < float(at) and after >= float(at):
+			var lines: Array = BOND_LINES[at]
+			jot(lines[_rng.randi_range(0, lines.size() - 1)] % [a["name"], b["name"]])
+	if after >= BOND_MAX:
+		spouses[a["name"]] = b["name"]
+		spouses[b["name"]] = a["name"]
+		jot("%sと%sが夫婦になった！ 伝説にすると次の代に2人の子が来る" % [a["name"], b["name"]], true)
+		married.emit(a, b)
+
+
+## まだ夫婦でない2人のうち、いちばん縁の深い組 [a, b]（縁がなければ空）
+func _top_free_pair(free: Array) -> Array:
+	var best := []
+	var best_v := 0.0
+	for i in free.size():
+		for j in range(i + 1, free.size()):
+			var v := bond_between(free[i], free[j])
+			if v > best_v:
+				best_v = v
+				best = [free[i], free[j]]
+	return best
 
 
 func _load_generations(data: Dictionary) -> void:
@@ -1364,6 +1493,16 @@ func _load_generations(data: Dictionary) -> void:
 	for l in data.get("legends", []):
 		if typeof(l) == TYPE_DICTIONARY and l.has("name"):
 			legends.append(l)
+	bonds = {}
+	var bd = data.get("bonds", {})
+	if typeof(bd) == TYPE_DICTIONARY:
+		for k in bd:
+			bonds[str(k)] = clampf(float(bd[k]), 0.0, BOND_MAX)
+	spouses = {}
+	var sd = data.get("spouses", {})
+	if typeof(sd) == TYPE_DICTIONARY:
+		for k in sd:
+			spouses[str(k)] = str(sd[k])
 	inn_name = str(data.get("inn_name", ""))
 	opening = str(data.get("opening", ""))
 	if not opening in ["", "name", "spring", "staff"]:
@@ -2135,6 +2274,8 @@ func save_game() -> void:
 		"feats": feats,
 		"rule_choices": _rule_choices,
 		"legends": legends,
+		"bonds": bonds,
+		"spouses": spouses,
 		"guestbook": guestbook,
 		"skins": skins,
 		"inn_name": inn_name,
@@ -2316,6 +2457,8 @@ func _load_member(m: Dictionary) -> Dictionary:
 	out["rare_role"] = str(m.get("rare_role", ""))
 	if m.has("lineage"):
 		out["lineage"] = str(m["lineage"])
+	if m.has("heir"):
+		out["heir"] = str(m["heir"])
 	if not Roles.is_rare(out["rare_role"]):
 		out["rare_role"] = ""
 	if Roles.get_def(out["role"]).is_empty():
