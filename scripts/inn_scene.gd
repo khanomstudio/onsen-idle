@@ -188,7 +188,7 @@ func _sync_equipment() -> void:
 			equip.name = "Equip"
 			equip.centered = false
 			sp.add_child(equip)
-		equip.texture = load(ART + "equip_" + item + ".png") if item != "" else null
+		equip.texture = load(ART + "equip_" + item.get_slice("|", 0) + ".png") if item != "" else null
 		equip.hframes = PERSON_FRAMES
 		equip.flip_h = sp.flip_h
 		_pose(sp, sp.frame)
