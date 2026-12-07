@@ -28,6 +28,10 @@ var _skill_panel: Panel
 var _skill_header: Label
 var _skill_hover := ""             # マウスを乗せているスキルの説明
 var _skill_buttons: Dictionary = {}   # スキルid → Button
+var _equip_panel: Panel
+var _equip_header: Label
+var _equip_list: VBoxContainer
+var _equip_target := -1                # 装備させる従業員の番号
 var _event_panel: Panel
 var _event_label: Label
 var _welcome_button: Button
@@ -42,6 +46,7 @@ func _ready() -> void:
 	get_window().size_changed.connect(_update_click_area)
 	GameState.changed.connect(_refresh)
 	GameState.staff_leveled.connect(_on_staff_leveled)
+	GameState.item_found.connect(func(it): _show_notice("%sを手に入れた！（%s）従業員の「装備」から付けられます" % [it["name"], it["desc"]]))
 	GameState.reputation_up.connect(func(_n): _show_notice("評判が上がった！ スキルポイント +1（「スキル」から使えます）"))
 	GameState.spring_found.connect(func(sp): _show_notice("%sを掘り当てました！ 収入が×%.2fになります" % [sp["name"], sp["mult"]]))
 	Events.started.connect(func(_ev): _refresh(); _update_click_area())
@@ -151,6 +156,7 @@ func _build_ui() -> void:
 
 	_build_event_bar()
 	_build_skill_panel()
+	_build_equip_panel()
 
 	_notice_label = Label.new()
 	_notice_label.size = Vector2(INN_SIZE.x, 24)
@@ -215,8 +221,94 @@ func _build_skill_panel() -> void:
 			_skill_buttons[id] = b
 
 
+## 装備の画面（宿パネルの上に重ねて出す）
+func _build_equip_panel() -> void:
+	_equip_panel = Panel.new()
+	_equip_panel.size = INN_SIZE
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(0.2, 0.2, 0.17, 0.97)
+	style.set_corner_radius_all(10)
+	_equip_panel.add_theme_stylebox_override("panel", style)
+	_equip_panel.visible = false
+	add_child(_equip_panel)
+
+	var box := VBoxContainer.new()
+	box.position = Vector2(12, 8)
+	box.size = INN_SIZE - Vector2(24, 16)
+	_equip_panel.add_child(box)
+
+	var header := HBoxContainer.new()
+	box.add_child(header)
+	_equip_header = Label.new()
+	_equip_header.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	header.add_child(_equip_header)
+	var back := Button.new()
+	back.text = "戻る"
+	back.pressed.connect(func(): _open_equip(-1))
+	header.add_child(back)
+
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	box.add_child(scroll)
+	_equip_list = VBoxContainer.new()
+	_equip_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(_equip_list)
+
+
+## index 番目の従業員の装備画面を開く（-1 で閉じる）
+func _open_equip(index: int) -> void:
+	_equip_target = index
+	_equip_panel.visible = index >= 0
+	_skill_panel.visible = false
+	_inn.visible = index < 0
+	_rebuild_equip_list()
+	_refresh()
+
+
+func _rebuild_equip_list() -> void:
+	for c in _equip_list.get_children():
+		c.queue_free()
+	if _equip_target < 0 or _equip_target >= GameState.staff.size():
+		return
+	var m: Dictionary = GameState.staff[_equip_target]
+	var current: String = m.get("item", "")
+	var now_name := "なし"
+	if current != "":
+		now_name = "%s（%s）" % [GameState.Items.get_def(current)["name"], GameState.Items.get_def(current)["desc"]]
+	_equip_header.text = "%s（%s）の装備：%s" % [m["name"], m["role"], now_name]
+	if current != "":
+		_add_equip_button("外す", "")
+	if GameState.items.is_empty():
+		var empty := Label.new()
+		empty.text = "持ち物はありません。おもてなし・動物の追い払い・源泉の掘り当てで手に入ります。"
+		empty.add_theme_font_size_override("font_size", 13)
+		empty.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_equip_list.add_child(empty)
+		return
+	for d in GameState.Items.LIST:
+		var n := int(GameState.items.get(d["id"], 0))
+		if n > 0:
+			_add_equip_button("%s ×%d　%s" % [d["name"], n, d["desc"]], d["id"])
+
+
+func _add_equip_button(text: String, id: String) -> void:
+	var b := Button.new()
+	b.text = text
+	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	b.add_theme_font_size_override("font_size", 13)
+	b.pressed.connect(_on_equip_pressed.bind(id))
+	_equip_list.add_child(b)
+
+
+func _on_equip_pressed(id: String) -> void:
+	GameState.equip(_equip_target, id)
+	_rebuild_equip_list()
+
+
 func _set_skills_open(open: bool) -> void:
 	_skill_panel.visible = open
+	_equip_panel.visible = false
 	_inn.visible = not open
 	_refresh()
 
@@ -225,6 +317,7 @@ func _refresh_skills() -> void:
 	var free_pts := GameState.reputation_free()
 	_skill_button.text = "スキル（%d）" % free_pts if free_pts > 0 else "スキル"
 	_skill_panel.position = _inn.position
+	_equip_panel.position = _inn.position
 	if not _skill_panel.visible:
 		return
 	var next_at := GameState.Skills.next_reputation_at(GameState.total_earned)
@@ -426,7 +519,15 @@ func _refresh_staff() -> void:
 		row.add_child(face)
 		var text := Label.new()
 		text.add_theme_font_size_override("font_size", 13)
+		text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		text.clip_text = true
+		text.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		row.add_child(text)
+		var gear := Button.new()
+		gear.add_theme_font_size_override("font_size", 11)
+		var index := _staff_list.get_child_count()
+		gear.pressed.connect(func(): _open_equip(index))
+		row.add_child(gear)
 		_staff_list.add_child(row)
 	while _staff_list.get_child_count() > staff.size():
 		var last := _staff_list.get_child(_staff_list.get_child_count() - 1)
@@ -436,6 +537,10 @@ func _refresh_staff() -> void:
 	for i in staff.size():
 		var m: Dictionary = staff[i]
 		var progress := int(100.0 * m["xp"] / GameState.xp_to_next(m["level"]))
+		var gear: Button = _staff_list.get_child(i).get_child(2)
+		var it: String = m.get("item", "")
+		gear.text = GameState.Items.get_def(it)["name"] if it != "" else "装備"
+		gear.tooltip_text = GameState.Items.get_def(it)["desc"] if it != "" else "アイテムを装備する"
 		var row: Label = _staff_list.get_child(i).get_child(1)
 		row.text = "%s　%s・%s　Lv%d（%d%%）" % [m["name"], m["role"], m["trait"], m["level"], progress]
 

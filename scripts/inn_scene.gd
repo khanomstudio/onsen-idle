@@ -102,6 +102,7 @@ func outline_points() -> PackedVector2Array:
 func _sync() -> void:
 	_sync_tubs()
 	_sync_staff()
+	_sync_equipment()
 	_drill.visible = GameState.drilling or not GameState.springs.is_empty()
 
 
@@ -130,6 +131,24 @@ func _sync_staff() -> void:
 		add_child(sp)
 		_staff_sprites.append(sp)
 		_wander(sp)
+
+
+## 装備が変わった従業員の絵を付け替える
+func _sync_equipment() -> void:
+	for i in _staff_sprites.size():
+		var sp := _staff_sprites[i]
+		var item: String = GameState.staff[i].get("item", "")
+		if sp.get_meta("item", "") == item:
+			continue
+		sp.set_meta("item", item)
+		var equip: Sprite2D = sp.get_node_or_null("Equip")
+		if equip == null:
+			equip = Sprite2D.new()
+			equip.name = "Equip"
+			equip.centered = false
+			sp.add_child(equip)
+		equip.texture = load(ART + "equip_" + item + ".png") if item != "" else null
+		equip.flip_h = sp.flip_h
 
 
 func _sync_event() -> void:
