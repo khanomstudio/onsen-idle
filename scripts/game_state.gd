@@ -30,6 +30,7 @@ const Quests := preload("res://scripts/quests.gd")
 const Famous := preload("res://scripts/famous.gd")
 const Skins := preload("res://scripts/skins.gd")
 const Blends := preload("res://scripts/blends.gd")
+const Policies := preload("res://scripts/policies.gd")
 
 const SAVE_PATH := "user://save.json"
 const OFFLINE_CAP_SEC := 8 * 3600   # 留守中に進むのは最大8時間ぶん
@@ -86,6 +87,10 @@ var house_rules: Array = []         # 代々の家訓 [{id, generation, era}]（
 var feats: Dictionary = {}          # この代の功績（家訓の候補を決める）: 名前 → 数
 var _rule_choices: Array = []       # いま出ている家訓の候補（代を譲るまで同じものを出す）
 var legends: Array = []             # 伝説の従業員 [{name, role, stats, talents, generation, spouse?}]
+var policy: String = ""             # 宿の方針（その代だけ。Policies.POLICIES の id）
+var policy_changes: int = 0         # この代で方針を選んだ回数（2回目から有料）
+var dish: String = ""               # 名物料理（その代だけ）
+var dish_choices: Array = []        # 名物料理の候補（台所をはじめて広げたときに3つ出る）
 var bonds: Dictionary = {}          # 従業員どうしの縁（その代だけ）："名前|名前" → 0〜BOND_MAX
 var spouses: Dictionary = {}        # 夫婦（その代だけ）：名前 → 相手の名前
 var _bond_tick := 0.0
@@ -270,6 +275,7 @@ func _new_visit(spend: float) -> void:
 		uses.erase("bath")   # 休ませている湯には入れない（その分の入浴料は入らない）
 	for f in uses:
 		var amount := spend * float(FACILITIES[f]["weight"]) / total_w
+		amount *= 1.0 + inn_effect("pay_" + f)
 		if f == "bath":
 			amount *= vigor
 			_use_vigor()
@@ -587,7 +593,7 @@ func _gain_xp(member: Dictionary, seconds: float) -> int:
 		if not is_same(other, member):
 			team += member_bonus(other, "team_xp")
 	team += kakun_sum("team_xp")
-	member["xp"] += seconds * TRAITS.get(member["trait"], 1.0) * StaffTraits.xp_multiplier(member) * (1.0 + Items.effect(member.get("item", ""), "xp") + member_bonus(member, "xp") + team + blend_effect("xp")) * festival_multiplier("kagura", 2.0)
+	member["xp"] += seconds * TRAITS.get(member["trait"], 1.0) * StaffTraits.xp_multiplier(member) * (1.0 + Items.effect(member.get("item", ""), "xp") + member_bonus(member, "xp") + team + blend_effect("xp") + inn_effect("xp")) * festival_multiplier("kagura", 2.0)
 	var ups := 0
 	while member["xp"] >= xp_to_next(member["level"]):
 		member["xp"] -= xp_to_next(member["level"])
@@ -655,7 +661,7 @@ func next_spring() -> Dictionary:
 
 
 func drill_speed() -> float:
-	return DRILL_SPEED * (1.0 + 0.1 * staff.size()) * (1.0 + bonus("drill_speed") + blend_effect("drill_speed"))
+	return DRILL_SPEED * (1.0 + 0.1 * staff.size()) * (1.0 + bonus("drill_speed") + blend_effect("drill_speed") + inn_effect("drill_speed"))
 
 
 ## 採掘の値段（家訓「源泉の地図」で安くなる）
@@ -869,7 +875,7 @@ func param_onsen() -> int:
 
 
 func param_food() -> int:
-	return 10 + kitchen_level * 12 + int(role_sum("rating_food")) + _role_rating("food") + ingredient_rating() + int(kakun_sum("rating_food"))
+	return 10 + kitchen_level * 12 + int(role_sum("rating_food")) + _role_rating("food") + ingredient_rating() + int(kakun_sum("rating_food")) + int(inn_effect("rating_food"))
 
 
 # ---------------------------------------------------------------- 食材
@@ -946,6 +952,8 @@ func upgrade_kitchen() -> bool:
 		return false
 	coins -= cost
 	kitchen_level += 1
+	if kitchen_level == 1 and dish == "" and dish_choices.is_empty():
+		_make_dish_choices()
 	save_game()
 	changed.emit()
 	return true
@@ -1138,7 +1146,7 @@ func best_nerve() -> int:
 
 ## 胆力で、動物を追い払ったご褒美が上がる（胆力 60 で +30%）
 func nerve_multiplier() -> float:
-	return 1.0 + best_nerve() / 200.0
+	return (1.0 + best_nerve() / 200.0) * (1.0 + inn_effect("nerve"))
 
 
 ## 「怪力」の人がいれば1人でクマを追い払える
@@ -1321,6 +1329,10 @@ func _reset_generation() -> void:
 	gen_famous = []
 	bonds = {}
 	spouses = {}
+	policy = ""
+	policy_changes = 0
+	dish = ""
+	dish_choices = []
 	_payments = []
 	Events.tame = {}
 	_refill_candidates()
@@ -1378,6 +1390,58 @@ func _make_descendant(legend: Dictionary) -> Dictionary:
 	if m.get("rare_role", "") == "":
 		m["role"] = parent_role if unlocked_roles().has(parent_role) else StaffTraits.best_role(m, unlocked_roles())
 	return m
+
+
+# ---------------------------------------------------------------- 宿の方針と名物料理（決まりは policies.gd）
+
+## 方針と名物料理の効果の合計
+func inn_effect(kind: String) -> float:
+	var v := 0.0
+	for def in [Policies.policy_def(policy), Policies.dish_def(dish)]:
+		if def.get("effect", "") == kind:
+			v += float(def["value"])
+	return v
+
+
+func policy_unlocked() -> bool:
+	return stars() >= Policies.UNLOCK_STARS
+
+
+## 方針を選ぶ値段（1回目は無料）
+func policy_cost() -> int:
+	return 0 if policy_changes == 0 else int(rate() * Policies.CHANGE_SEC)
+
+
+func set_policy(id: String) -> bool:
+	var def := Policies.policy_def(id)
+	if def.is_empty() or id == policy or not policy_unlocked() or coins < policy_cost():
+		return false
+	coins -= policy_cost()
+	policy = id
+	policy_changes += 1
+	jot("宿の方針を「%s」にした" % def["name"])
+	save_game()
+	changed.emit()
+	return true
+
+
+func _make_dish_choices() -> void:
+	var ids: Array = Policies.DISHES.map(func(d): return d["id"])
+	ids.shuffle()
+	dish_choices = ids.slice(0, 3)
+
+
+## 名物料理を候補から選ぶ（i は dish_choices の番号）
+func choose_dish(i: int) -> bool:
+	if i < 0 or i >= dish_choices.size():
+		return false
+	dish = dish_choices[i]
+	dish_choices = []
+	var def := Policies.dish_def(dish)
+	jot("名物料理を「%s」に決めた。%s" % [def["name"], def["line"]], true)
+	save_game()
+	changed.emit()
+	return true
 
 
 # ---------------------------------------------------------------- 縁（恋愛は控えめに：縁のゲージと一言の出来事）
@@ -1498,6 +1562,17 @@ func _load_generations(data: Dictionary) -> void:
 	if typeof(bd) == TYPE_DICTIONARY:
 		for k in bd:
 			bonds[str(k)] = clampf(float(bd[k]), 0.0, BOND_MAX)
+	policy = str(data.get("policy", ""))
+	if Policies.policy_def(policy).is_empty():
+		policy = ""
+	policy_changes = int(data.get("policy_changes", 0))
+	dish = str(data.get("dish", ""))
+	if Policies.dish_def(dish).is_empty():
+		dish = ""
+	dish_choices = []
+	for id in data.get("dish_choices", []):
+		if not Policies.dish_def(str(id)).is_empty():
+			dish_choices.append(str(id))
 	spouses = {}
 	var sd = data.get("spouses", {})
 	if typeof(sd) == TYPE_DICTIONARY:
@@ -1683,6 +1758,8 @@ func rumor() -> String:
 		"dig": 15.0 * float(springs.size()) + 10.0 * float(feats.get("digs", 0.0)),
 		"guard": 1.5 * float(feats.get("chased", 0.0)) + 10.0 * float(feats.get("hunts", 0.0)),
 	}
+	if score.has(policy):
+		score[policy] *= Policies.RUMOR_BOOST   # 方針の噂は広まりやすい
 	var best := ""
 	var best_v := -1.0
 	for k in score:
@@ -1716,6 +1793,10 @@ func next_step() -> Dictionary:
 	if not drilling and not target.is_empty() and coins >= spring_cost(target):
 		return {"text": "次の源泉を掘りましょう", "sub": "%sまで%dm・収入×%.2f" % [target["name"], int(target["depth"]), target["mult"]],
 			"action": "drill", "button": "掘る %d円" % spring_cost(target)}
+	if policy == "" and policy_unlocked():
+		return {"text": "宿の方針を決めましょう", "sub": "★%dになりました。方針の噂が広まりやすくなります" % Policies.UNLOCK_STARS, "action": "policy", "button": "方針を選ぶ"}
+	if not dish_choices.is_empty():
+		return {"text": "名物料理を決めましょう", "sub": "台所が広がりました。看板メニューを1つ選べます", "action": "policy", "button": "名物を選ぶ"}
 	if springs.size() >= 2 and blend == "" and coins >= blend_cost(springs.slice(0, 2)):
 		return {"text": "湯を混ぜてみましょう", "sub": "源泉を2つか3つ混ぜると、名前のついた湯ができるかも", "action": "spring", "button": "湯の帳面へ"}
 	if expeditions.is_empty() and staff.size() >= 2:
@@ -2018,6 +2099,8 @@ func _run_auto() -> void:
 			upgrade_inn()
 		elif coins >= kitchen_upgrade_cost():
 			upgrade_kitchen()
+	if auto_on("upgrade") and not dish_choices.is_empty():
+		choose_dish(0)
 	if auto_on("office") and can_upgrade_office():
 		upgrade_office()
 	if auto_on("skills"):
@@ -2275,6 +2358,10 @@ func save_game() -> void:
 		"rule_choices": _rule_choices,
 		"legends": legends,
 		"bonds": bonds,
+		"policy": policy,
+		"policy_changes": policy_changes,
+		"dish": dish,
+		"dish_choices": dish_choices,
 		"spouses": spouses,
 		"guestbook": guestbook,
 		"skins": skins,
