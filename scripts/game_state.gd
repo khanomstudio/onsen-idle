@@ -78,7 +78,10 @@ var kakun: Array = []               # 覚えた家訓の id
 var legends: Array = []             # 伝説の従業員 [{name, role, stats, talents, generation}]
 var expeditions: Array = []        # 遠征中 [{quest, party: [名前], ends_at: unix秒, sec: かかる秒数, repeat}]
 var quest_log: Array = []           # 最近の遠征の結果（新しい順、最大 QUEST_LOG_MAX）
-var history: Array = []             # 代々の記録 [{generation, era, earned, stars, springs, legends}]
+var history: Array = []
+var auto_mode: bool = false         # オート（おまかせ）全体のオン／オフ
+var auto: Dictionary = {}           # オートで任せること → オンか（AUTO_KINDS）
+var _auto_tick := 0.0             # 代々の記録 [{generation, era, earned, stars, springs, legends}]
 
 # 起動時に計算した「留守中の出来事」
 var offline_earned: float = 0.0
@@ -110,6 +113,10 @@ func _process(delta: float) -> void:
 	_drill(delta)
 	_tick_ingredients(delta)
 	_tick_expeditions()
+	_auto_tick += delta
+	if _auto_tick >= 1.0:
+		_auto_tick = 0.0
+		_run_auto()
 	office_refresh_left -= delta
 	if office_refresh_left <= 0.0:
 		_refill_candidates()
@@ -1084,6 +1091,97 @@ func _load_generations(data: Dictionary) -> void:
 			history.append(h)
 
 
+# ---------------------------------------------------------------- オート（おまかせ）
+# オンにすると、従業員がイベントを片づけ、お金の使い道も決めてくれる。
+# 何を任せるかは1つずつ選べる。自分で押したほうが少し得（イベントの報酬は満額）。
+
+const AUTO_KINDS := {
+	"events": {"name": "客のおもてなし・動物の追い払い", "desc": "報酬は7割", "default": true},
+	"bath": {"name": "湯船を増やす", "desc": "", "default": true},
+	"hire": {"name": "雇用所で雇う", "desc": "空きがあれば一番向いている人", "default": true},
+	"drill": {"name": "温泉を掘る", "desc": "", "default": true},
+	"upgrade": {"name": "宿の改装・台所を広げる", "desc": "", "default": false},
+	"office": {"name": "雇用所のランクを上げる", "desc": "", "default": false},
+	"skills": {"name": "宿スキルを覚える", "desc": "安いものから", "default": false},
+	"quests": {"name": "空いている遠征に送り出す", "desc": "半分は宿に残す", "default": false},
+}
+const AUTO_BATH_SHARE := 0.25      # 湯船は手持ちの4分の1で買えるときだけ（ほかの大きな買い物のために貯める）
+
+
+func auto_on(kind: String) -> bool:
+	return auto_mode and bool(auto.get(kind, AUTO_KINDS.get(kind, {}).get("default", false)))
+
+
+func set_auto(kind: String, on: bool) -> void:
+	if kind == "":
+		auto_mode = on
+	else:
+		auto[kind] = on
+	save_game()
+	changed.emit()
+
+
+## 1秒ごとに、任されたことを1つずつ進める
+func _run_auto() -> void:
+	if not auto_mode:
+		return
+	if auto_on("hire") and staff.size() < max_staff() and not candidates.is_empty() and coins >= hire_cost():
+		var best := 0
+		var best_v := -1.0
+		for i in candidates.size():
+			var c: Dictionary = candidates[i]
+			var v := StaffTraits.aptitude(c, c["role"])
+			if v > best_v:
+				best_v = v
+				best = i
+		hire(best)
+	if auto_on("drill") and can_start_drill():
+		start_drill()
+	if auto_on("upgrade"):
+		if coins >= inn_upgrade_cost() and inn_upgrade_cost() <= kitchen_upgrade_cost():
+			upgrade_inn()
+		elif coins >= kitchen_upgrade_cost():
+			upgrade_kitchen()
+	if auto_on("office") and can_upgrade_office():
+		upgrade_office()
+	if auto_on("skills"):
+		var cheapest := ""
+		for d in Skills.TREE:
+			if can_learn(d["id"]) and (cheapest == "" or int(d["cost"]) < int(Skills.get_def(cheapest)["cost"])):
+				cheapest = d["id"]
+		if cheapest != "":
+			learn(cheapest)
+	if auto_on("quests"):
+		_auto_quests()
+	if auto_on("bath") and bath_cost() <= coins * AUTO_BATH_SHARE:
+		buy_bath()
+
+
+## 行ける遠征のうち、まだ誰も行っていない所に、成功しそうな顔ぶれ（最大3人）を送る。
+## 宿が空にならないように、出せるのは従業員の半分まで
+func _auto_quests() -> void:
+	var away := staff.filter(func(m): return is_away(m)).size()
+	var room := int(staff.size() / 2.0) - away
+	if room <= 0:
+		return
+	for d in Quests.LIST:
+		if not quest_unlocked(d) or not quest_running(d["id"]).is_empty():
+			continue
+		var free := []
+		for i in staff.size():
+			if not is_away(staff[i]):
+				free.append(i)
+		if free.is_empty():
+			return
+		var key := "dig" if d["type"] == "dig" else "attack"
+		free.sort_custom(func(a, b): return combat(staff[a])[key] > combat(staff[b])[key])
+		var pick := free.slice(0, mini(Quests.PARTY_MAX, room))
+		var est := quest_estimate(d["id"], pick.map(func(i): return staff[i]))
+		if float(est["chance"]) >= 0.6:
+			start_quest(d["id"], pick, true)
+			return
+
+
 # ---------------------------------------------------------------- 遠征（採掘・討伐）
 
 const QUEST_LOG_MAX := 6
@@ -1293,6 +1391,8 @@ func save_game() -> void:
 		"legends": legends,
 		"history": history,
 		"expeditions": expeditions,
+		"auto_mode": auto_mode,
+		"auto": auto,
 		"quest_log": quest_log,
 		"saved_at": Time.get_unix_time_from_system(),
 	}
@@ -1357,6 +1457,11 @@ func load_game() -> void:
 
 	_load_generations(data)
 	_load_expeditions(data)
+	auto_mode = bool(data.get("auto_mode", false))
+	auto = {}
+	var auto_data = data.get("auto", {})
+	for k in AUTO_KINDS:
+		auto[k] = bool(auto_data.get(k, AUTO_KINDS[k]["default"])) if typeof(auto_data) == TYPE_DICTIONARY else bool(AUTO_KINDS[k]["default"])
 
 	Events.tame = {}
 	var tame_data = data.get("tame", {})
