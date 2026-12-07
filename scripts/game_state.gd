@@ -12,17 +12,14 @@ const Skills := preload("res://scripts/skills.gd")
 const Items := preload("res://scripts/items.gd")
 const StaffSkills := preload("res://scripts/staff_skills.gd")
 const StaffTraits := preload("res://scripts/staff_traits.gd")
+const Roles := preload("res://scripts/roles.gd")
 
 const SAVE_PATH := "user://save.json"
 const OFFLINE_CAP_SEC := 8 * 3600   # 留守中に進むのは最大8時間ぶん
 const AUTOSAVE_SEC := 30.0
 
 # --- 従業員の定義 ---
-# 役割ごとの効果（1レベルあたり）
-#   受付：毎秒 +0.5 円
-#   湯番：湯船の収入 +10%
-#   料理人：収入全体 +5%
-const ROLES := ["受付", "湯番", "料理人"]
+# 役割（受付・湯番・料理人・仲居・農家…）は roles.gd にまとめてある
 const NAMES := ["ゆず", "こはく", "すず", "はな", "そら", "もも", "りん", "たろう", "げん", "うめ", "きく", "ぽん", "なぎ", "ちよ"]
 # 性格：経験値のたまりやすさ
 # 名前 → 絵のファイル名（art/placeholder/head_<名前>.png）
@@ -31,8 +28,10 @@ const NAME_ART := {
 	"もも": "momo", "りん": "rin", "たろう": "taro", "げん": "gen", "うめ": "ume",
 	"きく": "kiku", "ぽん": "pon", "なぎ": "nagi", "ちよ": "chiyo",
 }
-# 役割 → [体の絵, 帽子の絵（なければ空）]
-const ROLE_ART := {"受付": ["desk", ""], "湯番": ["bath", "band"], "料理人": ["cook", "cook"]}
+## 役割 → [体の絵, 帽子の絵（なければ空）]
+func role_art(role: String) -> Array:
+	var def := Roles.get_def(role)
+	return [def.get("art", "desk"), def.get("hat", "")]
 const TRAITS := {"ふつう": 1.0, "働き者": 1.5, "物覚えがいい": 2.0, "のんびり": 0.7}
 
 # --- 温泉採掘 ---
@@ -61,6 +60,7 @@ var total_earned: float = 0.0       # これまでに稼いだ合計（評判ポ
 var items: Dictionary = {}          # 持っているアイテム（装備していないもの）: id → 個数
 var inn_level: int = 0              # 宿の改装の段階
 var kitchen_level: int = 0          # 台所の拡張の段階
+var ingredients: Dictionary = {}    # 食材の id → 倉庫にある量
 var _last_rep := 0
 
 # 起動時に計算した「留守中の出来事」
@@ -90,6 +90,7 @@ func _process(delta: float) -> void:
 	for member in staff:
 		_gain_xp(member, delta)
 	_drill(delta)
+	_tick_ingredients(delta)
 	office_refresh_left -= delta
 	if office_refresh_left <= 0.0:
 		_refill_candidates()
@@ -110,23 +111,21 @@ func _process(delta: float) -> void:
 
 ## 1秒あたりの収入
 func rate() -> float:
-	var bath_bonus := 0.0
-	var desk := 0.0
-	var cook := 0.0
 	var item_income := 0.0
 	for member in staff:
-		var it: String = member.get("item", "")
-		var lv: float = work_level(member)
-		item_income += Items.effect(it, "income")
-		match member["role"]:
-			"湯番":
-				bath_bonus += 0.10 * lv
-			"受付":
-				desk += 0.5 * lv
-			"料理人":
-				cook += 0.05 * lv
-	var base := (baths * 1.0 * (1.0 + bath_bonus) + desk) * (1.0 + cook)
+		item_income += Items.effect(member.get("item", ""), "income")
+	var base := (baths * 1.0 * (1.0 + role_sum("bath")) + role_sum("flat")) * (1.0 + role_sum("mult"))
 	return base * (1.0 + skill_sum("income") + item_income) * onsen_multiplier() * star_multiplier() * spring_multiplier() * Events.income_multiplier()
+
+
+## 役割の効果（roles.gd の per_lv）を、全員ぶん「働きの強さ」を掛けて足したもの
+func role_sum(key: String) -> float:
+	var total := 0.0
+	for m in staff:
+		var v := float(Roles.get_def(m["role"]).get("per_lv", {}).get(key, 0.0))
+		if v != 0.0:
+			total += v * work_level(m)
+	return total
 
 
 # ---------------------------------------------------------------- 湯船
@@ -262,13 +261,18 @@ func _make_candidate() -> Dictionary:
 		"stats": stats,
 		"talents": StaffTraits.roll_talents(_rng, float(office()["two_talents"])),
 	}
-	m["role"] = StaffTraits.best_role(m)
+	m["role"] = StaffTraits.best_role(m, unlocked_roles())
 	return m
+
+
+## いま雇える・付け替えられる役割（雇用所のランクで増える）
+func unlocked_roles() -> Array:
+	return Roles.unlocked(office_level)
 
 
 ## 役割を付け替える。技は役割ごとなので覚え直し（ポイントは戻る）
 func staff_set_role(index: int, role: String) -> bool:
-	if index < 0 or index >= staff.size() or not ROLES.has(role):
+	if index < 0 or index >= staff.size() or not unlocked_roles().has(role):
 		return false
 	var m: Dictionary = staff[index]
 	if m["role"] == role:
@@ -420,34 +424,47 @@ func _drill(seconds: float) -> Dictionary:
 const STAR_STEPS := [60, 120, 200, 300]   # ★2, ★3, ★4, ★5 になる合計値
 
 
-## 役割ごとのレベルの合計（適性で増減する）
-func _role_levels(role: String) -> int:
-	var n := 0.0
-	for m in staff:
-		if m["role"] == role:
-			n += float(m["level"]) * StaffTraits.aptitude_multiplier(m)
-	return int(round(n))
-
-
-## 役割ごとの、従業員スキルによる評価の上乗せ
-func _role_rating(role: String) -> int:
+## 技・特技による評価の上乗せ（役割の rating が kind の人だけ）
+func _role_rating(kind: String) -> int:
 	var n := 0
 	for m in staff:
-		if m["role"] == role:
+		if Roles.get_def(m["role"]).get("rating", "") == kind:
 			n += int(member_bonus(m, "rating"))
 	return n
 
 
 func param_inn() -> int:
-	return 10 + inn_level * 12 + _role_levels("受付") * 3 + _role_rating("受付")
+	return 10 + inn_level * 12 + int(role_sum("rating_inn")) + _role_rating("inn")
 
 
 func param_onsen() -> int:
-	return 10 + baths * 2 + springs.size() * 12 + _role_levels("湯番") * 3 + _role_rating("湯番")
+	return 10 + baths * 2 + springs.size() * 12 + int(role_sum("rating_onsen")) + _role_rating("onsen")
 
 
 func param_food() -> int:
-	return 10 + kitchen_level * 12 + _role_levels("料理人") * 3 + _role_rating("料理人")
+	return 10 + kitchen_level * 12 + int(role_sum("rating_food")) + _role_rating("food") + ingredient_rating()
+
+
+# ---------------------------------------------------------------- 食材
+# 農家・漁師・猟師・山菜採りが食材をとって倉庫にため、料理人が使う。
+# 倉庫にある食材の種類が多いほど料理の評価が上がる。
+
+func _tick_ingredients(seconds: float) -> void:
+	var use := role_sum("cook") * Roles.COOK_USE * seconds
+	for id in Roles.INGREDIENTS:
+		var have := float(ingredients.get(id, 0.0)) + role_sum("produce_" + id) * seconds
+		ingredients[id] = clampf(have - use, 0.0, Roles.INGREDIENT_CAP)
+
+
+## 倉庫にある食材の種類 × 8（料理人がいるときだけ）
+func ingredient_rating() -> int:
+	if role_sum("cook") <= 0.0:
+		return 0
+	var n := 0
+	for id in Roles.INGREDIENTS:
+		if float(ingredients.get(id, 0.0)) >= 1.0:
+			n += 1
+	return n * Roles.INGREDIENT_RATING
 
 
 func stars() -> int:
@@ -602,7 +619,7 @@ func learn(id: String) -> bool:
 const BONUS_CAP := {"event_gap": 0.6, "feed_discount": 0.9, "cost_discount": 0.3}
 
 func bonus(key: String) -> float:
-	var total := skill_sum(key)
+	var total := skill_sum(key) + role_sum(key)
 	for m in staff:
 		total += member_bonus(m, key)
 	return minf(total, float(BONUS_CAP.get(key, 100.0)))
@@ -635,8 +652,11 @@ func can_face_bear() -> bool:
 	return bonus("bear") > 0.0
 
 
-## この動物を自動で追い払える従業員がいるか
+## この動物を自動で追い払える従業員がいるか（技、または用心棒のレベル）
 func is_guarded(animal: String) -> bool:
+	for m in staff:
+		if m["role"] == "用心棒" and int(m["level"]) >= int(Roles.GUARD_LEVELS.get(animal, 999)):
+			return true
 	for m in staff:
 		for id in m.get("skills", []):
 			if animal in StaffSkills.get_def(id).get("effect", {}).get("guard", []):
@@ -667,7 +687,7 @@ func staff_learn(index: int, id: String) -> bool:
 
 
 func offline_cap_sec() -> float:
-	return OFFLINE_CAP_SEC + skill_sum("offline_hours") * 3600.0
+	return OFFLINE_CAP_SEC + bonus("offline_hours") * 3600.0
 
 
 # ---------------------------------------------------------------- セーブ／ロード
@@ -688,6 +708,7 @@ func save_game() -> void:
 		"items": items,
 		"inn_level": inn_level,
 		"kitchen_level": kitchen_level,
+		"ingredients": ingredients,
 		"total_earned": total_earned,
 		"saved_at": Time.get_unix_time_from_system(),
 	}
@@ -736,6 +757,12 @@ func load_game() -> void:
 	total_earned = float(data.get("total_earned", coins))
 	inn_level = int(data.get("inn_level", 0))
 	kitchen_level = int(data.get("kitchen_level", 0))
+	ingredients = {}
+	var ing = data.get("ingredients", {})
+	if typeof(ing) == TYPE_DICTIONARY:
+		for id in ing:
+			if Roles.INGREDIENTS.has(str(id)):
+				ingredients[str(id)] = clampf(float(ing[id]), 0.0, Roles.INGREDIENT_CAP)
 	items = {}
 	var item_data = data.get("items", {})
 	if typeof(item_data) == TYPE_DICTIONARY:
@@ -761,6 +788,7 @@ func load_game() -> void:
 	for member in staff:
 		offline_levelups += _gain_xp(member, away)
 	offline_spring = ""
+	_tick_ingredients(away)
 	var found := _drill(away)
 	if not found.is_empty():
 		offline_spring = found["name"]
@@ -777,7 +805,7 @@ func _load_member(m: Dictionary) -> Dictionary:
 		"item": str(m.get("item", "")),
 		"skills": _load_staff_skills(m.get("skills", [])),
 	}
-	if not ROLES.has(out["role"]):
+	if Roles.get_def(out["role"]).is_empty():
 		out["role"] = "受付"
 	var stats = m.get("stats", null)
 	if typeof(stats) == TYPE_DICTIONARY:

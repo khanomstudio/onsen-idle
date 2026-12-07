@@ -35,7 +35,7 @@ var _rating_rows: Dictionary = {}     # "inn" / "onsen" / "food" → {bar, label
 var _equip_panel: Panel
 var _staff_skill_panel: Panel
 var _staff_skill_header: Label
-var _staff_skill_cols: HBoxContainer
+var _staff_tree: Control               # 技の木（ボタンと、親子をつなぐ線）
 var _staff_skill_target := -1          # スキル画面を開いている従業員の番号
 var _staff_skill_hover := ""
 var _staff_skill_buttons: Dictionary = {}   # スキルid → Button
@@ -50,7 +50,10 @@ var _profile_header: Label
 var _profile_target := 0              # 0以上は従業員の番号。負なら雇用所の候補（-1 が1人目）
 var _profile_stat_fill: Dictionary = {}   # 能力名 → ColorRect（棒）
 var _profile_stat_text: Dictionary = {}   # 能力名 → Label（数値とランク）
-var _profile_role_buttons: Dictionary = {}   # 役割 → Button
+var _profile_role: OptionButton       # 役割を選ぶ
+var _profile_role_list: Array = []    # OptionButton の並び順の役割
+var _profile_best: Label              # 向いている役割
+var _filling_roles := false           # 選択肢を作り直している間は、選ばれても付け替えない
 var _profile_talents: VBoxContainer
 var _profile_hint: Label
 var _profile_hire: Button
@@ -375,12 +378,13 @@ func _build_staff_skill_panel() -> void:
 	back.pressed.connect(func(): _open_staff_skills(-1))
 	header.add_child(back)
 
-	_staff_skill_cols = HBoxContainer.new()
-	_staff_skill_cols.add_theme_constant_override("separation", 12)
-	box.add_child(_staff_skill_cols)
+	_staff_tree = Control.new()
+	_staff_tree.custom_minimum_size = Vector2(0, 134)
+	_staff_tree.draw.connect(_draw_staff_tree)
+	box.add_child(_staff_tree)
 
 	var hint := Label.new()
-	hint.text = "技ポイントはレベルが1つ上がるごとに1つ。ほかの従業員には使えません"
+	hint.text = "左から順に覚え、先で枝分かれします。技ポイントはレベルが1つ上がるごとに1つ"
 	hint.add_theme_font_size_override("font_size", 12)
 	hint.modulate = Color(1, 1, 1, 0.7)
 	box.add_child(hint)
@@ -390,33 +394,26 @@ func _build_staff_skill_panel() -> void:
 func _open_staff_skills(index: int) -> void:
 	_staff_skill_target = index
 	_staff_skill_hover = ""
-	for c in _staff_skill_cols.get_children():
+	for c in _staff_tree.get_children():
 		c.queue_free()
 	_staff_skill_buttons.clear()
 	if index >= 0 and index < GameState.staff.size():
 		_staff_skill_portrait.texture = load(_portrait_path(GameState.staff[index]))
 		var role: String = GameState.staff[index]["role"]
-		for branch in GameState.StaffSkills.branches(role):
-			var col := VBoxContainer.new()
-			col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			col.add_theme_constant_override("separation", 3)
-			_staff_skill_cols.add_child(col)
-			var title := Label.new()
-			title.text = branch
-			title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-			title.add_theme_font_size_override("font_size", 13)
-			col.add_child(title)
-			for def in GameState.StaffSkills.in_branch(role, branch):
-				var b := Button.new()
-				b.add_theme_font_size_override("font_size", 12)
-				b.custom_minimum_size = Vector2(0, 24)
-				b.tooltip_text = def["desc"]
-				var id: String = def["id"]
-				b.pressed.connect(func(): GameState.staff_learn(_staff_skill_target, id))
-				b.mouse_entered.connect(func(): _staff_skill_hover = "%s：%s（%dポイント）" % [def["name"], def["desc"], def["cost"]]; _refresh_staff_skills())
-				b.mouse_exited.connect(func(): _staff_skill_hover = ""; _refresh_staff_skills())
-				col.add_child(b)
-				_staff_skill_buttons[id] = b
+		for def in GameState.StaffSkills.tree(role):
+			var b := Button.new()
+			b.add_theme_font_size_override("font_size", 12)
+			b.position = _tree_slot(def["id"])
+			b.size = TREE_BUTTON
+			b.clip_text = true
+			b.tooltip_text = def["desc"]
+			var id: String = def["id"]
+			b.pressed.connect(func(): GameState.staff_learn(_staff_skill_target, id))
+			b.mouse_entered.connect(func(): _staff_skill_hover = "%s：%s（%dポイント）" % [def["name"], def["desc"], def["cost"]]; _refresh_staff_skills())
+			b.mouse_exited.connect(func(): _staff_skill_hover = ""; _refresh_staff_skills())
+			_staff_tree.add_child(b)
+			_staff_skill_buttons[id] = b
+	_staff_tree.queue_redraw()
 	_open_overlay(_staff_skill_panel, index >= 0)
 
 
@@ -433,11 +430,39 @@ func _refresh_staff_skills() -> void:
 		var def := GameState.StaffSkills.get_def(id)
 		var b: Button = _staff_skill_buttons[id]
 		if m["skills"].has(id):
-			b.text = "✓ %s　%s" % [def["name"], def["desc"]]
+			b.text = "✓ %s" % def["name"]
 			b.disabled = true
 		else:
-			b.text = "%s（%d）　%s" % [def["name"], def["cost"], def["desc"]]
+			b.text = "%s（%d）" % [def["name"], def["cost"]]
 			b.disabled = not GameState.staff_can_learn(_staff_skill_target, id)
+	_staff_tree.queue_redraw()
+
+
+const TREE_BUTTON := Vector2(146, 28)
+const TREE_COL_X := [0.0, 168.0, 336.0]
+
+## 技の木の中の位置。id の末尾（_r / _a / _a1 …）で決める
+func _tree_slot(id: String) -> Vector2:
+	var tail := id.get_slice("_", id.get_slice_count("_") - 1)
+	var y: float = {"r": 52.0, "a": 17.0, "b": 87.0, "a1": 0.0, "a2": 34.0, "b1": 70.0, "b2": 104.0}.get(tail, 0.0)
+	var col := 0 if tail == "r" else (1 if tail.length() == 1 else 2)
+	return Vector2(TREE_COL_X[col], y)
+
+
+## 親と子をつなぐ線。覚えた技どうしは明るく
+func _draw_staff_tree() -> void:
+	if _staff_skill_target < 0 or _staff_skill_target >= GameState.staff.size():
+		return
+	var m: Dictionary = GameState.staff[_staff_skill_target]
+	for def in GameState.StaffSkills.tree(m["role"]):
+		if def["parent"] == "":
+			continue
+		var a := _tree_slot(def["parent"]) + Vector2(TREE_BUTTON.x, TREE_BUTTON.y / 2)
+		var b := _tree_slot(def["id"]) + Vector2(0, TREE_BUTTON.y / 2)
+		var lit: bool = m["skills"].has(def["id"])
+		var color := Color(1.0, 0.85, 0.45) if lit else Color(1, 1, 1, 0.3)
+		var mid := (a.x + b.x) / 2.0
+		_staff_tree.draw_polyline(PackedVector2Array([a, Vector2(mid, a.y), Vector2(mid, b.y), b]), color, 3.0 if lit else 2.0)
 
 
 ## 能力・適性・特技の画面。従業員の詳細と、雇う前の候補の両方で使う
@@ -512,19 +537,21 @@ func _build_profile_panel() -> void:
 	right.add_theme_constant_override("separation", 3)
 	body.add_child(right)
 	var apt_title := Label.new()
-	apt_title.text = "役割の適性（押すと付け替え）"
+	apt_title.text = "役割（選ぶと付け替え）と適性"
 	apt_title.add_theme_font_size_override("font_size", 12)
 	apt_title.modulate = Color(1, 1, 1, 0.75)
 	right.add_child(apt_title)
-	var roles := HBoxContainer.new()
-	right.add_child(roles)
-	for role in GameState.ROLES:
-		var b := Button.new()
-		b.add_theme_font_size_override("font_size", 12)
-		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		b.pressed.connect(func(): _on_profile_role(role))
-		roles.add_child(b)
-		_profile_role_buttons[role] = b
+	_profile_role = OptionButton.new()
+	_profile_role.add_theme_font_size_override("font_size", 13)
+	_profile_role.item_selected.connect(func(i):
+		if not _filling_roles:
+			_on_profile_role(_profile_role_list[i]))
+	right.add_child(_profile_role)
+	_profile_best = Label.new()
+	_profile_best.add_theme_font_size_override("font_size", 12)
+	_profile_best.clip_text = true
+	_profile_best.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	right.add_child(_profile_best)
 	var talent_title := Label.new()
 	talent_title.text = "特技"
 	talent_title.add_theme_font_size_override("font_size", 12)
@@ -626,13 +653,14 @@ func _refresh_profile() -> void:
 		var label: Label = _profile_stat_text[s]
 		label.text = "%3d %s" % [v, r]
 		label.add_theme_color_override("font_color", _rank_color(r))
-	for role in _profile_role_buttons:
-		var b: Button = _profile_role_buttons[role]
-		var apt: float = traits.aptitude(m, role)
-		var mark := "● " if m["role"] == role else ""
-		b.text = "%s%s %s" % [mark, role, traits.rank(apt)]
-		b.tooltip_text = "適性 %d　働き ×%.2f" % [int(apt), traits.aptitude_multiplier(m, role)]
-		b.disabled = m["role"] == role
+	_fill_role_options(m)
+	# 向いている役割（雇える役割の中で上から3つ）
+	var unlocked := GameState.unlocked_roles()
+	unlocked.sort_custom(func(a, b): return traits.aptitude(m, a) > traits.aptitude(m, b))
+	var best := []
+	for r in unlocked.slice(0, 3):
+		best.append("%s%s" % [r, traits.rank(traits.aptitude(m, r))])
+	_profile_best.text = "向いている：" + "・".join(best)
 	if candidate:
 		_profile_hint.text = "能力は名前ごとに得意なものがあり、レベルが上がると伸びます。役割は雇う前に選べます"
 	else:
@@ -775,6 +803,33 @@ func _make_candidate_card(m: Dictionary, i: int) -> Button:
 	return card
 
 
+## 役割の選択肢を作り直す（選ばれているものと、雇用所のランクで増える役割）
+func _fill_role_options(m: Dictionary) -> void:
+	var traits = GameState.StaffTraits
+	var key := "%s/%s/%d/%s" % [m["name"], m["role"], GameState.office_level, m["stats"]]
+	if _profile_role.get_meta("key", "") == key:
+		return
+	_profile_role.set_meta("key", key)
+	_filling_roles = true
+	_profile_role.clear()
+	_profile_role_list = []
+	var unlocked := GameState.unlocked_roles()
+	for role in GameState.Roles.names():
+		var def: Dictionary = GameState.Roles.get_def(role)
+		var i := _profile_role_list.size()
+		_profile_role_list.append(role)
+		if unlocked.has(role):
+			var apt: float = traits.aptitude(m, role)
+			_profile_role.add_item("%s　適性%s（働き×%.2f）" % [role, traits.rank(apt), traits.aptitude_multiplier(m, role)])
+		else:
+			_profile_role.add_item("%s　雇用所★%dで解放" % [role, def["unlock"]])
+			_profile_role.set_item_disabled(i, true)
+		_profile_role.set_item_tooltip(i, def["desc"])
+		if role == m["role"]:
+			_profile_role.select(i)
+	_filling_roles = false
+
+
 func _rank_color(r: String) -> Color:
 	match r:
 		"S":
@@ -880,7 +935,7 @@ func _refresh_rating() -> void:
 	var rows := {
 		"inn": [GameState.param_inn(), "客がよく来る（イベント間隔 ×%.2f）" % GameState.inn_gap_multiplier(), "改装する（%s 円）" % _format(GameState.inn_upgrade_cost()), GameState.inn_upgrade_cost()],
 		"onsen": [GameState.param_onsen(), "収入 ×%.2f（湯船・源泉・湯番で上がる）" % GameState.onsen_multiplier(), "", 0],
-		"food": [GameState.param_food(), "客の報酬 ×%.2f（台所・料理人で上がる）" % GameState.food_multiplier(), "台所を広げる（%s 円）" % _format(GameState.kitchen_upgrade_cost()), GameState.kitchen_upgrade_cost()],
+		"food": [GameState.param_food(), "客の報酬 ×%.2f　%s" % [GameState.food_multiplier(), _ingredient_text()], "台所を広げる（%s 円）" % _format(GameState.kitchen_upgrade_cost()), GameState.kitchen_upgrade_cost()],
 	}
 	for key in rows:
 		var r: Dictionary = _rating_rows[key]
@@ -890,6 +945,18 @@ func _refresh_rating() -> void:
 		if v[2] != "":
 			r["button"].text = v[2]
 			r["button"].disabled = GameState.coins < v[3]
+
+
+## 倉庫の食材（とる人がいないものは出さない）
+func _ingredient_text() -> String:
+	var parts := []
+	for id in GameState.Roles.INGREDIENTS:
+		var have := float(GameState.ingredients.get(id, 0.0))
+		if have >= 1.0 or GameState.role_sum("produce_" + id) > 0.0:
+			parts.append("%s%d" % [GameState.Roles.INGREDIENTS[id]["name"], int(have)])
+	if parts.is_empty():
+		return "（台所・料理人で上がる。農家・漁師などが食材をとると更に）"
+	return "食材：" + " ".join(parts)
 
 
 func _refresh_skills() -> void:
@@ -1267,7 +1334,7 @@ func _pulse_coins() -> void:
 
 ## 従業員の立ち絵（役割で服が変わる）
 func _portrait_path(member: Dictionary) -> String:
-	var art: Array = GameState.ROLE_ART.get(member["role"], ["desk", ""])
+	var art: Array = GameState.role_art(member["role"])
 	var art_name: String = GameState.NAME_ART.get(member["name"], "taro")
 	var path := "res://art/portraits/%s_%s.png" % [art_name, art[0]]
 	if not ResourceLoader.exists(path):

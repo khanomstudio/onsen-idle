@@ -137,12 +137,12 @@ func welcome() -> void:
 # ---------------------------------------------------------------- 留守中
 
 ## 留守中に起きたイベントをまとめて計算する。
-## 受付がいれば客は半分の報酬でもてなし、動物の被害は留守中の収入の最大10%まで。
+## 受付か仲居がいれば客は半分の報酬でもてなし、動物の被害は留守中の収入の最大10%まで。
 func simulate_offline(away_sec: float, earned: float) -> Dictionary:
 	var visits := mini(int(away_sec / 300.0), 24)
 	var has_desk := false
 	for m in GameState.staff:
-		if m["role"] == "受付":
+		if m["role"] == "受付" or m["role"] == "仲居":
 			has_desk = true
 	var guests := 0
 	var animals := 0

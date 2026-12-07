@@ -6,9 +6,7 @@ extends RefCounted
 ## レベルが上がるたびに少しずつ伸び、伸び方は性格で変わる。
 ##
 ## 能力が効くところ
-##   体力・器用・胆力 … 湯番の適性
-##   器用・知恵       … 料理人の適性
-##   愛想・知恵       … 受付の適性
+##   役割の適性 … roles.gd の weights（例：受付は愛想と知恵）
 ##   知恵             … 経験値のたまりやすさ（50 で等倍、100 で 1.25 倍）
 ##   愛想             … 受付にいる人のうち一番高い愛想で、おもてなしの報酬が上がる
 ##   胆力             … 一番度胸のある人の胆力で、動物を追い払ったご褒美が上がる
@@ -47,12 +45,8 @@ const GROWTH_FAVORED := {
 }
 const GROWTH_EXTRA := 2
 
-## 役割の働きの計算に使う能力の重み
-const ROLE_WEIGHTS := {
-	"受付": {"愛想": 0.6, "知恵": 0.4},
-	"湯番": {"体力": 0.5, "器用": 0.3, "胆力": 0.2},
-	"料理人": {"器用": 0.6, "知恵": 0.4},
-}
+## 役割の働きの計算に使う能力の重みは roles.gd の weights
+const Roles := preload("res://scripts/roles.gd")
 
 ## ランクの境目（この値以上でそのランク）
 const RANKS := [[80, "S"], [65, "A"], [50, "B"], [35, "C"], [0, "D"]]
@@ -120,7 +114,7 @@ static func rank(value: float) -> String:
 ## 役割の適性の値（1〜100）
 static func aptitude(member: Dictionary, role: String) -> float:
 	var total := 0.0
-	var weights: Dictionary = ROLE_WEIGHTS.get(role, {})
+	var weights: Dictionary = Roles.get_def(role).get("weights", {})
 	for s in weights:
 		total += stat(member, s) * float(weights[s])
 	return total
@@ -131,11 +125,11 @@ static func aptitude_multiplier(member: Dictionary, role: String = "") -> float:
 	return 0.5 + aptitude(member, role if role != "" else member["role"]) / 100.0
 
 
-## いちばん向いている役割
-static func best_role(member: Dictionary) -> String:
+## いちばん向いている役割（roles の中から）
+static func best_role(member: Dictionary, roles: Array) -> String:
 	var best := ""
 	var best_v := -1.0
-	for role in ROLE_WEIGHTS:
+	for role in roles:
 		var v := aptitude(member, role)
 		if v > best_v:
 			best_v = v

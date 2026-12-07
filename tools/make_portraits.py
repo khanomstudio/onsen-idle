@@ -50,7 +50,30 @@ PEOPLE = {
     "chiyo": dict(hair="bun", color="auburn", skin="light", eyes="round", iris="#6a2a2a", mouth="open", extra=["ribbon"]),
 }
 
-ROLES = {"desk": "受付", "bath": "湯番", "cook": "料理人"}
+ROLES = {
+    "desk": "受付", "bath": "湯番", "cook": "料理人", "nakai": "仲居", "banto": "番頭",
+    "niwashi": "庭師", "farmer": "農家", "fisher": "漁師", "digger": "掘削師", "hunter": "猟師",
+    "forager": "山菜採り", "guard": "用心棒", "engineer": "エンジニア", "pr": "広報", "se": "SE",
+}
+
+# 新しい役割の服：形（kimono / happi / coat / work / hoodie）と色
+#   kimono … 着物と帯（受付と同じ形）   happi … 法被（湯番と同じ形）
+#   coat   … 前ボタンの上着（料理人と同じ形）
+#   work   … 作業着（胸ポケット）       hoodie … パーカー
+OUTFITS = {
+    "nakai": ("kimono", "#9a78b4", "#f6f0e4", "#e0d0ea"),
+    "banto": ("happi", "#5a3e2c", "#2a2420", "#8a6a50"),
+    "niwashi": ("happi", "#5b8a4a", "#e9d8b0", "#a8c890"),
+    "farmer": ("work", "#46598e", "#d8b98a", "#7088c0"),
+    "fisher": ("work", "#f6f0e4", "#4f7fb8", "#c0d8ee"),
+    "digger": ("work", "#e08a36", "#4a4440", "#f2b070"),
+    "hunter": ("work", "#8a6440", "#e08a36", "#b08a60"),
+    "forager": ("happi", "#6a8a4a", "#d8b98a", "#a0b880"),
+    "guard": ("kimono", "#2e2a30", "#6a6470", "#4a4450"),
+    "engineer": ("work", "#8c8a86", "#e9c35c", "#b8b6b0"),
+    "pr": ("happi", "#e891a6", "#f6f0e4", "#f6c0cc"),
+    "se": ("hoodie", "#3e4450", "#7cc4e0", "#5a6270"),
+}
 
 
 # ---------------------------------------------------------------- 部品
@@ -88,6 +111,8 @@ def back_hair(p):
 def outfit(role):
     body = "M24 300 Q28 226 88 208 L152 208 Q212 226 216 300 Z"
     st = f'stroke="{LINE}" stroke-width="3" stroke-linejoin="round"'
+    if role in OUTFITS:
+        return outfit_styled(*OUTFITS[role], body, st)
     if role == "desk":       # 受付：朱色の着物と黄色の帯
         return f"""
 <path d="{body}" fill="#c9483e" {st}/>
@@ -108,6 +133,36 @@ def outfit(role):
 <path d="M120 214 L120 300" stroke="#d9d2c4" stroke-width="3"/>
 <g fill="#c9b9a0"><circle cx="104" cy="248" r="4"/><circle cx="104" cy="276" r="4"/><circle cx="136" cy="248" r="4"/><circle cx="136" cy="276" r="4"/></g>
 <path d="M92 208 Q120 236 148 208 L136 230 Q120 240 104 230 Z" fill="#d0473e" {st}/>"""
+
+
+def outfit_styled(style, main, accent, light, body, st):
+    if style == "kimono":
+        return f"""
+<path d="{body}" fill="{main}" {st}/>
+<path d="M92 208 L120 268 L148 208" fill="none" stroke="{light}" stroke-width="12" stroke-linejoin="round"/>
+<path d="M86 206 L120 276 L154 206" fill="none" stroke="{LINE}" stroke-width="3" stroke-linejoin="round"/>
+<rect x="40" y="280" width="160" height="22" fill="{accent}" {st}/>"""
+    if style == "happi":
+        return f"""
+<path d="{body}" fill="{main}" {st}/>
+<path d="M82 210 L112 300 M158 210 L128 300" stroke="{accent}" stroke-width="14"/>
+<path d="M98 210 L120 262 L142 210 Z" fill="{light}" {st}/>
+<g stroke="{light}" stroke-width="3" opacity="0.8"><path d="M40 262 L74 262"/><path d="M166 262 L200 262"/></g>"""
+    if style == "hoodie":
+        return f"""
+<path d="{body}" fill="{main}" {st}/>
+<path d="M76 212 Q120 250 164 212 Q150 236 120 240 Q90 236 76 212 Z" fill="{light}" {st}/>
+<path d="M108 238 L106 270 M132 238 L134 270" stroke="{accent}" stroke-width="3" stroke-linecap="round"/>
+<path d="M84 286 Q120 276 156 286 L156 300 L84 300 Z" fill="{light}" {st}/>"""
+    # work：作業着
+    return f"""
+<path d="{body}" fill="{main}" {st}/>
+<path d="M96 208 L120 232 L144 208" fill="{light}" {st}/>
+<path d="M120 232 L120 300" stroke="{LINE}" stroke-width="2.5"/>
+<rect x="138" y="246" width="34" height="26" rx="3" fill="{light}" {st}/>
+<path d="M138 254 L172 254" stroke="{LINE}" stroke-width="2"/>
+<rect x="40" y="250" width="16" height="10" fill="{accent}" opacity="0.9"/>
+<rect x="184" y="250" width="16" height="10" fill="{accent}" opacity="0.9"/>"""
 
 
 def face(p):
@@ -192,6 +247,35 @@ def hat(role):
     if role == "cook":       # コック帽
         return (f'<path d="M70 70 Q50 20 92 18 Q104 0 128 6 Q152 -2 160 22 Q196 26 172 70 Z" fill="#ffffff" {st}/>'
                 f'<rect x="70" y="58" width="102" height="20" rx="4" fill="#f4efe6" {st}/>')
+    if role == "fisher":     # ねじりはちまき（青）
+        return (f'<path d="M58 84 Q120 62 182 84 L182 98 Q120 76 58 98 Z" fill="#4f7fb8" {st}/>'
+                f'<path d="M64 90 Q120 70 176 90" fill="none" stroke="#f6f0e4" stroke-width="3" stroke-dasharray="8 6"/>')
+    if role in ("farmer", "niwashi"):   # 麦わら帽子
+        return (f'<ellipse cx="120" cy="74" rx="96" ry="20" fill="#e6c97a" {st}/>'
+                f'<path d="M72 74 Q74 22 120 22 Q166 22 168 74 Z" fill="#edd48c" {st}/>'
+                f'<path d="M73 62 Q120 52 167 62 L168 72 Q120 62 72 72 Z" fill="#c9483e"/>')
+    if role == "digger":     # ヘルメット
+        return (f'<path d="M62 86 Q60 24 120 24 Q180 24 178 86 Z" fill="#f2c94c" {st}/>'
+                f'<rect x="50" y="80" width="140" height="12" rx="6" fill="#f2c94c" {st}/>'
+                f'<rect x="108" y="30" width="24" height="50" rx="6" fill="#ffffff" opacity="0.5"/>')
+    if role == "hunter":     # 帽子（つば付き）
+        return (f'<path d="M64 86 Q62 30 120 30 Q178 30 176 86 Z" fill="#e08a36" {st}/>'
+                f'<path d="M150 82 Q196 80 206 92 L150 94 Z" fill="#c06a20" {st}/>')
+    if role == "forager":    # 笠
+        return (f'<path d="M30 86 L120 14 L210 86 Q120 98 30 86 Z" fill="#d8b98a" {st}/>'
+                f'<path d="M120 14 L84 88 M120 14 L156 88" stroke="#b09060" stroke-width="2"/>')
+    if role == "engineer":   # ゴーグル
+        return (f'<path d="M56 92 Q120 78 184 92" fill="none" stroke="#5a5450" stroke-width="10"/>'
+                f'<g fill="#7cc4e0" {st}><circle cx="96" cy="84" r="16"/><circle cx="144" cy="84" r="16"/></g>'
+                f'<g fill="#ffffff" opacity="0.6"><circle cx="90" cy="79" r="5"/><circle cx="138" cy="79" r="5"/></g>')
+    if role == "se":         # ヘッドセット
+        return (f'<path d="M58 120 Q56 40 120 40 Q184 40 182 120" fill="none" stroke="#3e4450" stroke-width="8"/>'
+                f'<g fill="#3e4450" {st}><rect x="44" y="110" width="22" height="36" rx="8"/><rect x="174" y="110" width="22" height="36" rx="8"/></g>'
+                f'<path d="M184 146 Q182 176 150 178" fill="none" stroke="#3e4450" stroke-width="4"/>'
+                f'<circle cx="148" cy="178" r="5" fill="#7cc4e0" {st}/>')
+    if role == "guard":      # 鉢金
+        return (f'<path d="M58 84 Q120 62 182 84 L182 98 Q120 76 58 98 Z" fill="#2e2a30" {st}/>'
+                f'<rect x="100" y="70" width="40" height="18" rx="3" fill="#b8b6b0" {st}/>')
     return ""
 
 
@@ -213,14 +297,14 @@ def extras(p, role):
                        '<circle cx="148" cy="154" r="2"/><circle cx="156" cy="150" r="2"/></g>')
         elif e == "mole":
             out.append(f'<circle cx="152" cy="148" r="2.5" fill="{LINE}"/>')
-        elif e == "flower" and role != "cook":
+        elif e == "flower" and role in ("desk", "bath", "nakai", "pr"):
             out.append(f'<g transform="translate(168 70)"><g fill="#f4a6b8" {st}>'
                        '<circle cx="0" cy="-9" r="7"/><circle cx="9" cy="-2" r="7"/><circle cx="5" cy="8" r="7"/>'
                        '<circle cx="-5" cy="8" r="7"/><circle cx="-9" cy="-2" r="7"/></g><circle r="4" fill="#f2cf5a"/></g>')
-        elif e == "ribbon" and role != "cook":
+        elif e == "ribbon" and role in ("desk", "bath", "nakai", "pr", "guard"):
             out.append(f'<g transform="translate(120 14)" fill="#d0473e" {st}><path d="M0 0 L-26 -14 L-24 14 Z"/>'
                        '<path d="M0 0 L26 -14 L24 14 Z"/><circle r="6"/></g>')
-        elif e == "bell" and role != "cook":
+        elif e == "bell" and role in ("desk", "bath", "nakai", "pr", "guard", "banto"):
             out.append(f'<g transform="translate(146 18)"><path d="M0 0 L10 22" stroke="#c9483e" stroke-width="3"/>'
                        f'<circle cx="12" cy="28" r="8" fill="#e9c35c" {st}/></g>')
     return "\n".join(out)
