@@ -159,6 +159,10 @@ var _journal_button: Button          # 宿の日誌（留守番日誌・土産�
 var _ad_panel: Panel                 # 宣伝と知名度
 var _pet_panel: Panel                # ペット
 var _req_panel: Panel                # 頼みごと
+var _book_panel: Panel               # 宿の図鑑
+var _book_box: VBoxContainer
+var _book_summary: Label
+var _book_button: Button
 var _req_rows: Array = []            # 頼み1つごと {from, text, bar, count, claim, swap}
 var _req_button: Button
 var _req_summary: Label
@@ -205,6 +209,7 @@ func _ready() -> void:
 	# レベルアップ・アイテム・資格・遠征の結果などは日誌にまとめる。珍しいものだけ知らせる
 	GameState.journal_added.connect(_on_journal_added)
 	GameState.bustle_changed.connect(_on_bustle_changed)
+	GameState.book_milestone.connect(func(lv): _show_notice("宿の図鑑が%d件に！ 収入がずっと +%d%%" % [lv * GameState.BOOK_STEP, int(round(GameState.BOOK_BONUS * 100.0 * lv))]))
 	GameState.stray_arrived.connect(func(id): _show_notice("%s。ペットの画面で迎えられます" % GameState.Pets.STRAY_LINES.get(id, "迷い子が来た")))
 	GameState.raid_changed.connect(_on_raid_changed)
 	GameState.festival_started.connect(func(def): _show_notice("湯の勢いが戻った！ 復活祭「%s」：%s" % [def["name"], def["desc"]]))
@@ -304,6 +309,12 @@ func _build_ui() -> void:
 	_req_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_req_button.pressed.connect(func(): _open_overlay(_req_panel, not _req_panel.visible))
 	coin_row.add_child(_req_button)
+	_book_button = Button.new()
+	_book_button.add_theme_font_size_override("font_size", 12)
+	_book_button.tooltip_text = "宿の図鑑：泉質・湯・名物客・ペット・料理・祭り・時代"
+	_book_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_book_button.pressed.connect(func(): _open_overlay(_book_panel, not _book_panel.visible))
+	coin_row.add_child(_book_button)
 
 	_rate_label = Label.new()
 	left.add_child(_rate_label)
@@ -433,10 +444,11 @@ func _build_ui() -> void:
 	_build_ad_panel()
 	_build_pet_panel()
 	_build_req_panel()
+	_build_book_panel()
 	_build_opening_panel()
 	_build_big_ui()
 	var theme := _make_theme()
-	for c in [_inn, _skill_panel, _equip_panel, _staff_skill_panel, _profile_panel, _office_panel, _rest_panel, _career_panel, _rating_panel, _era_panel, _quest_panel, _auto_panel, _journal_panel, _system_panel, _title_panel, _skin_panel, _spring_panel, _policy_panel, _post_panel, _ad_panel, _pet_panel, _req_panel, _open_panel, _bar, _big_ui, _event_panel]:
+	for c in [_inn, _skill_panel, _equip_panel, _staff_skill_panel, _profile_panel, _office_panel, _rest_panel, _career_panel, _rating_panel, _era_panel, _quest_panel, _auto_panel, _journal_panel, _system_panel, _title_panel, _skin_panel, _spring_panel, _policy_panel, _post_panel, _ad_panel, _pet_panel, _req_panel, _book_panel, _open_panel, _bar, _big_ui, _event_panel]:
 		c.theme = theme
 
 	_notice_label = Label.new()
@@ -1432,7 +1444,7 @@ func _set_skills_open(open: bool) -> void:
 
 ## 宿パネルの上に重ねる画面（スキル・装備・評価）を1つだけ開く。open=false で閉じる
 func _open_overlay(panel: Panel, open: bool) -> void:
-	for p in [_skill_panel, _equip_panel, _rating_panel, _staff_skill_panel, _profile_panel, _office_panel, _rest_panel, _career_panel, _era_panel, _quest_panel, _auto_panel, _journal_panel, _system_panel, _title_panel, _skin_panel, _spring_panel, _policy_panel, _post_panel, _ad_panel, _pet_panel, _req_panel, _open_panel]:
+	for p in [_skill_panel, _equip_panel, _rating_panel, _staff_skill_panel, _profile_panel, _office_panel, _rest_panel, _career_panel, _era_panel, _quest_panel, _auto_panel, _journal_panel, _system_panel, _title_panel, _skin_panel, _spring_panel, _policy_panel, _post_panel, _ad_panel, _pet_panel, _req_panel, _book_panel, _open_panel]:
 		p.visible = open and p == panel
 	# 画面を閉じたら、帳場を開いていたなら帳場へ、景色だったなら小さな帳場へ戻る
 	_inn.visible = not open and _desk_open
@@ -2391,6 +2403,7 @@ func _refresh() -> void:
 	_refresh_ads()
 	_refresh_pets()
 	_refresh_requests()
+	_refresh_book()
 	_refresh_event()
 
 
@@ -3237,6 +3250,76 @@ func _refresh_ads() -> void:
 		var tail := "あと%d秒" % ceili(wait) if wait > 0.0 else "%s 円" % _format(GameState.ad_cost(def))
 		b.text = "%s\n知名度 +%d\n%s" % [def["name"], int(def["fame"]), tail]
 		b.disabled = not GameState.can_advertise(i)
+
+
+# ---------------------------------------------------------------- 宿の図鑑
+
+func _build_book_panel() -> void:
+	_book_panel = Panel.new()
+	_book_panel.size = INN_SIZE
+	_book_panel.add_theme_stylebox_override("panel", _panel_style(Color(0.2, 0.24, 0.22, 0.97)))
+	_book_panel.visible = false
+	add_child(_book_panel)
+
+	var box := VBoxContainer.new()
+	box.position = Vector2(14, 6)
+	box.size = INN_SIZE - Vector2(28, 12)
+	box.add_theme_constant_override("separation", 3)
+	_book_panel.add_child(box)
+	var header := HBoxContainer.new()
+	box.add_child(header)
+	var title := Label.new()
+	title.text = "宿の図鑑"
+	title.add_theme_font_size_override("font_size", 18)
+	header.add_child(title)
+	_book_summary = Label.new()
+	_book_summary.add_theme_font_size_override("font_size", 12)
+	_book_summary.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	header.add_child(_book_summary)
+	var back := Button.new()
+	back.text = "戻る"
+	back.pressed.connect(func(): _open_overlay(_book_panel, false))
+	header.add_child(back)
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	box.add_child(scroll)
+	_book_box = VBoxContainer.new()
+	_book_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_book_box.add_theme_constant_override("separation", 2)
+	scroll.add_child(_book_box)
+
+
+func _refresh_book() -> void:
+	var c := GameState.book_count()
+	_book_button.text = "図鑑 %d" % c.x
+	_book_panel.position = _inn.position
+	if not _book_panel.visible:
+		return
+	var next := (c.x / GameState.BOOK_STEP + 1) * GameState.BOOK_STEP
+	_book_summary.text = "　%d / %d 件・収入 +%d%%（あと%d件で +%d%%）" % [c.x, c.y, int(round((GameState.book_multiplier() - 1.0) * 100.0)), maxi(0, next - c.x), int(round(GameState.BOOK_BONUS * 100.0))]
+	var sig := str(c.x)
+	if _book_box.get_meta("sig", "") == sig:
+		return
+	_book_box.set_meta("sig", sig)
+	for ch in _book_box.get_children():
+		ch.queue_free()
+	for sec in GameState.book_sections():
+		var got := 0
+		var names := []
+		for en in sec["entries"]:
+			if en["got"]:
+				got += 1
+				names.append(en["name"])
+			else:
+				names.append("？？？")
+		var l := Label.new()
+		l.add_theme_font_size_override("font_size", 12)
+		l.autowrap_mode = TextServer.AUTOWRAP_ARBITRARY
+		l.text = "%s（%d/%d）：%s" % [sec["name"], got, sec["entries"].size(), "、".join(names)]
+		if got == sec["entries"].size():
+			l.modulate = Color(1.0, 0.9, 0.6)
+		_book_box.add_child(l)
 
 
 # ---------------------------------------------------------------- 頼みごと
