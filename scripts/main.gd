@@ -3196,10 +3196,10 @@ func _build_big_ui() -> void:
 	rv_box.add_child(rv_text)
 	GameState.review_posted.connect(_on_review)
 
-	# 景色の下のほうに、女将の「次にやること」を1行だけ
+	# 景色の上のほう（空のところ）に、女将の「次にやること」。下に置くと歩いている人が隠れるので上に
 	var step := Panel.new()
 	step.name = "Step"
-	step.add_theme_stylebox_override("panel", _panel_style(Color(0.32, 0.22, 0.17, 0.82)))
+	step.add_theme_stylebox_override("panel", _panel_style(Color(0.24, 0.16, 0.11, 0.96)))
 	_big_ui.add_child(step)
 	var row := HBoxContainer.new()
 	row.name = "Row"
@@ -3207,12 +3207,18 @@ func _build_big_ui() -> void:
 	step.add_child(row)
 	var who := Label.new()
 	who.text = "女将より"
-	who.add_theme_font_size_override("font_size", 12)
-	who.add_theme_color_override("font_color", Color(1.0, 0.62, 0.5))
+	who.add_theme_font_size_override("font_size", 14)
+	who.add_theme_color_override("font_color", Color(1.0, 0.72, 0.55))
+	who.add_theme_color_override("font_outline_color", Color(0.12, 0.07, 0.04))
+	who.add_theme_constant_override("outline_size", 4)
 	row.add_child(who)
 	_big_step = Label.new()
 	_big_step.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_big_step.add_theme_font_size_override("font_size", 15)
+	_big_step.add_theme_font_override("font", BODY_FONT)   # 読みやすい丸ゴシックで
+	_big_step.add_theme_font_size_override("font_size", 16)
+	_big_step.add_theme_color_override("font_color", Color(1.0, 0.96, 0.87))
+	_big_step.add_theme_color_override("font_outline_color", Color(0.12, 0.07, 0.04))
+	_big_step.add_theme_constant_override("outline_size", 4)
 	_big_step.autowrap_mode = TextServer.AUTOWRAP_ARBITRARY   # 長いときは2行に折り返して、全文を出す
 	_big_step.max_lines_visible = 2
 	_big_step.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
@@ -3454,21 +3460,31 @@ func _layout_big() -> void:
 	var rv_box: VBoxContainer = review.get_node("Box")
 	rv_box.position = Vector2(14, 4)
 	rv_box.size = review.size - Vector2(28, 8)
-	var step: Panel = _big_ui.get_node("Step")
-	step.size = Vector2(minf(820.0, scene_rect.size.x - 40), STEP_HEIGHT + 14)
-	step.position = Vector2(scene_rect.position.x + (scene_rect.size.x - step.size.x) / 2.0, scene_rect.end.y - step.size.y - 10)
-	var row: HBoxContainer = step.get_node("Row")
-	row.position = Vector2(14, 4)
-	row.size = step.size - Vector2(28, 8)
 	var menu: HBoxContainer = _big_ui.get_node("Menu")
 	menu.position = Vector2(28, menu_top)
 	menu.size = Vector2(w.x - 56, MENU_H)
-	_event_panel.position = sign.position + Vector2(0, sign.size.y + 8)
-	# お知らせは景色の上に直接出ると読みにくいので、薄い墨色の帯を敷く
-	_notice_label.position = _event_panel.position + Vector2(0, (EVENT_HEIGHT + 6) if _event_panel.visible else 0)
-	_notice_label.size = Vector2(minf(760.0, goals.position.x - 10 - _notice_label.position.x), 26)
+	_place_top_left()
 	_notice_label.add_theme_stylebox_override("normal", _notice_style())
 	DisplayServer.window_set_mouse_passthrough(PackedVector2Array())   # 大きな画面は全体がクリックできる
+
+
+## 看板の下に、上から「女将のひと言」「出来事」「お知らせ」を積む（空のところなので、歩いている人を隠さない）
+func _place_top_left() -> void:
+	var sign: Panel = _big_ui.get_node("Sign")
+	var goals: Panel = _big_ui.get_node("Goals")
+	var step: Panel = _big_ui.get_node("Step")
+	var y := sign.position.y + sign.size.y + 8
+	step.size = Vector2(maxf(360.0, goals.position.x - 10 - sign.position.x), STEP_HEIGHT + 14)
+	step.position = Vector2(sign.position.x, y)
+	step.get_node("Row").position = Vector2(14, 4)
+	step.get_node("Row").size = step.size - Vector2(28, 8)
+	if step.visible:
+		y += step.size.y + 6
+	_event_panel.position = Vector2(sign.position.x, y)
+	if _event_panel.visible:
+		y += EVENT_HEIGHT + 6
+	_notice_label.position = Vector2(sign.position.x, y)
+	_notice_label.size = Vector2(minf(760.0, goals.position.x - 10 - sign.position.x), 26)
 
 
 ## 目標の段を押したとき：その目標の画面を開く
@@ -3538,17 +3554,9 @@ func _refresh_big() -> void:
 	for p in [_skill_panel, _equip_panel, _rating_panel, _staff_skill_panel, _profile_panel, _office_panel, _rest_panel, _career_panel, _era_panel, _quest_panel, _auto_panel, _journal_panel, _system_panel, _skin_panel, _shop_panel, _staff_hub, _spring_panel, _policy_panel, _post_panel, _ad_panel, _pet_panel, _req_panel, _book_panel, _story_panel, _record_panel, _annex_panel]:
 		if p.visible:
 			panel_open = true
-	# 女将のひと言：宿のタブ（いつもの画面）では宿場のパネルのすぐ上に、ほかの画面を開いたらしまう（重なるので）
-	var step: Panel = _big_ui.get_node("Step")
-	step.visible = not panel_open
-	if _inn.visible:
-		step.size.x = _inn.size.x
-		step.position = Vector2(_inn.position.x, _inn.position.y - step.size.y - 6)
-	else:
-		var ws := Vector2(get_window().size)
-		step.size.x = minf(820.0, ws.x - 64)
-		step.position = Vector2((ws.x - step.size.x) / 2.0, ws.y - MENU_H - 24 - step.size.y - 10)
-	step.get_node("Row").size = step.size - Vector2(28, 8)
+	# 女将のひと言：看板のすぐ下（空のところ）に。ほかの画面を開いたらしまう（重なるので）
+	_big_ui.get_node("Step").visible = not panel_open
+	_place_top_left()
 	panel_open = panel_open or _inn.visible
 	_big_ui.get_node("Review").visible = not panel_open
 	# 名簿は景色の所いっぱいに（下の大きなボタンの段の上まで）
