@@ -32,7 +32,8 @@ const LIST := [
 const WEIGHTS := [6, 3, 1]
 
 const GRADES := ["並", "上", "特上", "極", "伝説"]
-const GRADE_COLORS := [Color(0.9, 0.86, 0.8), Color(0.6, 0.9, 0.55), Color(0.5, 0.75, 1.0), Color(0.85, 0.6, 1.0), Color(1.0, 0.8, 0.3)]
+const GRADE_COLORS := [Color(0.9, 0.86, 0.8), Color(0.6, 0.9, 0.55), Color(1.0, 0.8, 0.3), Color(1.0, 0.68, 0.25), Color(1.0, 0.9, 0.45)]   # 特上から上は金色（特別な品）
+const GOLD_FROM := 2   # このランクから上は「特別な品」：お土産屋の和紙の札でも金色で目立たせる
 const GRADE_DROP := [60, 28, 10, 2]          # 手に入るときのランクの出やすさ（伝説は出ない）
 const MAX_PLUS := 5
 const PLUS_SUCCESS := [1.0, 1.0, 1.0, 0.8, 0.6]   # +0→+1 … +4→+5 の成功率
