@@ -34,12 +34,15 @@ const GUESTS := [
 		"recognize": ["shuriken", "この手裏剣、じいさまの話に出てきた忍びのものかもしれん"]},
 	{"id": "f_yakusha", "need": {"spring": "sulfur"}, "era": "江戸", "name": "歌舞伎役者", "line": "湯のあとは声の伸びがちがうねぇ",
 		"recognize": ["chawan", "この茶碗のひび、景色になってる。名のある茶人の品だね"]},
-	{"id": "f_kisha", "need": {"stars": 3}, "era": "明治・大正", "name": "外国人記者", "line": "ワンダフル！ 記事にしますよ",
+	{"id": "f_kisha", "need": {"stars": 3}, "era": "明治", "name": "外国人記者", "line": "ワンダフル！ 記事にしますよ",
 		"keepsake": ["camera", "古い写真機"],
 		"recognize": ["ukiyoe", "この浮世絵……本国に持ち帰ったら大騒ぎになります"]},
-	{"id": "f_bungou", "need": {"blend": 1}, "era": "明治・大正", "name": "文豪", "line": "この宿で一本、書き上げてみせよう",
+	{"id": "f_bungou", "need": {"blend": 1}, "era": "明治", "name": "文豪", "line": "この宿で一本、書き上げてみせよう",
 		"keepsake": ["genkou", "書きかけの原稿"],
 		"recognize": ["fumi", "百年届かなかった文か。……これは小説になるな"]},
+	{"id": "f_eiga", "need": {"stars": 4}, "era": "大正・昭和", "name": "銀幕スター", "line": "撮影の合間に、ひと風呂いただくわ"},
+	{"id": "f_radio", "need": {"springs": 5}, "era": "大正・昭和", "name": "ラジオの語り手", "line": "この湯の音、全国に聞かせたいなあ"},
+	{"id": "f_tanken", "need": {"spring": "shinen"}, "era": "現代", "name": "地底探検家", "line": "305m！ 世界一深い湯につかれるなんて、夢みたいだ"},
 	{"id": "f_haishin", "need": {"stars": 4}, "era": "現代", "name": "配信者", "line": "湯けむり、めっちゃ映えます！",
 		"keepsake": ["jidori", "自撮り棒"],
 		"recognize": ["camera", "うわ、本物の古い写真機だ！ 配信で紹介していいですか"]},
@@ -105,7 +108,7 @@ static func for_era(era_name: String) -> Array:
 
 const READY_BOOST := 2.5        # 条件を満たしていて、まだ宿帳にない名物客がいると、名物客の来やすさがこの倍に
 
-const SPRING_NAMES := {"simple": "単純泉", "soda": "炭酸泉", "sulfur": "硫黄泉", "nigori": "にごり湯", "kinsen": "金泉"}
+const SPRING_NAMES := {"simple": "単純泉", "soda": "炭酸泉", "enso": "塩化物泉", "sulfur": "硫黄泉", "tetsu": "含鉄泉", "nigori": "にごり湯", "sansei": "酸性泉", "kinsen": "金泉", "ginsen": "銀泉", "radium": "ラジウム泉", "shinen": "世界一深い湯"}
 
 
 ## 来てもらう条件を短い言葉に（「★3」「源泉2つ」「硫黄泉」など）

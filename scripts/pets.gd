@@ -26,7 +26,7 @@ const SPECIES := {
 		"text": "見張り（相手の勢いを削る）", "names": ["疾風", "隼丸", "そらまる"]},
 	"neko": {"name": "三毛猫", "sprite": "pet_neko", "era": "江戸", "effect": "visit", "value": 0.10,
 		"text": "客の来やすさ", "names": ["たま", "みけ", "こまち"]},
-	"inu": {"name": "洋犬", "sprite": "pet_inu", "era": "明治・大正", "effect": "xp", "value": 0.15,
+	"inu": {"name": "洋犬", "sprite": "pet_inu", "era": "明治", "effect": "xp", "value": 0.15,
 		"text": "従業員の経験", "names": ["ジョン", "ポチ", "ハチ"]},
 	"shiba": {"name": "柴犬", "sprite": "pet_shiba", "era": "現代", "effect": "fame", "value": 0.30,
 		"text": "宣伝の効き目", "names": ["こむぎ", "きなこ", "まる"]},

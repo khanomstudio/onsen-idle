@@ -81,14 +81,32 @@ func role_art(role: String) -> Array:
 # --- 温泉採掘 ---
 # 掘り始めると、留守中も含めて少しずつ深く掘り進む。目標の深さに届くと源泉が見つかる。
 # 見つけた源泉のうち一番良いものの倍率が、収入全体にかかる。
+## 源泉（浅い順）。深いほど珍しい泉質。50mまでは普通の湯、100mまで少し珍しい、200mまでレア、305mは最深の湯。
+## 掘れるのは「時代の深さ」と「採掘機の深さ」の浅いほうまで（depth_cap）
 const SPRINGS := [
-	{"id": "simple", "name": "単純泉", "depth": 200.0, "mult": 1.10, "cost": 200},
-	{"id": "soda", "name": "炭酸泉", "depth": 700.0, "mult": 1.20, "cost": 1500},
-	{"id": "sulfur", "name": "硫黄泉", "depth": 1500.0, "mult": 1.35, "cost": 8000},
-	{"id": "nigori", "name": "にごり湯", "depth": 2800.0, "mult": 1.50, "cost": 40000},
-	{"id": "kinsen", "name": "金泉", "depth": 4500.0, "mult": 1.80, "cost": 200000},
+	{"id": "simple", "name": "単純泉", "depth": 5.0, "mult": 1.10, "cost": 200},
+	{"id": "soda", "name": "炭酸泉", "depth": 12.0, "mult": 1.20, "cost": 1500},
+	{"id": "enso", "name": "塩化物泉", "depth": 20.0, "mult": 1.28, "cost": 4000},
+	{"id": "sulfur", "name": "硫黄泉", "depth": 30.0, "mult": 1.35, "cost": 8000},
+	{"id": "tetsu", "name": "含鉄泉", "depth": 40.0, "mult": 1.42, "cost": 20000},
+	{"id": "nigori", "name": "にごり湯", "depth": 50.0, "mult": 1.50, "cost": 40000},
+	{"id": "sansei", "name": "酸性泉", "depth": 70.0, "mult": 1.65, "cost": 100000},
+	{"id": "kinsen", "name": "金泉", "depth": 100.0, "mult": 1.80, "cost": 200000},
+	{"id": "ginsen", "name": "銀泉", "depth": 140.0, "mult": 1.95, "cost": 600000},
+	{"id": "radium", "name": "ラジウム泉", "depth": 200.0, "mult": 2.10, "cost": 2000000},
+	{"id": "shinen", "name": "世界一深い湯", "depth": 305.0, "mult": 2.50, "cost": 8000000},
 ]
-const DRILL_SPEED := 0.5            # 1秒に掘り進む深さ（m）。従業員1人につき +10%
+const DRILL_SPEED := 0.0055         # 1秒に掘り進む深さ（m）。従業員1人につき +10%、採掘機の Lv でも速くなる
+## 時代ごとに掘れる深さ（m）：戦国・江戸・明治・大正昭和・現代。近未来から先は 305m のまま
+const ERA_DEPTH := [30.0, 50.0, 100.0, 200.0, 305.0]
+## 採掘機（代を越えて残る）。Lv ごとに 掘れる深さ・速さ・値段の割引・次の源泉を自動で掘り始めるか・上げる値段
+const DRILL_LV := [
+	{"depth": 30.0, "speed": 1.0, "discount": 0.0, "auto": false, "cost": 0},
+	{"depth": 50.0, "speed": 1.4, "discount": 0.08, "auto": false, "cost": 20000},
+	{"depth": 100.0, "speed": 1.9, "discount": 0.16, "auto": true, "cost": 400000},
+	{"depth": 200.0, "speed": 2.5, "discount": 0.24, "auto": true, "cost": 15000000},
+	{"depth": 305.0, "speed": 3.2, "discount": 0.32, "auto": true, "cost": 400000000},
+]
 
 var coins: float = 0.0
 var baths: int = 1
@@ -97,6 +115,7 @@ var candidates: Array = []          # 雇用所に来ている人（雇う前に
 var office_level: int = 1           # 雇用所のランク（1〜OFFICE_MAX）
 var office_refresh_left: float = 0.0   # 候補が入れ替わるまでの秒数
 var depth: float = 0.0              # いま掘れている深さ（m）
+var drill_level: int = 1            # 採掘機の Lv（1〜5。代を越えて残る）
 var drilling: bool = false
 var springs: Array = []             # 見つけた源泉の id
 var skills: Array = []              # 覚えたスキルの id
@@ -255,6 +274,7 @@ func _process(delta: float) -> void:
 	if _auto_tick >= 1.0:
 		_auto_tick = 0.0
 		_run_auto()
+		_drill_machine_auto()
 	office_refresh_left -= delta
 	if office_refresh_left <= 0.0:
 		_refill_candidates()
@@ -607,7 +627,7 @@ func book_sections() -> Array:
 		e.append({"name": d["name"], "got": dish_book.has(d["id"])})
 	for d in Policies.DEV_DISHES:
 		var need: String = "と".join(d["need"].map(func(i): return Roles.INGREDIENTS[i]["name"]))
-		e.append({"name": d["name"] + "（開発）", "got": recipe_book.has(d["id"]), "hint": "%sがそろうと料理人が工夫する%s" % [need, "・明治・大正から" if int(d["min_era"]) == 2 else ("・現代から" if int(d["min_era"]) == 3 else "")]})
+		e.append({"name": d["name"] + "（開発）", "got": recipe_book.has(d["id"]), "hint": "%sがそろうと料理人が工夫する%s" % [need, "・%sから" % Eras.ERAS[int(d["min_era"])]["name"] if int(d["min_era"]) > 0 else ""]})
 	out.append({"name": "名物料理", "entries": e})
 	e = []
 	for f in Blends.FESTIVALS:
@@ -625,7 +645,7 @@ func book_sections() -> Array:
 	for id in GuestTypes.TYPES:
 		var n := int(tally.get("gt_" + id, 0))
 		var t: Dictionary = GuestTypes.TYPES[id]
-		e.append({"name": "%s（%d組）" % [t["name"], n] if n > 0 else t["name"], "got": n > 0, "hint": t["desc"] + ("・明治・大正から" if int(t["min_era"]) > 0 else "")})
+		e.append({"name": "%s（%d組）" % [t["name"], n] if n > 0 else t["name"], "got": n > 0, "hint": t["desc"] + ("・%sから" % Eras.ERAS[int(t["min_era"])]["name"] if int(t["min_era"]) > 0 else "")})
 	out.append({"name": "客のタイプ", "entries": e})
 	e = []
 	for d in IdleBonus.LIST:
@@ -819,6 +839,7 @@ func _title_met(id: String) -> bool:
 		"shinise": return generation >= 3
 		"hyakunen": return generation >= 5
 		"maboroshi": return maboroshi
+		"sekaiichi": return spring_book.has("shinen")
 	return false
 
 
@@ -1826,21 +1847,70 @@ func best_spring_name() -> String:
 	return name_
 
 
-## 次に目指す源泉（全部見つけたら空の辞書）
+## 次に目指す源泉（いま掘れる深さの中に残っていなければ空の辞書）
 func next_spring() -> Dictionary:
+	var sp := next_spring_any()
+	if sp.is_empty() or float(sp["depth"]) > depth_cap():
+		return {}
+	return sp
+
+
+## 深さの上限を気にしない、次の源泉（全部見つけたら空）
+func next_spring_any() -> Dictionary:
 	for sp in SPRINGS:
 		if not springs.has(sp["id"]):
 			return sp
 	return {}
 
 
+func drill_def() -> Dictionary:
+	return DRILL_LV[clampi(drill_level, 1, DRILL_LV.size()) - 1]
+
+
+## この時代に掘れる深さ
+func era_depth() -> float:
+	return ERA_DEPTH[clampi(generation - 1, 0, ERA_DEPTH.size() - 1)]
+
+
+## いま掘れる深さ：時代の深さと採掘機の深さの浅いほう
+func depth_cap() -> float:
+	return minf(era_depth(), float(drill_def()["depth"]))
+
+
+func drill_upgrade_cost() -> int:
+	if drill_level >= DRILL_LV.size():
+		return 0
+	return int(DRILL_LV[drill_level]["cost"])
+
+
+func can_upgrade_drill() -> bool:
+	return drill_level < DRILL_LV.size() and coins >= drill_upgrade_cost()
+
+
+func upgrade_drill() -> bool:
+	if not can_upgrade_drill():
+		return false
+	coins -= drill_upgrade_cost()
+	drill_level += 1
+	jot("採掘機が Lv%d になった（%dmまで掘れる）" % [drill_level, int(drill_def()["depth"])], true)
+	save_game()
+	changed.emit()
+	return true
+
+
+## 採掘機の Lv3 から：手が空いたら、次の源泉を自動で掘り始める（オートでなくても）
+func _drill_machine_auto() -> void:
+	if opening == "" and bool(drill_def()["auto"]) and can_start_drill():
+		start_drill()
+
+
 func drill_speed() -> float:
-	return DRILL_SPEED * (1.0 + 0.1 * staff.size()) * (1.0 + bonus("drill_speed") + blend_effect("drill_speed") + inn_effect("drill_speed"))
+	return DRILL_SPEED * float(drill_def()["speed"]) * (1.0 + 0.1 * staff.size()) * (1.0 + bonus("drill_speed") + blend_effect("drill_speed") + inn_effect("drill_speed"))
 
 
-## 採掘の値段（家訓「源泉の地図」で安くなる）
+## 採掘の値段（家訓「源泉の地図」と採掘機の Lv で安くなる）
 func spring_cost(sp: Dictionary) -> int:
-	return int(float(sp.get("cost", 0)) * (1.0 - kakun_sum("spring_discount")))
+	return int(float(sp.get("cost", 0)) * (1.0 - kakun_sum("spring_discount")) * (1.0 - float(drill_def()["discount"])))
 
 
 func can_start_drill() -> bool:
@@ -3062,6 +3132,8 @@ func _top_free_pair(free: Array) -> Array:
 
 func _load_generations(data: Dictionary) -> void:
 	generation = clampi(int(data.get("generation", 1)), 1, Eras.ERAS.size())
+	if int(data.get("era_v", 1)) < 2 and generation >= 4:   # 「明治・大正」を「明治」と「大正・昭和」に分けた：古いセーブの現代より後は1つずらす
+		generation = mini(generation + 1, Eras.ERAS.size())
 	house_rules = []
 	for r in data.get("house_rules", []):
 		if typeof(r) == TYPE_DICTIONARY and not Eras.kakun_def(str(r.get("id", ""))).is_empty():
@@ -3231,6 +3303,12 @@ const SPRING_FLAVOR := {
 	"sulfur": "においの強い名湯。湯治客がわざわざ来る（めずらしい！）",
 	"nigori": "白くにごった湯。肌がすべすべになると評判",
 	"kinsen": "鉄分で金色に光る湯。伝説の名湯",
+	"enso": "しょっぱい湯。湯冷めしにくい",
+	"tetsu": "赤茶色の湯。体の芯からあたたまる",
+	"sansei": "ぴりっと強い湯。肌がひきしまる",
+	"ginsen": "透きとおった銀色の湯。めったに出ない",
+	"radium": "ラジウムを含む湯。湯治客が遠くから来る",
+	"shinen": "305mの地の底から湧く、世界一深い湯",
 }
 
 
@@ -3712,6 +3790,8 @@ func _run_auto() -> void:
 				best_v = v
 				best = i
 		hire(best)
+	if auto_on("drill") and can_upgrade_drill() and next_spring().is_empty() and not next_spring_any().is_empty() and float(next_spring_any()["depth"]) <= era_depth():
+		upgrade_drill()   # 採掘機が浅くて、この時代の源泉に届かないとき
 	if auto_on("drill") and can_start_drill():
 		start_drill()
 	if auto_on("ads") and fame < 30.0 and can_advertise(0) and ad_cost(ad_methods()[0]) <= coins * 0.25:
@@ -3984,6 +4064,8 @@ func save_game() -> void:
 		"total_earned": total_earned,
 		"generation": generation,
 		"house_rules": house_rules,
+		"era_v": 2,
+		"drill_level": drill_level,
 		"feats": feats,
 		"rule_choices": _rule_choices,
 		"legends": legends,
@@ -4069,6 +4151,7 @@ func has_save() -> bool:
 ## 湯治の記録（Rhythm）はプレイヤー本人の記録なので消さない
 func new_game() -> void:
 	generation = 1
+	drill_level = 1
 	house_rules = []
 	legends = []
 	history = []
@@ -4157,6 +4240,7 @@ func load_game() -> void:
 				candidates.append(_load_member(c))
 
 	depth = float(data.get("depth", 0.0))
+	drill_level = clampi(int(data.get("drill_level", 1)), 1, DRILL_LV.size())
 	drilling = bool(data.get("drilling", false))
 	springs = []
 	for id in data.get("springs", []):

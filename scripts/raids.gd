@@ -23,7 +23,8 @@ const LOSS_SEC := 15.0            # 破られたときに減る売上
 const ENEMIES := {
 	"戦国": [{"name": "猪の群れ", "sprite": "boar", "tint": Color(1, 1, 1)}, {"name": "野盗", "sprite": "body_guard", "tint": Color(0.45, 0.4, 0.4)}],
 	"江戸": [{"name": "狼の群れ", "sprite": "boar", "tint": Color(0.6, 0.62, 0.7)}, {"name": "盗賊", "sprite": "body_guard", "tint": Color(0.35, 0.35, 0.45)}],
-	"明治・大正": [{"name": "熊の群れ", "sprite": "bear", "tint": Color(1, 1, 1)}, {"name": "化け狸の一団", "sprite": "tanuki", "tint": Color(0.8, 0.7, 1.0)}],
+	"明治": [{"name": "熊の群れ", "sprite": "bear", "tint": Color(1, 1, 1)}, {"name": "化け狸の一団", "sprite": "tanuki", "tint": Color(0.8, 0.7, 1.0)}],
+	"大正・昭和": [{"name": "野犬の群れ", "sprite": "boar", "tint": Color(0.75, 0.65, 0.5)}, {"name": "押し売り", "sprite": "body_guard", "tint": Color(0.5, 0.45, 0.4)}],
 	"現代": [{"name": "猿の大群", "sprite": "monkey", "tint": Color(1, 1, 1)}, {"name": "ならず者", "sprite": "body_guard", "tint": Color(0.4, 0.4, 0.4)}],
 	"近未来": [{"name": "暴走ロボット", "sprite": "body_engineer", "tint": Color(0.55, 0.7, 1.0)}],
 	"宇宙": [{"name": "宇宙クラゲ", "sprite": "monkey", "tint": Color(0.8, 0.55, 1.0)}],

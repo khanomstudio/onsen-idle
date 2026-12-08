@@ -15,7 +15,7 @@ const SHARDS := [
 		"line": "三つめの泉の底で、ひとしずくだけ色のちがう湯が光っていた"},
 	{"id": "yufuda", "era": "江戸", "name": "古い湯札", "need": {"spring": "sulfur", "stars": 4},
 		"line": "硫黄の湯けむりの奥から、見たことのない宿の名が入った湯札が出てきた"},
-	{"id": "komonjo", "era": "明治・大正", "name": "湯の古文書", "need": {"blend": 1, "stars": 4},
+	{"id": "komonjo", "era": "明治", "name": "湯の古文書", "need": {"blend": 1, "stars": 4},
 		"line": "湯を混ぜていた番頭が、蔵の奥で『幻の湯』と書かれた古文書を見つけた"},
 	{"id": "kiroku", "era": "現代", "name": "泉質の記録", "need": {"springs": 5},
 		"line": "五つの泉を調べると、どれにも同じ、名前のない成分がわずかに混じっていた"},
