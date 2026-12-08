@@ -361,7 +361,7 @@ func _update_hover() -> void:
 	var at := Vector2.ZERO
 	for g in _guests:
 		if is_instance_valid(g) and g.visible and not g.get_meta("greeted", false) and _rect(g).has_point(p):
-			text = "あいさつ"
+			text = "あいさつ" + ("（%s）" % g.get_meta("gtype") if g.has_meta("gtype") else "")
 			at = g.position + Vector2(-10, -20)
 			break
 	if text == "":
@@ -479,8 +479,16 @@ func _sync_skins() -> void:
 
 
 ## 景色を歩く客の絵：宿の浴衣（お土産屋で選ぶ）で、髪の色ちがい。たまにおじいさん
-func _guest_tex(soak := false) -> String:
+func _guest_tex(soak := false, gtype := "") -> String:
 	var kinds: Array = []
+	var wanted: Array = GameState.GuestTypes.get_def(gtype).get("kinds", [])   # 客のタイプに合う絵から選ぶ（なければだれでも）
+	for k in wanted:
+		if soak and not ResourceLoader.exists(CHIBI + "guest_%s_bath.png" % k):
+			continue
+		if GUEST_WC.has(k) and ResourceLoader.exists(CHIBI + "guest_%s_left.png" % k):
+			kinds.append(k)
+	if not kinds.is_empty():
+		return "wc:" + str(kinds[_rng.randi_range(0, kinds.size() - 1)])
 	for k in GUEST_WC:
 		if soak and not ResourceLoader.exists(CHIBI + "guest_%s_bath.png" % k):   # 湯につかる客は、湯につかった絵のある人から
 			continue
@@ -711,10 +719,19 @@ func _on_guest_visit(visit: Dictionary) -> void:
 	if _guests.size() >= _max_guests():
 		return
 	var shop: bool = visit["uses"].has("shop")
-	var tex := _guest_tex(true)
+	var gtype := str(visit.get("type", ""))
+	var tex := _guest_tex(true, gtype)
 	_spawn_guest(tex, 0.0, true, shop)
+	_tag_guest(gtype)
 	for i in range(1, int(visit.get("party", 1))):   # 連れ（いっしょに歩くだけ）
-		_spawn_guest("", 0.5 * i)
+		_spawn_guest(_guest_tex(false, gtype), 0.5 * i)
+		_tag_guest(gtype)
+
+
+## いま出した客に、客のタイプ（マウスを乗せると「あいさつ（家族連れ）」）を付ける
+func _tag_guest(gtype: String) -> void:
+	if gtype != "" and not _guests.is_empty():
+		_guests[_guests.size() - 1].set_meta("gtype", str(GameState.GuestTypes.get_def(gtype).get("name", "")))
 
 
 ## 客が施設を使って払った：その建物の上に「+○円 入浴料」
