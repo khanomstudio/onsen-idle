@@ -613,6 +613,8 @@ func annex_effect(kind: String) -> float:
 		v += float(eff.get(kind, 0.0))
 		if kind == "pay_bath" and Rhythm.totonoi_left > 0.0:   # 砂むし場など：ととのい中だけ上乗せ
 			v += float(eff.get("totonoi_bath", 0.0))
+		if kind == "pay_shop" and str(daily().get("name", "")) == "市の日":   # 市の屋台：市の日だけ上乗せ
+			v += float(eff.get("ichi_shop", 0.0))
 	return v
 
 
@@ -2247,6 +2249,8 @@ func _tick_ingredients(seconds: float) -> void:
 	var use := role_sum("cook") * Roles.COOK_USE * seconds
 	for id in Roles.INGREDIENTS:
 		var have := float(ingredients.get(id, 0.0)) + role_sum("produce_" + id) * seconds
+		if annex_effect("grow_" + id) > 0.0:   # 畑・釣り堀：その役割の人がいなくても少しずつとれる
+			have += Annexes.GROW_PER_SEC * seconds * (1.0 + (annex_effect("grow_" + id) if role_sum("produce_" + id) > 0.0 else 0.0))
 		ingredients[id] = clampf(have - use, 0.0, Roles.INGREDIENT_CAP)
 
 
@@ -2432,13 +2436,18 @@ func equip(member_index: int, key: String) -> bool:
 	return true
 
 
+## 強化の値段（鍛冶屋があると安い）
+func enhance_cost(key: String) -> int:
+	return int(Items.enhance_cost(key) * (1.0 - annex_effect("enhance_discount")))
+
+
 ## 強化：お金を払って +1。成功したら新しいキーを、失敗なら空を返す
 ## member_index >= 0 なら、その人が装備している物を強化する
 func enhance(key: String, member_index: int = -1) -> String:
 	var p := Items.parse(key)
 	if p["plus"] >= Items.MAX_PLUS:
 		return ""
-	var cost := Items.enhance_cost(key)
+	var cost := enhance_cost(key)
 	if coins < cost:
 		return ""
 	if member_index < 0 and int(items.get(key, 0)) <= 0:
@@ -4116,7 +4125,7 @@ const QUEST_LOG_MAX := 6
 
 ## 遠征の能力 {attack, defense, speed, dig, eye}
 func combat(member: Dictionary) -> Dictionary:
-	var lv := (1.0 + 0.04 * (int(member["level"]) - 1)) * (1.0 + kakun_sum("quest_power"))
+	var lv := (1.0 + 0.04 * (int(member["level"]) - 1)) * (1.0 + kakun_sum("quest_power") + annex_effect("quest_power"))
 	var it: String = member.get("item", "")
 	var hunt := float(Quests.ROLE_HUNT.get(member["role"], 1.0))
 	var dig := float(Quests.ROLE_DIG.get(member["role"], 1.0))

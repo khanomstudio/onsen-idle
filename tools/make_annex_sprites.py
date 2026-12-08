@@ -21,6 +21,12 @@ SPECS = {
     "sunamushi": ((140, 110, 70), (226, 200, 150), (250, 220, 120), "open"),
     "yumomi": ((107, 70, 48), (216, 185, 138), (124, 196, 224), "open"),
     "yunohana": ((60, 80, 60), (236, 230, 210), (255, 255, 240), "house"),
+    "chaya": ((180, 60, 50), (216, 185, 138), (232, 154, 160), "open"),
+    "hatake": ((91, 138, 74), (140, 100, 60), (232, 195, 90), "field"),
+    "ichi": ((200, 70, 60), (216, 185, 138), (232, 195, 90), "open"),
+    "tsuribori": ((70, 60, 52), (74, 156, 196), (244, 239, 230), "pond"),
+    "sakagura": ((40, 40, 44), (244, 239, 230), (107, 70, 48), "house"),
+    "kaji": ((70, 62, 58), (150, 140, 128), (240, 120, 40), "house"),
 }
 
 
@@ -34,6 +40,21 @@ def building(roof, wall, mark, shape):
         d.rectangle([11, 8, 14, 11], fill=mark)
         return im
     base_top = 10
+    if shape == "field":   # 畝の並ぶ畑と、かかし
+        for i, y in enumerate(range(13, 22, 3)):
+            d.rectangle([1, y, 24, y + 1], fill=wall)
+            d.rectangle([1, y + 2, 24, y + 2], fill=roof)
+        d.rectangle([12, 4, 13, 13], fill=(107, 70, 48))
+        d.rectangle([9, 6, 16, 7], fill=(107, 70, 48))
+        d.ellipse([10, 1, 15, 5], fill=mark, outline=INK)
+        return im
+    if shape == "pond":   # 木の柵のついた池と小屋根
+        d.ellipse([1, 12, 24, 21], fill=wall, outline=INK)
+        d.ellipse([5, 14, 12, 17], fill=(124, 196, 224))
+        d.polygon([(15, 8), (20, 3), (25, 8)], fill=roof, outline=INK)
+        d.rectangle([16, 8, 17, 14], fill=(107, 70, 48))
+        d.rectangle([23, 8, 24, 14], fill=(107, 70, 48))
+        return im
     if shape == "open":   # 柱と屋根だけ。下に湯や砂
         d.polygon([(1, base_top), (13, 3), (24, base_top)], fill=roof, outline=INK)
         for x in (3, 21):
