@@ -10,6 +10,8 @@
   2. 残った部分のうち、絵の真ん中（体）とつながる一番大きなかたまりだけを残す（離れた飛び散りは消える）
 - 余白を切り、高さ HEIGHT px に縮めて PNG で保存する。元の大きな絵はリポジトリに入れない。
 - 背景透過の PNG（透明の部分がある絵）は切り抜かず、余白を切って縮めるだけ。--white などは効かない。
+- --center X：元の絵で体の真ん中が x=X にそろえてあるとき、左右の余白を X を真ん中にして同じ幅で切る
+  （片側だけの髪の束や飾りで体が横にずれないように）。Bスタイルの全身は --center 512。
 """
 import argparse
 from pathlib import Path
@@ -104,7 +106,7 @@ def cut(im: Image.Image) -> Image.Image:
     return res.crop(box) if box else res
 
 
-def from_alpha(im: Image.Image) -> Image.Image:
+def from_alpha(im: Image.Image, center=None) -> Image.Image:
     """背景透過で作った絵：切り抜きはせず、ほぼ透明のちりを消し、ほぼ不透明を不透明にして余白を切る"""
     rgba = np.asarray(im.convert("RGBA")).copy()
     a = rgba[..., 3]
@@ -112,6 +114,9 @@ def from_alpha(im: Image.Image) -> Image.Image:
     a[a >= ALPHA_SOLID] = 255
     res = Image.fromarray(rgba, "RGBA")
     box = res.getchannel("A").point(lambda v: 255 if v > 8 else 0).getbbox()
+    if box and center is not None:   # 体の真ん中を中心に、左右同じ幅で切る
+        half = max(center - box[0], box[2] - center)
+        box = (center - half, box[1], center + half, box[3])
     return res.crop(box) if box else res
 
 
@@ -124,6 +129,8 @@ def main():
                     help="背景がまっ白な絵用：紙とみなす白をきびしくする（白髪や色白の顔が消えるとき）")
     ap.add_argument("--gaps", action="store_true",
                     help="--white といっしょに：腕と体のすきまに残った白い紙を抜く（白髪のてっぺんが欠けるときは付けない）")
+    ap.add_argument("--center", type=int, default=None,
+                    help="背景透過の絵で、体の真ん中の x（元の絵の px）。左右をこの x を中心に同じ幅で切る")
     args = ap.parse_args()
     if args.white:
         global PAPER_MIN, PAPER_SAT, STRICT_MIN, STRICT_SAT, CLOSE_R, PURE_CUT
@@ -131,7 +138,7 @@ def main():
         PURE_CUT = args.gaps
     src = Image.open(args.src)
     if src.mode in ("RGBA", "LA") or "transparency" in src.info:
-        im = from_alpha(src)   # 背景透過の絵は切り抜かない
+        im = from_alpha(src, args.center)   # 背景透過の絵は切り抜かない
     else:
         im = cut(src)
     s = HEIGHT / im.height
