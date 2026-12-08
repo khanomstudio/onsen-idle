@@ -39,6 +39,7 @@ const StaffTraits := preload("res://scripts/staff_traits.gd")
 const Roles := preload("res://scripts/roles.gd")
 const Licenses := preload("res://scripts/licenses.gd")
 const Eras := preload("res://scripts/eras.gd")
+const Heirlooms := preload("res://scripts/heirlooms.gd")
 const Quests := preload("res://scripts/quests.gd")
 const Famous := preload("res://scripts/famous.gd")
 const Maboroshi := preload("res://scripts/maboroshi.gd")
@@ -110,6 +111,7 @@ var _last_rep := 0
 # 代替わり（代を越えて残るもの）
 var generation: int = 1             # いまが何代目か（時代は Eras.era(generation)）
 var house_rules: Array = []         # 代々の家訓 [{id, generation, era}]（代を譲るときに1つずつ増える）
+var heirlooms: Array = []           # 時代の遺産 [{id, generation, era}]（代を譲るときに1つずつ増える。scripts/heirlooms.gd）
 var feats: Dictionary = {}          # この代の功績（家訓の候補を決める）: 名前 → 数
 var _rule_choices: Array = []       # いま出ている家訓の候補（代を譲るまで同じものを出す）
 var legends: Array = []             # 伝説の従業員 [{name, role, stats, talents, generation, spouse?}]
@@ -2455,12 +2457,17 @@ func era() -> Dictionary:
 	return Eras.era(generation)
 
 
+## いまの時代を終えたときに選べる時代の遺産（3つ）
+func heirloom_choices() -> Array:
+	return Heirlooms.choices(generation - 1)
+
+
 func is_last_era() -> bool:
 	return generation >= Eras.ERAS.size()
 
 
 func kakun_sum(key: String) -> float:
-	return Eras.kakun_sum(house_rules, key)
+	return Eras.kakun_sum(house_rules, key) + Heirlooms.sum(heirlooms, key)   # 家訓と時代の遺産
 
 
 ## 功績を1つ数える（おもてなし・追い払い・遠征の成功など）
@@ -2642,7 +2649,8 @@ func era_goal_met() -> bool:
 
 
 ## 代を譲る。rule_id は候補から選んだ家訓、legend_indices の従業員（最大 MAX_LEGENDS 人）が伝説になる
-func succeed(rule_id: String, legend_indices: Array = []) -> bool:
+## heir_id は時代の遺産（その時代の3つから。空や違うものなら1つ目が残る）
+func succeed(rule_id: String, legend_indices: Array = [], heir_id: String = "") -> bool:
 	if not era_goal_met() or not rule_choices().has(rule_id):
 		return false
 	var chosen := []
@@ -2663,9 +2671,13 @@ func succeed(rule_id: String, legend_indices: Array = []) -> bool:
 		names.append(m["name"])
 	var rule := {"id": rule_id, "generation": generation, "era": era()["name"]}
 	house_rules.append(rule)
+	var heirs := heirloom_choices()
+	if not heirs.any(func(h): return h["id"] == heir_id):
+		heir_id = heirs[0]["id"]
+	heirlooms.append({"id": heir_id, "generation": generation, "era": era()["name"]})
 	history.append({
 		"generation": generation, "era": era()["name"], "earned": total_earned,
-		"stars": stars(), "springs": springs.size(), "legends": names, "rule": rule_id,
+		"stars": stars(), "springs": springs.size(), "legends": names, "rule": rule_id, "heir": heir_id,
 		"events": gen_highlights(4),
 	})
 	var letters := _make_letters()
@@ -2685,7 +2697,7 @@ func _reset_generation() -> void:
 	bout_target = 0.0   # 代が替わったら、湯比べは新しいライバルと始め直す
 	gen_log = []
 	gen_started = Time.get_unix_time_from_system()
-	coins = 0.0
+	coins = kakun_sum("start_coins")   # 千両箱など
 	total_earned = 0.0
 	_last_rep = 0
 	baths = 1 + int(kakun_sum("start_baths"))
@@ -3062,6 +3074,10 @@ func _top_free_pair(free: Array) -> Array:
 
 func _load_generations(data: Dictionary) -> void:
 	generation = clampi(int(data.get("generation", 1)), 1, Eras.ERAS.size())
+	heirlooms = []
+	for r in data.get("heirlooms", []):
+		if typeof(r) == TYPE_DICTIONARY and not Heirlooms.get_def(str(r.get("id", ""))).is_empty():
+			heirlooms.append({"id": str(r["id"]), "generation": int(r.get("generation", 1)), "era": str(r.get("era", ""))})
 	house_rules = []
 	for r in data.get("house_rules", []):
 		if typeof(r) == TYPE_DICTIONARY and not Eras.kakun_def(str(r.get("id", ""))).is_empty():
@@ -3984,6 +4000,7 @@ func save_game() -> void:
 		"total_earned": total_earned,
 		"generation": generation,
 		"house_rules": house_rules,
+		"heirlooms": heirlooms,
 		"feats": feats,
 		"rule_choices": _rule_choices,
 		"legends": legends,
@@ -4070,6 +4087,7 @@ func has_save() -> bool:
 func new_game() -> void:
 	generation = 1
 	house_rules = []
+	heirlooms = []
 	legends = []
 	history = []
 	gen_log = []
