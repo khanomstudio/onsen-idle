@@ -15,13 +15,14 @@ const EVENT_HEIGHT := 64     # 宿の上に出るイベント帯の高さ（左�
 const EVENT_GAP := 8
 const BAR_SIZE := Vector2(660, 76)
 const BIG_SIZE := Vector2i(1200, 720)   # のれんを押したときの大きな画面（宿場）
+const SPRING_EXTRA := 64                # 温泉のタブは、湯船と採掘の行のぶん宿場より背を高く
 const MENU_H := 92                      # 大きな画面のいちばん下の、大きなボタンの段の高さ
 const TABS := [
-	{"id": "inn", "icon": "⌂", "name": "宿", "seal": Color(0.22, 0.3, 0.5), "desc": "宿場：お金・湯船・方針・宣伝・頼みごと・図鑑・日記など"},
-	{"id": "onsen", "icon": "♨", "name": "温泉", "seal": Color(0.72, 0.24, 0.16), "desc": "湯の帳面：源泉を掘る・湯を混ぜる"},
-	{"id": "staff", "icon": "☺", "name": "従業員", "seal": Color(0.25, 0.45, 0.3), "desc": "従業員の顔ぶれ・雇用所・配置・遠征"},
+	{"id": "inn", "icon": "⌂", "name": "宿", "seal": Color(0.22, 0.3, 0.5), "desc": "宿場：お金・時代・オート・頼みごと・宣伝・評価・スキル・方針・休憩"},
+	{"id": "onsen", "icon": "♨", "name": "温泉", "seal": Color(0.72, 0.24, 0.16), "desc": "温泉：湯船を増やす・源泉を掘る・湯の勢い・湯を混ぜる"},
+	{"id": "staff", "icon": "☺", "name": "従業員", "seal": Color(0.25, 0.45, 0.3), "desc": "従業員の顔ぶれ・雇用所・配置・遠征・ペット"},
 	{"id": "shop", "icon": "✿", "name": "お店", "seal": Color(0.6, 0.25, 0.45), "desc": "お土産屋：装備の仕入れと、客のお土産"},
-	{"id": "settings", "icon": "⚙", "name": "設定", "seal": Color(0.4, 0.37, 0.33), "desc": "セーブ・設定・TOPへ"},
+	{"id": "records", "icon": "✎", "name": "記録", "seal": Color(0.4, 0.37, 0.33), "desc": "宿の図鑑・女将の日記・宿の日誌・年表"},
 ]
 const STEP_HEIGHT := 44                 # 大きな画面の下の「次にやること」の行   # 景色のときの小さな宿場（お金と、女将の「次にやること」）
 
@@ -88,6 +89,10 @@ var _notice_tween: Tween
 var _notice_on := false
 var _upgrade_button: Button
 var _hire_button: Button
+var _build_button: Button           # 宿のタブ：次に建てる建物
+var _pool_label: Label
+var _spring_body: VBoxContainer
+var _record_panel: Panel            # 記録のタブ：図鑑・日記・日誌・年表
 var _drill_label: Label
 var _drill_button: Button
 var _baths_row: HBoxContainer
@@ -363,16 +368,15 @@ func _build_ui() -> void:
 	columns.add_theme_constant_override("separation", 16)
 	_inn.add_child(columns)
 
-	# --- 左：お金と湯船 ---
+	# 宿のタブ：左にお金と宿のことのボタン、右に従業員の顔ぶれ。
+	# 温泉（湯船・採掘）・従業員（雇用所・遠征・ペット）・記録（図鑑・日記・日誌）のボタンは、それぞれの下のタブへ
 	var left := VBoxContainer.new()
 	left.custom_minimum_size = Vector2(LEFT_WIDTH, 0)
+	left.add_theme_constant_override("separation", 3)
 	columns.add_child(left)
 
 	var coin_row := HBoxContainer.new()
 	left.add_child(coin_row)
-	# 宿のいろいろな画面へのボタン（右の列の下にまとめる。左の列を広げないように）
-	var menu_row := HBoxContainer.new()
-	menu_row.add_theme_constant_override("separation", 3)
 	_coin_label = Label.new()
 	_coin_label.add_theme_font_size_override("font_size", 22)
 	_coin_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -389,30 +393,6 @@ func _build_ui() -> void:
 	_auto_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_auto_button.pressed.connect(func(): _open_overlay(_auto_panel, not _auto_panel.visible))
 	coin_row.add_child(_auto_button)
-	_ad_button = Button.new()
-	_ad_button.add_theme_font_size_override("font_size", 12)
-	_ad_button.tooltip_text = "宣伝：時代に合わせた宣伝で知名度を上げる"
-	_ad_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	_ad_button.pressed.connect(func(): _open_overlay(_ad_panel, not _ad_panel.visible))
-	menu_row.add_child(_ad_button)
-	_req_button = Button.new()
-	_req_button.add_theme_font_size_override("font_size", 12)
-	_req_button.tooltip_text = "頼みごと：女将や村の衆、お客さんからの頼み"
-	_req_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	_req_button.pressed.connect(func(): _open_overlay(_req_panel, not _req_panel.visible))
-	menu_row.add_child(_req_button)
-	_book_button = Button.new()
-	_book_button.add_theme_font_size_override("font_size", 12)
-	_book_button.tooltip_text = "宿の図鑑：泉質・湯・名物客・ペット・料理・祭り・時代"
-	_book_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	_book_button.pressed.connect(func(): _open_overlay(_book_panel, not _book_panel.visible))
-	menu_row.add_child(_book_button)
-	_story_button = Button.new()
-	_story_button.add_theme_font_size_override("font_size", 12)
-	_story_button.tooltip_text = "女将の日記：代々の女将が書きついだ話"
-	_story_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	_story_button.pressed.connect(func(): _open_story(not _story_panel.visible))
-	menu_row.add_child(_story_button)
 
 	_rate_label = Label.new()
 	left.add_child(_rate_label)
@@ -421,113 +401,85 @@ func _build_ui() -> void:
 	_baths_row.custom_minimum_size = Vector2(0, 16)
 	left.add_child(_baths_row)
 
-	_upgrade_button = Button.new()
-	_upgrade_button.pressed.connect(func(): GameState.buy_bath() if GameState.has_built("pool") else GameState.build("pool"))
-	left.add_child(_upgrade_button)
+	# 次に建てる建物（全部建てたらしまう）
+	_build_button = Button.new()
+	_build_button.pressed.connect(func(): GameState.build(GameState.next_building()))
+	left.add_child(_build_button)
 
-	var hire_row := HBoxContainer.new()
-	left.add_child(hire_row)
-	_hire_button = Button.new()
-	_hire_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_hire_button.pressed.connect(func(): _open_overlay(_office_panel, true) if GameState.has_built("office") else GameState.build("office"))
-	hire_row.add_child(_hire_button)
-	_quest_button = Button.new()
-	_quest_button.custom_minimum_size = Vector2(80, 0)
-	_quest_button.tooltip_text = "遠征：採掘と討伐のクエスト"
-	_quest_button.pressed.connect(func(): _open_overlay(_quest_panel, not _quest_panel.visible))
-	hire_row.add_child(_quest_button)
-	_journal_button = Button.new()
-	_journal_button.custom_minimum_size = Vector2(64, 0)
-	_journal_button.tooltip_text = "宿の日誌：留守番日誌と遠征の土産話"
-	_journal_button.pressed.connect(func(): _open_overlay(_journal_panel, not _journal_panel.visible))
-	hire_row.add_child(_journal_button)
-	var post_button := Button.new()
-	post_button.text = "配置"
-	post_button.tooltip_text = "従業員を湯・食事・宿泊・お土産屋・見張りに配置する"
-	post_button.pressed.connect(func(): _open_overlay(_post_panel, not _post_panel.visible))
-	menu_row.add_child(post_button)
-	_pet_button = Button.new()
-	_pet_button.text = "ペット"
-	_pet_button.tooltip_text = "ペット：懐いた動物や迷い子を飼って、名前をつけてかわいがる"
-	_pet_button.pressed.connect(func(): _open_overlay(_pet_panel, not _pet_panel.visible))
-	menu_row.add_child(_pet_button)
+	# 宿のことのボタン：3つずつ2段
+	var grid := GridContainer.new()
+	grid.columns = 3
+	grid.add_theme_constant_override("h_separation", 4)
+	grid.add_theme_constant_override("v_separation", 3)
+	left.add_child(grid)
+	_req_button = Button.new()
+	_req_button.tooltip_text = "頼みごと：女将や村の衆、お客さんからの頼み"
+	_req_button.pressed.connect(func(): _open_overlay(_req_panel, not _req_panel.visible))
+	_ad_button = Button.new()
+	_ad_button.tooltip_text = "宣伝：時代に合わせた宣伝で知名度を上げる"
+	_ad_button.pressed.connect(func(): _open_overlay(_ad_panel, not _ad_panel.visible))
+	_rating_button = Button.new()
+	_rating_button.tooltip_text = "宿・温泉・料理の評価。改装・台所・足湯・内湯"
+	_rating_button.pressed.connect(func(): _open_overlay(_rating_panel, not _rating_panel.visible))
+	_skill_button = Button.new()
+	_skill_button.tooltip_text = "宿スキル：評判ポイントで覚える"
+	_skill_button.pressed.connect(func(): _set_skills_open(not _skill_panel.visible))
+	var policy_button := Button.new()
+	policy_button.text = "方針"
+	policy_button.tooltip_text = "宿の方針と名物料理（★2から）"
+	policy_button.pressed.connect(func(): _open_overlay(_policy_panel, not _policy_panel.visible))
+	_rest_button = Button.new()
+	_rest_button.tooltip_text = "あなたの作業と休憩。休むと宿がととのう"
+	_rest_button.pressed.connect(func(): _open_overlay(_rest_panel, not _rest_panel.visible))
+	for b in [_req_button, _ad_button, _rating_button, _skill_button, policy_button, _rest_button]:
+		b.add_theme_font_size_override("font_size", 12)
+		b.custom_minimum_size = Vector2(0, 28)
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.clip_text = true
+		grid.add_child(b)
 
-	var drill_row := HBoxContainer.new()
-	left.add_child(drill_row)
-	_drill_label = Label.new()
-	_drill_label.add_theme_font_size_override("font_size", 13)
-	_drill_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	drill_row.add_child(_drill_label)
-	_drill_button = Button.new()
-	_drill_button.pressed.connect(func(): GameState.start_drill() if not GameState.next_spring().is_empty() else GameState.upgrade_drill())
-	drill_row.add_child(_drill_button)
-	var spring_button := Button.new()
-	spring_button.text = "湯"
-	spring_button.tooltip_text = "湯の帳面：湯の勢い・復活祭・湯のブレンド"
-	spring_button.pressed.connect(func(): _open_overlay(_spring_panel, not _spring_panel.visible))
-	drill_row.add_child(spring_button)
-
-	# --- 右：従業員 ---
+	# --- 右：従業員の顔ぶれ ---
 	var right := VBoxContainer.new()
 	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	columns.add_child(right)
-
-	var header := HBoxContainer.new()
-	header.add_theme_constant_override("separation", 2)   # ボタンが多いので詰めて、宿場の枠に収める
-	right.add_child(header)
-
 	_staff_title = Label.new()
-	_staff_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_staff_title.clip_text = true   # ボタンが増えても見出しがはみ出さないように
+	_staff_title.clip_text = true
 	_staff_title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	_staff_title.custom_minimum_size = Vector2(40, 0)
-	header.add_child(_staff_title)
-
-	_rest_button = Button.new()
-	_rest_button.add_theme_font_size_override("font_size", 12)
-	_rest_button.tooltip_text = "あなたの作業と休憩。休むと宿がととのう"
-	_rest_button.pressed.connect(func(): _open_overlay(_rest_panel, not _rest_panel.visible))
-	header.add_child(_rest_button)
-
-	_rating_button = Button.new()
-	_rating_button.add_theme_font_size_override("font_size", 12)
-	_rating_button.pressed.connect(func(): _open_overlay(_rating_panel, not _rating_panel.visible))
-	header.add_child(_rating_button)
-
-	_skill_button = Button.new()
-	_skill_button.add_theme_font_size_override("font_size", 12)
-	_skill_button.pressed.connect(func(): _set_skills_open(not _skill_panel.visible))
-	header.add_child(_skill_button)
-
-	var close_button := Button.new()
-	close_button.text = "▼"
-	close_button.tooltip_text = "宿場を閉じて、景色だけにする"
-	close_button.pressed.connect(_set_desk.bind(false))
-	header.add_child(close_button)
-
-	var system_button := Button.new()
-	system_button.text = "≡"
-	system_button.tooltip_text = "システム（セーブ・TOPへ戻る・最初から・設定・終了）"
-	system_button.pressed.connect(func(): _open_overlay(_system_panel, not _system_panel.visible))
-	header.add_child(system_button)
-
+	right.add_child(_staff_title)
 	var scroll := ScrollContainer.new()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	right.add_child(scroll)
-
 	_staff_list = VBoxContainer.new()
 	_staff_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_staff_list.add_theme_constant_override("separation", 2)
 	scroll.add_child(_staff_list)
-	right.add_child(menu_row)
-	for b in menu_row.get_children():
-		b.add_theme_font_size_override("font_size", 12)
-		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		b.size_flags_vertical = Control.SIZE_FILL
-	# 並び：配置・ペット・頼み・宣伝・図鑑・日記
-	for pair in [[post_button, 0], [_pet_button, 1], [_req_button, 2], [_ad_button, 3]]:
-		menu_row.move_child(pair[0], pair[1])
+
+	# ほかのタブに置くボタン（置き場所の画面を作るときに並べる）
+	_upgrade_button = Button.new()
+	_upgrade_button.pressed.connect(func(): GameState.buy_bath() if GameState.has_built("pool") else GameState.build("pool"))
+	_drill_label = Label.new()
+	_drill_label.add_theme_font_size_override("font_size", 13)
+	_drill_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_drill_label.clip_text = true
+	_drill_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_drill_button = Button.new()
+	_drill_button.pressed.connect(func(): GameState.start_drill() if not GameState.next_spring().is_empty() else GameState.upgrade_drill())
+	_hire_button = Button.new()
+	_hire_button.tooltip_text = "人を雇う・雇用所を広げる"
+	_hire_button.pressed.connect(func(): _open_overlay(_office_panel, true) if GameState.has_built("office") else GameState.build("office"))
+	_quest_button = Button.new()
+	_quest_button.tooltip_text = "遠征：採掘と討伐のクエスト"
+	_quest_button.pressed.connect(func(): _open_overlay(_quest_panel, true))
+	_pet_button = Button.new()
+	_pet_button.tooltip_text = "ペット：懐いた動物や迷い子を飼って、名前をつけてかわいがる"
+	_pet_button.pressed.connect(func(): _open_overlay(_pet_panel, true))
+	_journal_button = Button.new()
+	_journal_button.pressed.connect(func(): _open_overlay(_journal_panel, true))
+	_book_button = Button.new()
+	_book_button.pressed.connect(func(): _open_overlay(_book_panel, true))
+	_story_button = Button.new()
+	_story_button.pressed.connect(func(): _open_story(true))
 
 	_build_event_bar()
 	_build_skill_panel()
@@ -554,10 +506,11 @@ func _build_ui() -> void:
 	_build_req_panel()
 	_build_book_panel()
 	_build_story_panel()
+	_build_record_panel()
 	_build_opening_panel()
 	_build_big_ui()
 	var theme := _make_theme()
-	for c in [_inn, _skill_panel, _equip_panel, _staff_skill_panel, _profile_panel, _office_panel, _rest_panel, _career_panel, _rating_panel, _era_panel, _quest_panel, _auto_panel, _journal_panel, _system_panel, _title_panel, _skin_panel, _shop_panel, _staff_hub, _spring_panel, _policy_panel, _post_panel, _ad_panel, _pet_panel, _req_panel, _book_panel, _story_panel, _open_panel, _bar, _big_ui, _event_panel]:
+	for c in [_inn, _skill_panel, _equip_panel, _staff_skill_panel, _profile_panel, _office_panel, _rest_panel, _career_panel, _rating_panel, _era_panel, _quest_panel, _auto_panel, _journal_panel, _system_panel, _title_panel, _skin_panel, _shop_panel, _staff_hub, _spring_panel, _policy_panel, _post_panel, _ad_panel, _pet_panel, _req_panel, _book_panel, _story_panel, _open_panel, _record_panel, _bar, _big_ui, _event_panel]:
 		c.theme = theme
 		c.z_index = UI_Z   # 景色（湯船の客・浮かぶ金額などは z_index が上がる）より手前に
 	# 生成りの札・和紙の画面では、文字の影を付けない（影がにじんで読みにくくなる）
@@ -1568,7 +1521,7 @@ func _set_skills_open(open: bool) -> void:
 
 ## 宿パネルの上に重ねる画面（スキル・装備・評価）を1つだけ開く。open=false で閉じる
 func _open_overlay(panel: Panel, open: bool) -> void:
-	for p in [_skill_panel, _equip_panel, _rating_panel, _staff_skill_panel, _profile_panel, _office_panel, _rest_panel, _career_panel, _era_panel, _quest_panel, _auto_panel, _journal_panel, _system_panel, _title_panel, _skin_panel, _shop_panel, _staff_hub, _spring_panel, _policy_panel, _post_panel, _ad_panel, _pet_panel, _req_panel, _book_panel, _story_panel, _open_panel]:
+	for p in [_skill_panel, _equip_panel, _rating_panel, _staff_skill_panel, _profile_panel, _office_panel, _rest_panel, _career_panel, _era_panel, _quest_panel, _auto_panel, _journal_panel, _system_panel, _title_panel, _skin_panel, _shop_panel, _staff_hub, _spring_panel, _policy_panel, _post_panel, _ad_panel, _pet_panel, _req_panel, _book_panel, _story_panel, _open_panel, _record_panel]:
 		p.visible = open and p == panel
 	if _desk_open and panel != null:
 		var hub := _tab_panel(_tab)
@@ -1577,7 +1530,7 @@ func _open_overlay(panel: Panel, open: bool) -> void:
 				if _tab_panel(t["id"]) == panel:
 					_tab = t["id"]
 		elif panel == hub:
-			_tab = ""
+			_tab = "inn"   # タブの画面を閉じたら、宿のタブ（いつもの画面）に戻る
 		elif hub != null:   # 従業員・お店などから開いた画面を閉じたら、その画面へ戻る
 			_open_overlay(hub, true)
 			return
@@ -1590,7 +1543,7 @@ func _open_overlay(panel: Panel, open: bool) -> void:
 
 ## 宿場を開く／閉じる（閉じると景色が主役で、下に小さな宿場だけ）
 func _set_desk(open: bool) -> void:
-	_tab = ""
+	_tab = "inn" if open else ""   # 大きな画面は、はじめから宿のタブを開いておく（1回押す手間をはぶく）
 	if _desk_open != open:
 		_desk_open = open
 		var win := get_window()
@@ -2429,7 +2382,7 @@ func _star_text(n: int) -> String:
 
 func _refresh_rating() -> void:
 	var st := GameState.stars()
-	_rating_button.text = "★%d" % st
+	_rating_button.text = "評価★%d" % st
 	_rating_panel.position = _inn.position
 	if not _rating_panel.visible:
 		return
@@ -2596,6 +2549,11 @@ func _refresh() -> void:
 		_upgrade_button.text = "温泉を作る（%s 円）" % _format(GameState.build_cost("pool"))
 		_upgrade_button.disabled = not GameState.can_build("pool")
 
+	var nb := GameState.next_building()
+	_build_button.visible = nb != ""
+	if nb != "":
+		_build_button.text = "%s（%s 円）" % [{"pool": "温泉を作る", "office": "雇用所を建てる", "shop": "お土産屋を建てる"}.get(nb, nb), _format(GameState.build_cost(nb))]
+		_build_button.disabled = not GameState.can_build(nb)
 	if not GameState.has_built("office"):
 		_hire_button.text = "雇用所を建てる（%s 円）" % _format(GameState.build_cost("office"))
 		_hire_button.disabled = not GameState.can_build("office")
@@ -2633,6 +2591,7 @@ func _refresh() -> void:
 	_refresh_book()
 	_refresh_story()
 	_refresh_event()
+	_refresh_record()
 
 
 func _refresh_drill() -> void:
@@ -2858,8 +2817,8 @@ func _build_bar() -> void:
 	add_child(_bar)
 
 	var row := HBoxContainer.new()
-	row.position = Vector2(14, 8)
-	row.size = BAR_SIZE - Vector2(28, 16)
+	row.position = Vector2(14, 4)
+	row.size = BAR_SIZE - Vector2(28, 8)
 	row.add_theme_constant_override("separation", 12)
 	_bar.add_child(row)
 
@@ -2885,11 +2844,11 @@ func _build_bar() -> void:
 
 	var step := VBoxContainer.new()
 	step.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	step.add_theme_constant_override("separation", 0)
+	step.add_theme_constant_override("separation", -2)
 	row.add_child(step)
 	var who := Label.new()
 	who.text = "女将より：次にやること"
-	who.add_theme_font_size_override("font_size", 11)
+	who.add_theme_font_size_override("font_size", 10)
 	who.add_theme_color_override("font_color", Color(1.0, 0.62, 0.5))
 	step.add_child(who)
 	_bar_step = Label.new()
@@ -2900,9 +2859,10 @@ func _build_bar() -> void:
 	step.add_child(_bar_step)
 	_bar_sub = Label.new()
 	_bar_sub.add_theme_font_size_override("font_size", 11)
-	_bar_sub.modulate = Color(1, 1, 1, 0.7)
-	_bar_sub.clip_text = true
-	_bar_sub.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_bar_sub.modulate = Color(1, 1, 1, 0.75)
+	_bar_sub.autowrap_mode = TextServer.AUTOWRAP_ARBITRARY   # 長いときは2行に折り返して、全文を出す
+	_bar_sub.max_lines_visible = 2
+	_bar_sub.add_theme_constant_override("line_spacing", -2)
 	_bar_sub.custom_minimum_size = Vector2(120, 0)
 	step.add_child(_bar_sub)
 
@@ -2990,10 +2950,12 @@ func _on_scene_clicked(what: String) -> void:
 			_set_desk(true)
 			_on_tab("inn")   # のれんを押したら宿場（宿）を開く
 		"office":
+			_tab = "staff"   # 閉じたら従業員のタブへ戻る
 			_open_overlay(_office_panel, true)
 		"shop":
 			_open_overlay(_shop_panel, true)
 		"pets":
+			_tab = "staff"
 			_open_overlay(_pet_panel, true)
 		"pool":
 			_open_overlay(_spring_panel, true)
@@ -3118,6 +3080,13 @@ func _build_big_ui() -> void:
 	close.add_theme_font_size_override("font_size", 12)
 	close.pressed.connect(_set_desk.bind(false))
 	_big_ui.add_child(close)
+	var system := Button.new()
+	system.name = "System"
+	system.text = "≡"
+	system.tooltip_text = "システム：セーブ・設定・TOP画面に戻る・最初から・終了"
+	system.add_theme_font_size_override("font_size", 14)
+	system.pressed.connect(func(): _open_overlay(_system_panel, not _system_panel.visible))
+	_big_ui.add_child(system)
 
 	# 右上の札の下：目標の段（今日・次・この代・いつか＝幻の湯）。押すとその画面が開く
 	var goals := Panel.new()
@@ -3220,8 +3189,10 @@ func _build_big_ui() -> void:
 	row.add_child(who)
 	_big_step = Label.new()
 	_big_step.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_big_step.clip_text = true
-	_big_step.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_big_step.add_theme_font_size_override("font_size", 15)
+	_big_step.autowrap_mode = TextServer.AUTOWRAP_ARBITRARY   # 長いときは2行に折り返して、全文を出す
+	_big_step.max_lines_visible = 2
+	_big_step.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	row.add_child(_big_step)
 	_big_step_button = Button.new()
 	_big_step_button.pressed.connect(func(): _do_step(_bar_step_action))
@@ -3264,8 +3235,8 @@ func _on_review(rv: Dictionary) -> void:
 
 ## 下のボタンを押した：同じボタンならしまう。宿は宿場のパネル、ほかはそれぞれの画面
 func _on_tab(id: String) -> void:
-	if _tab == id:
-		_tab = ""
+	if _tab == id:   # 選んでいるタブをもう一度押したら、宿のタブに戻る
+		_tab = "inn"
 		_open_overlay(null, false)
 		return
 	_tab = id
@@ -3284,8 +3255,8 @@ func _tab_panel(id: String) -> Panel:
 			return _staff_hub
 		"shop":
 			return _shop_panel
-		"settings":
-			return _system_panel
+		"records":
+			return _record_panel
 	return null
 
 
@@ -3344,6 +3315,24 @@ func _menu_button(t: Dictionary) -> Button:
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row.add_child(label)
 	b.toggled.connect(func(on: bool): row.offset_top = 3 if on else 0; row.offset_bottom = -3 if on else -6)   # 押したら少し沈む
+	# 右上の朱色の点：そのタブに見てほしいもの（片づいた頼み・新しい日誌など）があるとき
+	var dot := Panel.new()
+	dot.name = "Dot"
+	var red := StyleBoxFlat.new()
+	red.bg_color = Color(0.85, 0.2, 0.14)
+	red.set_corner_radius_all(9)
+	red.set_border_width_all(2)
+	red.border_color = Color(1.0, 0.93, 0.8)
+	dot.add_theme_stylebox_override("panel", red)
+	dot.anchor_left = 1.0
+	dot.anchor_right = 1.0
+	dot.offset_left = -30
+	dot.offset_right = -12
+	dot.offset_top = 6
+	dot.offset_bottom = 24
+	dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	dot.visible = false
+	b.add_child(dot)
 	return b
 
 
@@ -3420,6 +3409,9 @@ func _layout_big() -> void:
 	var close: Button = _big_ui.get_node("Close")
 	close.position = Vector2(scene_rect.end.x - 110, status.position.y + status.size.y + 6)
 	close.size = Vector2(100, 26)
+	var system: Button = _big_ui.get_node("System")
+	system.size = Vector2(40, 26)
+	system.position = close.position - Vector2(system.size.x + 6, 0)
 	var goals: Panel = _big_ui.get_node("Goals")
 	goals.size = Vector2(420, _goal_rows.size() * 36 + (_goal_rows.size() - 1) * 2 + 12)
 	goals.position = Vector2(scene_rect.end.x - goals.size.x - 10, close.position.y + close.size.y + 6)
@@ -3433,7 +3425,7 @@ func _layout_big() -> void:
 	rv_box.position = Vector2(14, 4)
 	rv_box.size = review.size - Vector2(28, 8)
 	var step: Panel = _big_ui.get_node("Step")
-	step.size = Vector2(minf(820.0, scene_rect.size.x - 40), STEP_HEIGHT - 6)
+	step.size = Vector2(minf(820.0, scene_rect.size.x - 40), STEP_HEIGHT + 14)
 	step.position = Vector2(scene_rect.position.x + (scene_rect.size.x - step.size.x) / 2.0, scene_rect.end.y - step.size.y - 10)
 	var row: HBoxContainer = step.get_node("Row")
 	row.position = Vector2(14, 4)
@@ -3508,13 +3500,26 @@ func _refresh_big() -> void:
 	_big_step_button.disabled = st["action"] == "drill" and not GameState.can_start_drill() or st["action"] == "bath" and GameState.coins < GameState.bath_cost() \
 		or str(st["action"]).begins_with("build_") and not GameState.can_build(str(st["action"]).trim_prefix("build_"))
 	# パネルが開いているあいだは、女将のひと言はしまう（重なるので）
-	var panel_open := _inn.visible
+	var panel_open := false
 	for id in _tab_buttons:
 		_tab_buttons[id].set_pressed_no_signal(_tab == id)
-	for p in [_skill_panel, _equip_panel, _rating_panel, _staff_skill_panel, _profile_panel, _office_panel, _rest_panel, _career_panel, _era_panel, _quest_panel, _auto_panel, _journal_panel, _system_panel, _skin_panel, _shop_panel, _staff_hub, _spring_panel, _policy_panel, _post_panel, _ad_panel, _pet_panel, _req_panel, _book_panel, _story_panel]:
+		_tab_buttons[id].get_node("Dot").visible = _tab_badge(id) != ""
+		_tab_buttons[id].tooltip_text = _tab_desc(id) + ("\n● " + _tab_badge(id) if _tab_badge(id) != "" else "")
+	for p in [_skill_panel, _equip_panel, _rating_panel, _staff_skill_panel, _profile_panel, _office_panel, _rest_panel, _career_panel, _era_panel, _quest_panel, _auto_panel, _journal_panel, _system_panel, _skin_panel, _shop_panel, _staff_hub, _spring_panel, _policy_panel, _post_panel, _ad_panel, _pet_panel, _req_panel, _book_panel, _story_panel, _record_panel]:
 		if p.visible:
 			panel_open = true
-	_big_ui.get_node("Step").visible = not panel_open
+	# 女将のひと言：宿のタブ（いつもの画面）では宿場のパネルのすぐ上に、ほかの画面を開いたらしまう（重なるので）
+	var step: Panel = _big_ui.get_node("Step")
+	step.visible = not panel_open
+	if _inn.visible:
+		step.size.x = _inn.size.x
+		step.position = Vector2(_inn.position.x, _inn.position.y - step.size.y - 6)
+	else:
+		var ws := Vector2(get_window().size)
+		step.size.x = minf(820.0, ws.x - 64)
+		step.position = Vector2((ws.x - step.size.x) / 2.0, ws.y - MENU_H - 24 - step.size.y - 10)
+	step.get_node("Row").size = step.size - Vector2(28, 8)
+	panel_open = panel_open or _inn.visible
 	_big_ui.get_node("Review").visible = not panel_open
 	# 名簿は景色の所いっぱいに（下の大きなボタンの段の上まで）
 	var win := Vector2(get_window().size)
@@ -4793,20 +4798,20 @@ func _refresh_policy() -> void:
 
 func _build_spring_panel() -> void:
 	_spring_panel = Panel.new()
-	_spring_panel.size = INN_SIZE
+	_spring_panel.size = INN_SIZE + Vector2(0, SPRING_EXTRA)
 	_spring_panel.add_theme_stylebox_override("panel", _panel_style(Color(0.16, 0.24, 0.26, 0.97)))
 	_spring_panel.visible = false
 	add_child(_spring_panel)
 
 	var box := VBoxContainer.new()
 	box.position = Vector2(14, 6)
-	box.size = INN_SIZE - Vector2(28, 12)
+	box.size = _spring_panel.size - Vector2(28, 12)
 	box.add_theme_constant_override("separation", 3)
 	_spring_panel.add_child(box)
 	var header := HBoxContainer.new()
 	box.add_child(header)
 	var title := Label.new()
-	title.text = "湯の帳面"
+	title.text = "温泉"
 	title.add_theme_font_size_override("font_size", 18)
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	header.add_child(title)
@@ -4884,6 +4889,25 @@ func _build_spring_panel() -> void:
 	_blend_book_label.modulate = Color(1, 1, 1, 0.8)
 	box.add_child(_blend_book_label)
 
+	# 上に、湯船と採掘の行（宿のタブから移した）。湯の勢いから下は、温泉ができてから
+	var pool_row := HBoxContainer.new()
+	pool_row.add_theme_constant_override("separation", 6)
+	_pool_label = Label.new()
+	_pool_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	pool_row.add_child(_pool_label)
+	pool_row.add_child(_upgrade_button)
+	var drill_row := HBoxContainer.new()
+	drill_row.add_theme_constant_override("separation", 6)
+	drill_row.add_child(_drill_label)
+	drill_row.add_child(_drill_button)
+	_spring_body = VBoxContainer.new()
+	_spring_body.add_theme_constant_override("separation", 3)
+	for c in box.get_children().slice(1):
+		box.remove_child(c)
+		_spring_body.add_child(c)
+	for c in [pool_row, drill_row, _spring_body]:
+		box.add_child(c)
+
 
 func _toggle_blend_pick(id: String, on: bool) -> void:
 	_blend_pick.erase(id)
@@ -4915,9 +4939,12 @@ func _blend_book_names() -> String:
 
 
 func _refresh_spring() -> void:
-	_spring_panel.position = _inn.position
+	_spring_panel.position = _inn.position - Vector2(0, SPRING_EXTRA)
 	if not _spring_panel.visible:
 		return
+	var has_pool := GameState.has_built("pool")
+	_spring_body.visible = has_pool
+	_pool_label.text = "湯船 %d・%s" % [GameState.baths, GameState.best_spring_name()] if has_pool else "温泉はまだありません。作ると最初の源泉が湧きます"
 	var B := GameState.Blends
 	var v := GameState.vigor
 	_vigor_label.text = "湯の勢い %d%%" % int(round(v * 100.0))
@@ -5543,3 +5570,90 @@ func _format(value: float) -> String:
 		if count % 3 == 0 and i > 0:
 			out = "," + out
 	return out
+
+
+# ---------------------------------------------------------------- 記録のタブ
+
+## 記録：宿の図鑑・女将の日記・宿の日誌・年表を1か所に
+func _build_record_panel() -> void:
+	_record_panel = Panel.new()
+	_record_panel.size = INN_SIZE
+	_record_panel.add_theme_stylebox_override("panel", _panel_style(Color(0.26, 0.24, 0.22, 0.97)))
+	_record_panel.visible = false
+	add_child(_record_panel)
+	var box := VBoxContainer.new()
+	box.position = Vector2(16, 8)
+	box.size = INN_SIZE - Vector2(32, 16)
+	box.add_theme_constant_override("separation", 4)
+	_record_panel.add_child(box)
+	var header := HBoxContainer.new()
+	box.add_child(header)
+	var title := Label.new()
+	title.text = "宿の記録"
+	title.add_theme_font_size_override("font_size", 18)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	header.add_child(title)
+	var back := Button.new()
+	back.text = "戻る"
+	back.pressed.connect(func(): _open_overlay(_record_panel, false))
+	header.add_child(back)
+	var hist := Button.new()
+	hist.text = "年表"
+	hist.pressed.connect(func():
+		_open_overlay(_era_panel, true)
+		_set_era_page(_era_page_hist))
+	var rows := [
+		[_book_button, "泉質・湯・名物客・ペット・料理・称号。10件ごとに収入 +2%"],
+		[_story_button, "代々の女将が書きついだ話（時代ごとに1章）"],
+		[_journal_button, "遠征の土産話・珍しい出来事・留守番日誌"],
+		[hist, "代々の家訓・時代の遺産・宿帳"],
+	]
+	for r in rows:
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 12)
+		box.add_child(row)
+		var b: Button = r[0]
+		b.custom_minimum_size = Vector2(150, 0)
+		row.add_child(b)
+		var desc := Label.new()
+		desc.text = r[1]
+		desc.add_theme_font_size_override("font_size", 13)
+		desc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		desc.clip_text = true
+		desc.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		row.add_child(desc)
+
+
+func _refresh_record() -> void:
+	_record_panel.position = _inn.position
+
+
+func _tab_desc(id: String) -> String:
+	for t in TABS:
+		if t["id"] == id:
+			return t["desc"]
+	return ""
+
+
+## 下のタブの朱色の点：見てほしいものがあれば、その説明（なければ空）
+func _tab_badge(id: String) -> String:
+	match id:
+		"inn":
+			if _req_button.text.begins_with("頼み！"):
+				return "片づいた頼みごとがあります"
+			if GameState.next_building() != "" and GameState.can_build(GameState.next_building()):
+				return "新しい建物を建てられます"
+		"onsen":
+			if not GameState.has_built("pool"):
+				return ""
+			if not GameState.drilling and not GameState.next_spring().is_empty() and GameState.can_start_drill():
+				return "次の源泉を掘れます"
+		"staff":
+			if _pet_button.text == "ペット！":
+				return "迷い子が軒下で待っています"
+		"records":
+			if _story_button.text == "日記！":
+				return "女将の日記に新しいページがあります"
+			if GameState.journal_has_rare():
+				return "日誌に珍しい出来事があります"
+	return ""
