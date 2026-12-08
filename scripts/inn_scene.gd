@@ -79,6 +79,8 @@ var _event_animal: Sprite2D
 var _drill: Sprite2D
 var _deck: Sprite2D           # 見張り台（遠くの山に頭だけ見える。水彩の絵だけ）
 var _tamed: Dictionary = {}   # 動物id → Sprite2D
+var wide := false   # 大きな画面（景色を左右に広げている）か。帯のときは空き地の施設を出さない
+var _annex_sprites: Dictionary = {}   # 普請の施設 id → Sprite2D（建てると出る。景色の左右の空き地）
 var _decos: Dictionary = {}   # 景色の飾り id → Sprite2D（宿が育つと増える）
 
 ## 景色が育つ：宿の評判や代を重ねると、飾りが少しずつ増える。
@@ -151,6 +153,13 @@ void fragment() {
 	_noren.centered = false
 	_noren.visible = false
 	add_child(_noren)
+	for d in GameState.Annexes.LIST:   # 普請の施設（建てると出る）
+		var asp := Sprite2D.new()
+		asp.centered = false
+		_set_tex(asp, "annex_" + d["id"], 72.0, "annex_" + d["id"])
+		asp.visible = false
+		add_child(asp)
+		_annex_sprites[d["id"]] = asp
 	for d in DECOS:   # 建物の手前、人より奥に描く（人はあとから足すので上に重なる）
 		var dsp := _sprite("deco_" + d["id"])
 		dsp.visible = false
@@ -197,6 +206,9 @@ func place(bottom_right: Vector2) -> void:
 		sp.position = Vector2(_left + float(pair[1]), _ground - _size(sp).y)
 	_deck.position = Vector2(_left + DECK_AT.x, _ground - DECK_AT.y)
 	_drill.position = Vector2(_left + WIDTH - _size(_drill).x + 6, _ground - _size(_drill).y - 6)
+	for id in _annex_sprites:
+		var asp: Sprite2D = _annex_sprites[id]
+		asp.position = Vector2(_left + float(GameState.Annexes.get_def(id)["slot"]), _ground - _size(asp).y)
 	_place_noren()
 	for i in _steams.size():
 		if _is_wc(_pool):
@@ -404,6 +416,11 @@ func _unhandled_input(event: InputEvent) -> void:
 			clicked.emit(pair[1])
 			get_viewport().set_input_as_handled()
 			return
+	for id in _annex_sprites:
+		if _annex_sprites[id].visible and _rect(_annex_sprites[id]).has_point(p):
+			clicked.emit("annex")
+			get_viewport().set_input_as_handled()
+			return
 	# 何もない所（景色）を押したときは main が受け取る（離したときにドラッグでなければ、枠をしまう）
 
 
@@ -432,6 +449,14 @@ func _update_hover() -> void:
 			if pair[0].visible and _rect(pair[0]).has_point(p):
 				text = HOVER_NAMES[pair[1]]
 				at = pair[0].position + Vector2(4, -20)
+				break
+	if text == "":
+		for id in _annex_sprites:
+			var asp: Sprite2D = _annex_sprites[id]
+			if asp.visible and _rect(asp).has_point(p):
+				var d: Dictionary = GameState.Annexes.get_def(id)
+				text = "%s：%s" % [d["name"], d["desc"]]
+				at = asp.position + Vector2(-10, -20)
 				break
 	_hover.visible = text != ""
 	_hover.text = text
@@ -566,6 +591,13 @@ func _sync() -> void:
 	_drill.visible = GameState.drilling   # 採掘機は掘っているあいだだけ出す
 	_sync_pets()
 	_sync_decos()
+	for id in _annex_sprites:
+		var asp: Sprite2D = _annex_sprites[id]
+		var on := GameState.annexes.has(id)
+		if on and not asp.visible and asp.get_meta("ready", false):
+			_float_text("%sができた" % GameState.Annexes.get_def(id)["name"], asp.position + Vector2(-10, -18), Color(1.0, 0.95, 0.7), 13, 2.5)
+		asp.set_meta("ready", true)
+		asp.visible = on and wide
 
 
 ## のれんと湯船の見た目（お土産屋で選ぶ）
