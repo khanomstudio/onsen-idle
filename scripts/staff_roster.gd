@@ -57,12 +57,12 @@ func build() -> void:
 	var fill := Control.new()
 	fill.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	header.add_child(fill)
-	for pair in [["雇用所", "_office_panel", "人を雇う・雇用所を広げる"], ["配置", "_post_panel", "施設を選んで、そこで働く人を決める"], ["遠征", "_quest_panel", "従業員を遠征に出す"]]:
-		var b := Button.new()
-		b.text = pair[0]
-		b.tooltip_text = pair[2]
-		var pname: String = pair[1]
-		b.pressed.connect(func(): main._open_overlay(main.get(pname), true))
+	# 雇用所（建てる前は「雇用所を建てる」）・配置・遠征・ペット。文字は main の _refresh で人数などに合わせて変わる
+	var post := Button.new()
+	post.text = "配置"
+	post.tooltip_text = "施設を選んで、そこで働く人を決める"
+	post.pressed.connect(func(): main._open_overlay(main._post_panel, true))
+	for b in [main._hire_button, post, main._quest_button, main._pet_button]:
 		header.add_child(b)
 	var back := Button.new()
 	back.text = "戻る"
