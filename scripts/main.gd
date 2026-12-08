@@ -3587,11 +3587,18 @@ func _on_opening_dig(dig: Button, bar: ProgressBar, result: Label) -> void:
 	tw.tween_callback(func():
 		var sp := GameState.opening_dig()
 		result.text = "%sが湧いた！ 収入 ×%.2f\n%s" % [sp["name"], sp["mult"], GameState.SPRING_FLAVOR.get(sp["id"], "")]
-		dig.text = "次へ"
+		var opened := GameState.opening == ""   # 初代は、最初の従業員が決まっていて、ここで開業
+		if opened:
+			var first: Dictionary = GameState.staff[0]
+			result.text += "\n最初の従業員の%s（★1・%s）が来てくれた" % [first["name"], first["role"]]
+		dig.text = "開業する" if opened else "次へ"
 		dig.disabled = false
 		for c in dig.pressed.get_connections():
 			dig.pressed.disconnect(c["callable"])
-		dig.pressed.connect(_show_opening))
+		dig.pressed.connect(func():
+			_show_opening()
+			if opened:
+				_show_notice("開業しました！ 女将の「次にやること」を見てみましょう")))
 
 
 func _opening_staff_page() -> void:

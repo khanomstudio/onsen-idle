@@ -3402,11 +3402,37 @@ func opening_dig() -> Dictionary:
 		springs.append(id)
 	spring_book[id] = int(spring_book.get(id, 0)) + 1
 	spring_found.emit(sp)
-	opening = "staff"
-	_make_opening_choices()
+	if generation == 1 and legends.is_empty():
+		_hire_first_staff()   # 初代のはじめは、決まった★1の1人が来る（選ばない）
+	else:
+		opening = "staff"
+		_make_opening_choices()
 	save_game()
 	changed.emit()
 	return sp
+
+
+## 初代の最初の従業員：いつも同じ人、★1（FIRST_STAFF）
+const FIRST_STAFF := "たろう"
+
+
+func _hire_first_staff() -> void:
+	var m := _make_candidate()
+	m["name"] = FIRST_STAFF
+	m["stats"] = StaffTraits.roll_stats(FIRST_STAFF, _rng)
+	m["trait"] = "ふつう"
+	m["rarity"] = 1
+	m.erase("rare_role")
+	StaffTraits.apply_birth(m)
+	m["role"] = StaffTraits.best_role(m, unlocked_roles())
+	m["post"] = default_post(m)
+	staff.append(m)
+	_purge_candidates()
+	add_feat("hires")
+	opening_choices = []
+	opening = ""
+	jot("%sが開業した。最初の従業員は%s（★1・%s）" % [display_inn_name(), m["name"], m["role"]])
+	read_journal()
 
 
 func _make_opening_choices() -> void:
