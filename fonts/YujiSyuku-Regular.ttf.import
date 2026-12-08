@@ -2,13 +2,13 @@
 
 importer="font_data_dynamic"
 type="FontFile"
-uid="uid://rh8hf7mklmld"
-path="res://.godot/imported/KaiseiDecol-Bold.ttf-f815fcd82073b2013cef7755814f14c9.fontdata"
+uid="uid://d33gahewjorte"
+path="res://.godot/imported/YujiSyuku-Regular.ttf-c3d679110a3a8e679a084e215015c5b4.fontdata"
 
 [deps]
 
-source_file="res://fonts/KaiseiDecol-Bold.ttf"
-dest_files=["res://.godot/imported/KaiseiDecol-Bold.ttf-f815fcd82073b2013cef7755814f14c9.fontdata"]
+source_file="res://fonts/YujiSyuku-Regular.ttf"
+dest_files=["res://.godot/imported/YujiSyuku-Regular.ttf-c3d679110a3a8e679a084e215015c5b4.fontdata"]
 
 [params]
 

@@ -3,7 +3,7 @@ extends Node2D
 ## 宿の部分だけクリックでき、それ以外の透明な部分はクリックが後ろのアプリに抜ける。
 
 const Settings := preload("res://scripts/settings.gd")
-const MENU_FONT := preload("res://fonts/KaiseiDecol-Bold.ttf")   # 下の大きなボタンと宿の看板の文字（OFL、fonts/KaiseiDecol-OFL.txt）
+const MENU_FONT := preload("res://fonts/YujiSyuku-Regular.ttf")   # 筆文字ふうの文字。ボタン・看板・画面の文字すべて（OFL、fonts/YujiSyuku-OFL.txt）
 const BAR_HEIGHT := 310      # 画面下の帯の高さ（px）
 const INN_SIZE := Vector2(740, 196)
 const UI_Z := 50   # 画面・帳場・お知らせの z_index。景色の中の物（最大でも 20）より必ず手前
@@ -218,8 +218,10 @@ var _journal_panel: Panel
 var _system_panel: Panel             # システム（セーブ・TOPへ・最初から・設定・終了）
 var _save_label: Label
 var _title_panel: Panel              # TOP画面
-var _title_main: VBoxContainer       # TOP画面の題字（設定を開くと設定に入れ替わる）
-var _title_settings: VBoxContainer
+var _title_main: VBoxContainer       # TOP画面のボタン（設定を開くと設定に入れ替わる）
+var _title_settings: PanelContainer
+var _title_save_label: Label         # 「はじめる」の下：いまのデータ（何代目・時代・★）
+var _title_fresh: Button
 var _continue_button: Button
 var _setting_checks: Array = []      # 設定のチェック（TOP画面とシステム画面の両方）
 var _journal_text: RichTextLabel
@@ -536,6 +538,7 @@ func _build_ui() -> void:
 	_staff_hub.z_index = UI_Z + 1   # 名簿は画面いっぱいなので、お知らせの帯よりも手前に
 
 	_notice_label = Label.new()
+	_notice_label.add_theme_font_override("font", MENU_FONT)
 	_notice_label.size = Vector2(INN_SIZE.x, 24)
 	_notice_label.clip_text = true
 	_notice_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
@@ -3239,7 +3242,7 @@ func _tab_panel(id: String) -> Panel:
 
 
 func _wood_style(bg: Color) -> StyleBoxFlat:
-	var st := _panel_style(bg)
+	var st := _flat_style(bg)
 	st.set_corner_radius_all(8)
 	st.border_color = Color(0.45, 0.3, 0.17)
 	st.set_border_width_all(3)
@@ -3297,15 +3300,31 @@ func _menu_button(t: Dictionary) -> Button:
 
 
 func _menu_plank(state: String) -> StyleBoxTexture:
-	var file: String = {"normal": "normal", "hover": "hover", "pressed": "pressed", "hover_pressed": "pressed", "disabled": "pressed"}[state]
+	return _plank_style(state, false)
+
+
+## 木の看板（A案）：角の丸い横長の板。ふだんは明るい木、選んでいる・押したときは金の板。
+## small = true は小さなボタン用（板の端の丸みが小さい絵）
+func _plank_style(state: String, small: bool) -> StyleBoxTexture:
+	var gold := state == "pressed" or state == "hover_pressed"
 	var st := StyleBoxTexture.new()
-	st.texture = load("res://art/ui/menu_%s.png" % file)
-	st.texture_margin_left = 26
-	st.texture_margin_right = 26
-	st.texture_margin_top = 24
-	st.texture_margin_bottom = 28
-	if state == "disabled":
-		st.modulate_color = Color(0.7, 0.7, 0.7)
+	st.texture = load("res://art/ui/%s%s.png" % ["plank_gold" if gold else "plank", "_s" if small else ""])
+	var m := 15.0 if small else 34.0
+	st.texture_margin_left = m
+	st.texture_margin_right = m
+	st.texture_margin_top = 11.0 if small else 26.0
+	st.texture_margin_bottom = 11.0 if small else 26.0
+	st.content_margin_left = 14.0 if small else 24.0
+	st.content_margin_right = 14.0 if small else 24.0
+	st.content_margin_top = 3.0
+	st.content_margin_bottom = 4.0
+	match state:
+		"hover":
+			st.modulate_color = Color(1.1, 1.08, 1.04)
+		"hover_pressed":
+			st.modulate_color = Color(1.08, 1.06, 1.0)
+		"disabled":
+			st.modulate_color = Color(0.62, 0.58, 0.54, 0.8)
 	return st
 
 
@@ -3706,17 +3725,32 @@ func _build_shop_panel() -> void:
 	_shop_info.modulate = Color(1, 1, 1, 0.8)
 	genres.add_child(_shop_info)
 
-	# 棚
+	# 棚：和紙の札に品を並べる（A案）。特上から上は金色
+	var card := PanelContainer.new()
+	var paper: StyleBox = _panel_style(Color(0.96, 0.92, 0.84, 1.0))
+	paper.content_margin_left = 12
+	paper.content_margin_right = 8
+	paper.content_margin_top = 3
+	paper.content_margin_bottom = 3
+	card.add_theme_stylebox_override("panel", paper)
+	box.add_child(card)
+	var shelf := VBoxContainer.new()
+	shelf.add_theme_constant_override("separation", 1)
+	card.add_child(shelf)
 	for i in GameState.Shop.STOCK:
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", 6)
-		box.add_child(row)
+		shelf.add_child(row)
 		var name_label := Label.new()
-		name_label.add_theme_font_size_override("font_size", 13)
-		name_label.custom_minimum_size = Vector2(150, 0)
+		name_label.add_theme_font_size_override("font_size", 15)
+		name_label.custom_minimum_size = Vector2(170, 0)
+		name_label.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0))
+		name_label.add_theme_color_override("font_outline_color", Color(0.42, 0.24, 0.02))
 		row.add_child(name_label)
 		var desc := Label.new()
-		desc.add_theme_font_size_override("font_size", 12)
+		desc.add_theme_font_size_override("font_size", 13)
+		desc.add_theme_color_override("font_color", Color(0.24, 0.15, 0.08))
+		desc.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0))
 		desc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		desc.clip_text = true
 		row.add_child(desc)
@@ -3766,7 +3800,9 @@ func _refresh_shop() -> void:
 		var key := str(s["key"])
 		var grade := int(GameState.Items.parse(key)["grade"])
 		r["name"].text = GameState.Items.display_name(key)
-		r["name"].add_theme_color_override("font_color", GameState.Items.GRADE_COLORS[grade])
+		var special := grade >= GameState.Items.GOLD_FROM   # 特上から上：金の文字に焦げ茶の縁で目立たせる
+		r["name"].add_theme_color_override("font_color", Color(0.93, 0.68, 0.12) if special else Color(0.22, 0.13, 0.06))
+		r["name"].add_theme_constant_override("outline_size", 4 if special else 0)
 		r["desc"].text = GameState.Items.describe(key)
 		r["buy"].visible = true
 		if s["sold"]:
@@ -4965,7 +5001,8 @@ func _on_setting_toggled(on: bool, key: String) -> void:
 
 func _refresh_system() -> void:
 	_system_panel.position = _inn.position
-	_title_panel.position = _inn.position
+	_title_panel.position = Vector2.ZERO
+	_title_panel.size = Vector2(get_window().size)
 	if _system_panel.visible:
 		if GameState.last_saved > 0.0:
 			var t := Time.get_datetime_dict_from_unix_time(int(GameState.last_saved) + _tz_offset_sec())
@@ -5017,64 +5054,177 @@ func _on_new_game() -> void:
 	_show_notice("最初から始めました。まずは湯船を増やしてみましょう")
 
 
+## TOP画面（A案）：窓いっぱいの和紙の絵に、題字の札と、暗い木の看板のボタン5つ
 func _build_title_panel() -> void:
 	_title_panel = Panel.new()
-	_title_panel.size = INN_SIZE
-	_title_panel.add_theme_stylebox_override("panel", _panel_style(Color(0.15, 0.17, 0.24, 0.97)))
+	_title_panel.size = BIG_SIZE
+	_title_panel.add_theme_stylebox_override("panel", StyleBoxEmpty.new())
 	_title_panel.visible = false
 	add_child(_title_panel)
+	var bg := TextureRect.new()
+	bg.texture = load("res://art/ui/title_bg.jpg")
+	bg.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	bg.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_title_panel.add_child(bg)
 
-	var row := HBoxContainer.new()
-	row.position = Vector2(20, 12)
-	row.size = INN_SIZE - Vector2(40, 24)
-	row.add_theme_constant_override("separation", 20)
-	_title_panel.add_child(row)
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_title_panel.add_child(center)
+	var col := VBoxContainer.new()
+	col.custom_minimum_size = Vector2(400, 0)
+	col.add_theme_constant_override("separation", 10)
+	center.add_child(col)
 
-	_title_main = VBoxContainer.new()
-	_title_main.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_title_main.alignment = BoxContainer.ALIGNMENT_CENTER
-	row.add_child(_title_main)
+	# 題字の札：生成りの板に、焦げ茶の二重の縁
+	var sign := PanelContainer.new()
+	var sst := _flat_style(Color(0.95, 0.9, 0.79, 0.97))
+	sst.set_corner_radius_all(14)
+	sst.border_color = Color(0.36, 0.22, 0.12)
+	sst.set_border_width_all(4)
+	sst.content_margin_top = 6
+	sst.content_margin_bottom = 8
+	sst.content_margin_left = 30
+	sst.content_margin_right = 30
+	sign.add_theme_stylebox_override("panel", sst)
+	sign.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	col.add_child(sign)
 	var name_label := Label.new()
-	name_label.text = ProjectSettings.get_setting("application/config/name")
-	name_label.add_theme_font_size_override("font_size", 34)
-	_title_main.add_child(name_label)
+	name_label.text = "♨ " + str(ProjectSettings.get_setting("application/config/name"))
+	name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	name_label.add_theme_font_size_override("font_size", 46)
+	name_label.add_theme_color_override("font_color", Color(0.2, 0.11, 0.05))
+	name_label.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0))
+	sign.add_child(name_label)
 	var sub := Label.new()
 	sub.text = "百年つづく湯の宿を、あなたの画面の下で"
-	sub.modulate = Color(1, 1, 1, 0.75)
-	_title_main.add_child(sub)
+	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	sub.add_theme_font_size_override("font_size", 17)
+	sub.add_theme_color_override("font_color", Color(0.3, 0.2, 0.12))
+	sub.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0))
+	col.add_child(sub)
 
-	_title_settings = VBoxContainer.new()
-	_title_settings.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_title_settings.alignment = BoxContainer.ALIGNMENT_CENTER
-	_title_settings.visible = false
-	row.add_child(_title_settings)
-	var st := Label.new()
-	st.text = "設定"
-	st.add_theme_font_size_override("font_size", 18)
-	_title_settings.add_child(st)
-	_add_settings(_title_settings)
-
-	var buttons := VBoxContainer.new()
-	buttons.custom_minimum_size = Vector2(250, 0)
-	buttons.alignment = BoxContainer.ALIGNMENT_CENTER
-	buttons.add_theme_constant_override("separation", 6)
-	row.add_child(buttons)
-	_continue_button = Button.new()
-	_continue_button.pressed.connect(_enter_game)
-	buttons.add_child(_continue_button)
+	# ボタン（はじめる／設定を開くと、ここが設定に入れ替わる）
+	_title_main = VBoxContainer.new()
+	_title_main.add_theme_constant_override("separation", 8)
+	col.add_child(_title_main)
+	_continue_button = _title_plank("はじめる", _on_title_start)
+	_title_main.add_child(_continue_button)
+	_title_save_label = Label.new()
+	_title_save_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_title_save_label.add_theme_font_size_override("font_size", 14)
+	_title_save_label.add_theme_color_override("font_color", Color(0.3, 0.2, 0.12))
+	_title_save_label.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0))
+	_title_main.add_child(_title_save_label)
+	_title_main.add_child(_title_plank("宿を管理", _title_go.bind("inn"), "帳場を大きな画面で開く"))
+	_title_main.add_child(_title_plank("温泉を整備", _title_go.bind("onsen"), "源泉を掘る・湯を混ぜる"))
+	_title_main.add_child(_title_plank("お客帳", _title_go.bind("book"), "来てくれたお客さんの図鑑"))
+	_title_main.add_child(_title_plank("設定", _toggle_title_settings))
+	var small := HBoxContainer.new()
+	small.alignment = BoxContainer.ALIGNMENT_CENTER
+	small.add_theme_constant_override("separation", 12)
+	_title_main.add_child(small)
 	var fresh := Button.new()
 	fresh.text = "はじめから"
 	fresh.tooltip_text = "いまのデータ（家訓・伝説・宿帳も）は消えます"
+	fresh.add_theme_font_size_override("font_size", 18)
+	fresh.custom_minimum_size = Vector2(140, 38)
 	fresh.pressed.connect(_on_title_new_game.bind(fresh))
-	buttons.add_child(fresh)
-	var settings := Button.new()
-	settings.text = "設定"
-	settings.pressed.connect(_toggle_title_settings)
-	buttons.add_child(settings)
+	small.add_child(fresh)
+	_title_fresh = fresh
 	var quit := Button.new()
 	quit.text = "終了"
+	quit.add_theme_font_size_override("font_size", 18)
+	quit.custom_minimum_size = Vector2(140, 38)
 	quit.pressed.connect(_on_quit_pressed)
-	buttons.add_child(quit)
+	small.add_child(quit)
+
+	# 設定：木の板の上にチェックを並べる
+	_title_settings = PanelContainer.new()
+	var board: StyleBox = _panel_style(Color(0.22, 0.18, 0.15, 0.97))
+	board.content_margin_left = 22
+	board.content_margin_right = 22
+	board.content_margin_top = 14
+	board.content_margin_bottom = 14
+	_title_settings.add_theme_stylebox_override("panel", board)
+	_title_settings.visible = false
+	col.add_child(_title_settings)
+	var sbox := VBoxContainer.new()
+	sbox.add_theme_constant_override("separation", 4)
+	_title_settings.add_child(sbox)
+	var st := Label.new()
+	st.text = "設定"
+	st.add_theme_font_size_override("font_size", 22)
+	sbox.add_child(st)
+	_add_settings(sbox)
+	var back := Button.new()
+	back.text = "戻る"
+	back.add_theme_font_size_override("font_size", 16)
+	back.custom_minimum_size = Vector2(140, 36)
+	back.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	back.pressed.connect(_toggle_title_settings)
+	sbox.add_child(back)
+
+
+## TOP画面の大きなボタン：暗い木の看板（art/ui/plank_dark.png）に、生成りの筆文字
+func _title_plank(text: String, action: Callable, tip := "") -> Button:
+	var b := Button.new()
+	b.text = text
+	b.tooltip_text = tip
+	b.focus_mode = Control.FOCUS_NONE
+	b.custom_minimum_size = Vector2(400, 66)
+	b.add_theme_font_size_override("font_size", 30)
+	for state in ["normal", "hover", "pressed", "hover_pressed", "disabled"]:
+		var st := StyleBoxTexture.new()
+		st.texture = load("res://art/ui/plank_dark.png")
+		st.texture_margin_left = 60
+		st.texture_margin_right = 60
+		st.texture_margin_top = 30
+		st.texture_margin_bottom = 30
+		st.content_margin_top = 4
+		st.content_margin_bottom = 10
+		match state:
+			"hover":
+				st.modulate_color = Color(1.25, 1.18, 1.1)
+			"pressed", "hover_pressed":
+				st.modulate_color = Color(0.85, 0.8, 0.75)
+			"disabled":
+				st.modulate_color = Color(0.7, 0.7, 0.7, 0.7)
+		b.add_theme_stylebox_override(state, st)
+	var cream := Color(0.98, 0.93, 0.82)
+	for c in ["font_color", "font_hover_color", "font_pressed_color", "font_hover_pressed_color", "font_focus_color"]:
+		b.add_theme_color_override(c, cream)
+	b.add_theme_color_override("font_outline_color", Color(0.15, 0.08, 0.03))
+	b.add_theme_constant_override("outline_size", 4)
+	b.pressed.connect(action)
+	return b
+
+
+## 「はじめる」：データがあれば続きから、なければ最初から。帯（画面の下）で遊ぶ
+func _on_title_start() -> void:
+	if GameState.has_save():
+		_enter_game()
+	else:
+		_on_new_game()
+	if GameState.opening == "":
+		_set_desk(false)
+
+
+## TOP画面から大きな画面の各ページへ
+func _title_go(where: String) -> void:
+	if GameState.has_save():
+		_enter_game()
+	else:
+		_on_new_game()
+	if GameState.opening != "":
+		return   # 開業がまだなら、先に開業
+	_set_desk(true)
+	match where:
+		"inn", "onsen":
+			_on_tab(where)
+		"book":
+			_open_overlay(_book_panel, true)
 
 
 func _toggle_title_settings() -> void:
@@ -5091,14 +5241,20 @@ func _on_title_new_game(button: Button) -> void:
 
 func _refresh_title() -> void:
 	var has := GameState.has_save()
-	_continue_button.visible = has
+	_continue_button.text = "続きから" if has else "はじめる"
+	_title_save_label.visible = has
+	_title_fresh.visible = has
 	if has:
-		_continue_button.text = "続きから（%s・%s ★%d）" % [_gen_name(GameState.generation), GameState.era()["name"], GameState.stars()]
+		_title_save_label.text = "%s・%s　★%d" % [_gen_name(GameState.generation), GameState.era()["name"], GameState.stars()]
 
 
 ## TOP画面を出す／しまう。出ているあいだはイベントを止める（宿のお金と時間は進む）
 func _show_title(on: bool) -> void:
+	if on and not _desk_open:
+		_set_desk(true)   # TOP画面は大きな画面いっぱいに出す
 	_open_overlay(_title_panel, on)
+	_title_panel.move_to_front()   # いちばん手前（下のボタンより前）で押せるように
+	_refresh_system()
 	Events.process_mode = Node.PROCESS_MODE_DISABLED if on else Node.PROCESS_MODE_INHERIT
 	if on:
 		_title_settings.visible = false
@@ -5109,8 +5265,25 @@ func _show_title(on: bool) -> void:
 ## 1234567 → "1,234,567"
 # ---------------------------------------------------------------- 見た目
 
-## パネルの見た目：角丸に、明るい木の縁取りと影
-func _panel_style(bg: Color) -> StyleBoxFlat:
+## パネルの見た目（A案）：暗い色の画面は木の板（縁つき）、明るい色の画面は和紙。
+## 板は画面ごとの色を少しだけ乗せて、どの画面か見分けやすくする
+func _panel_style(bg: Color) -> StyleBox:
+	var light := bg.get_luminance() > 0.6
+	var st := StyleBoxTexture.new()
+	st.texture = load("res://art/ui/paper.png" if light else "res://art/ui/board.png")
+	st.set_texture_margin_all(16)
+	st.axis_stretch_horizontal = StyleBoxTexture.AXIS_STRETCH_MODE_TILE_FIT
+	st.axis_stretch_vertical = StyleBoxTexture.AXIS_STRETCH_MODE_TILE_FIT
+	var hue := Color(1, 1, 1)
+	if not light:
+		var top := maxf(maxf(bg.r, bg.g), maxf(bg.b, 0.01))
+		hue = Color(1, 1, 1).lerp(Color(bg.r / top, bg.g / top, bg.b / top), 0.35)
+	st.modulate_color = Color(hue, bg.a)
+	return st
+
+
+## 色だけの角丸の板（大きな画面の看板・札など）
+func _flat_style(bg: Color) -> StyleBoxFlat:
 	var style := StyleBoxFlat.new()
 	style.bg_color = bg
 	style.set_corner_radius_all(10)
@@ -5124,34 +5297,32 @@ func _panel_style(bg: Color) -> StyleBoxFlat:
 ## ボタンと文字の見た目（和紙のような生成り色のボタン）
 func _make_theme() -> Theme:
 	var t := Theme.new()
-	var states := {
-		"normal": Color(0.96, 0.9, 0.77),
-		"hover": Color(1.0, 0.96, 0.86),
-		"pressed": Color(0.86, 0.76, 0.6),
-		"disabled": Color(0.55, 0.5, 0.45, 0.55),
-		"focus": Color(0, 0, 0, 0),
-	}
-	for st in states:
-		var box := StyleBoxFlat.new()
-		box.bg_color = states[st]
-		box.set_corner_radius_all(6)
-		box.content_margin_left = 8
-		box.content_margin_right = 8
-		box.content_margin_top = 2
-		box.content_margin_bottom = 2
-		if st != "focus":
-			box.set_border_width_all(1)
-			box.border_color = Color(0.55, 0.37, 0.23, 0.9 if st != "disabled" else 0.4)
-		if st == "normal" or st == "hover":
-			box.border_width_bottom = 3     # 下だけ太くして、押せる感じに
-		t.set_stylebox(st, "Button", box)
-	var ink := Color(0.3, 0.19, 0.12)
+	t.default_font = MENU_FONT   # 文字はすべて筆文字ふう
+	for st in ["normal", "hover", "pressed", "hover_pressed", "disabled"]:
+		t.set_stylebox(st, "Button", _plank_style(st, true))   # ボタンはすべて木の看板
+	t.set_stylebox("focus", "Button", StyleBoxEmpty.new())
+	for cls in ["CheckBox", "CheckButton"]:   # チェックは板にせず、木の上に文字だけ
+		for st in ["normal", "hover", "pressed", "hover_pressed", "disabled", "focus"]:
+			var e := StyleBoxEmpty.new()
+			e.content_margin_left = 2
+			e.content_margin_right = 2
+			t.set_stylebox(st, cls, e)
+		for c in ["font_color", "font_pressed_color", "font_focus_color"]:
+			t.set_color(c, cls, Color(0.99, 0.96, 0.9))
+		t.set_color("font_hover_color", cls, Color(1.0, 0.88, 0.55))
+		t.set_color("font_hover_pressed_color", cls, Color(1.0, 0.88, 0.55))
+		t.set_color("font_disabled_color", cls, Color(0.99, 0.96, 0.9, 0.5))
+	var ink := Color(0.24, 0.13, 0.05)   # 墨に近い焦げ茶
 	t.set_color("font_color", "Button", ink)
 	t.set_color("font_hover_color", "Button", ink)
-	t.set_color("font_pressed_color", "Button", ink)
+	t.set_color("font_pressed_color", "Button", Color(0.3, 0.15, 0.0))
+	t.set_color("font_hover_pressed_color", "Button", Color(0.3, 0.15, 0.0))
 	t.set_color("font_focus_color", "Button", ink)
-	t.set_color("font_disabled_color", "Button", Color(0.95, 0.9, 0.82, 0.6))
+	t.set_color("font_disabled_color", "Button", Color(0.24, 0.16, 0.1, 0.65))
 	t.set_color("font_color", "Label", Color(0.99, 0.96, 0.9))
+	t.set_color("font_shadow_color", "Label", Color(0.08, 0.04, 0.02, 0.6))   # 木の板の上でも読めるよう、薄い影
+	t.set_constant("shadow_offset_x", "Label", 1)
+	t.set_constant("shadow_offset_y", "Label", 1)
 	return t
 
 

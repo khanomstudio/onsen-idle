@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://bercw0qorykyh"
-path="res://.godot/imported/menu_hover.png-2f387bfc6f4498cbe0b79d7f92a1deb1.ctex"
+uid="uid://dvjviw1idukeg"
+path="res://.godot/imported/plank_gold_s.png-c35f64a5f82ed84a1a89a1b7f842a471.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://art/ui/menu_hover.png"
-dest_files=["res://.godot/imported/menu_hover.png-2f387bfc6f4498cbe0b79d7f92a1deb1.ctex"]
+source_file="res://art/ui/plank_gold_s.png"
+dest_files=["res://.godot/imported/plank_gold_s.png-c35f64a5f82ed84a1a89a1b7f842a471.ctex"]
 
 [params]
 

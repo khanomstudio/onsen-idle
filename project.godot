@@ -23,6 +23,10 @@ window/size/always_on_top=true
 window/size/transparent=true
 window/per_pixel_transparency/allowed=true
 
+[gui]
+
+theme/custom_font="res://fonts/YujiSyuku-Regular.ttf"
+
 [rendering]
 
 renderer/rendering_method="gl_compatibility"

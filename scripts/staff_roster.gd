@@ -4,7 +4,7 @@ extends Panel
 
 const StaffTraits := preload("res://scripts/staff_traits.gd")
 const CHIBI := "res://art/chibi_wc/"
-const MENU_FONT := preload("res://fonts/KaiseiDecol-Bold.ttf")
+const MENU_FONT := preload("res://fonts/YujiSyuku-Regular.ttf")
 const DETAIL_W := 470
 const CARD_SIZE := Vector2(118, 158)
 ## レア度ごとの枠の色（★1〜★6）

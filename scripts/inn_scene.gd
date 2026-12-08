@@ -7,6 +7,7 @@ extends Node2D
 signal clicked(what: String)   # "office" / "inn" / "shop" / "pool" / "pets"
 
 const SCALE := 3.0
+const FONT := preload("res://fonts/YujiSyuku-Regular.ttf")   # 景色に出る文字も筆文字ふう
 const WIDTH := 620.0          # この景色の横幅（拡大後のpx）
 const OFFICE_X := 0.0         # 建物の左端（景色の左端から、拡大後のpx）
 const INN_X := 96.0
@@ -140,6 +141,7 @@ void fragment() {
 		_decos[d["id"]] = dsp
 	_sync_skins()
 	_hover = Label.new()
+	_hover.add_theme_font_override("font", FONT)
 	_hover.add_theme_font_size_override("font_size", 13)
 	_hover.add_theme_color_override("font_outline_color", Color(0.2, 0.12, 0.08))
 	_hover.add_theme_constant_override("outline_size", 5)
@@ -944,6 +946,7 @@ func _pose(sp: Sprite2D, frame: int) -> void:
 ## ふわっと浮かんで消える文字
 func _float_text(text: String, pos: Vector2, color: Color, size: int, life := 1.4) -> void:
 	var label := Label.new()
+	label.add_theme_font_override("font", FONT)
 	label.text = text
 	label.add_theme_font_size_override("font_size", size)
 	label.add_theme_color_override("font_color", color)
@@ -1037,6 +1040,7 @@ func _on_bustle_changed(on: bool) -> void:
 		Sfx.play("taiko", 2.0)
 		Sfx.play("chime")
 		var label := Label.new()
+		label.add_theme_font_override("font", FONT)
 		label.text = "大繁盛！"
 		label.add_theme_font_size_override("font_size", 30)
 		label.add_theme_color_override("font_color", Color(1.0, 0.45, 0.3))
