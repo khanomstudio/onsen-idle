@@ -1,6 +1,6 @@
 extends Node2D
 ## 宿パネルの左に、雇用所・宿・お土産屋・露天風呂・従業員・客・動物を仮のドット絵で並べる。
-## 建物をクリックすると clicked を出す（main.gd が帳場の画面を開く）。
+## 建物をクリックすると clicked を出す（main.gd が宿場の画面を開く）。
 ## 景色の客をクリックすると「あいさつ」：1人1回、少しお金がもらえる。
 ## main.gd が位置（右下の角）を決めて place() を呼ぶ。
 
@@ -94,7 +94,7 @@ const PAID_EVERY := 0.8
 var _steam_timer := 0.0
 var _rng := RandomNumberGenerator.new()
 var _hover: Label             # マウスを乗せた建物・客の名前
-const HOVER_NAMES := {"office": "雇用所", "inn": "帳場を開く", "shop": "お土産屋（見た目）", "pool": "露天風呂（評価）"}
+const HOVER_NAMES := {"office": "雇用所", "inn": "宿場を開く", "shop": "お土産屋（見た目）", "pool": "露天風呂（評価）"}
 
 
 func _ready() -> void:
@@ -382,7 +382,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 		return
 	for pair in [[_office, "office"], [_inn, "inn"], [_shop, "shop"], [_pool, "pool"]]:
-		if _rect(pair[0]).has_point(p):
+		if pair[0].visible and _rect(pair[0]).has_point(p):
 			clicked.emit(pair[1])
 			get_viewport().set_input_as_handled()
 			return
@@ -410,7 +410,7 @@ func _update_hover() -> void:
 		at = _stray.position + Vector2(-10, -20)
 	if text == "":
 		for pair in [[_office, "office"], [_inn, "inn"], [_shop, "shop"], [_pool, "pool"]]:
-			if _rect(pair[0]).has_point(p):
+			if pair[0].visible and _rect(pair[0]).has_point(p):
 				text = HOVER_NAMES[pair[1]]
 				at = pair[0].position + Vector2(4, -20)
 				break
@@ -486,6 +486,12 @@ func _water_x(t: float) -> float:
 # ---------------------------------------------------------------- 同期
 
 func _sync() -> void:
+	# まだ建てていない施設は景色に出さない（はじめは宿場だけ）
+	_office.visible = GameState.has_built("office")
+	_shop.visible = GameState.has_built("shop")
+	_pool.visible = GameState.has_built("pool")
+	for st in _steams:
+		st.visible = _pool.visible
 	_sync_skins()
 	_sync_staff()
 	_sync_equipment()
@@ -761,7 +767,7 @@ func _on_guest_visit(visit: Dictionary) -> void:
 	var shop: bool = visit["uses"].has("shop")
 	var gtype := str(visit.get("type", ""))
 	var tex := _guest_tex(true, gtype)
-	_spawn_guest(tex, 0.0, true, shop)
+	_spawn_guest(tex, 0.0, visit["uses"].has("bath"), shop)
 	_tag_guest(gtype)
 	for i in range(1, int(visit.get("party", 1))):   # 連れ（いっしょに歩くだけ）
 		_spawn_guest(_guest_tex(false, gtype), 0.5 * i)
@@ -808,7 +814,7 @@ func _spawn_guest(tex := "", delay := 0.0, soak := false, shop := false) -> void
 	if delay > 0.0:
 		tw.tween_interval(delay)
 		tw.tween_callback(func(): sp.visible = true)
-	var seat := _free_seat() if soak or _rng.randf() < 0.5 else -1
+	var seat := _free_seat() if (soak or _rng.randf() < 0.5) and _pool.visible else -1   # 温泉ができるまでは、ぶらぶら歩くだけ
 	if seat >= 0:
 		# 湯船につかる：空いている席に入って、肩から上だけ見える（席が埋まっていたら、ぶらぶらする）
 		_bath_seats[seat] = sp
