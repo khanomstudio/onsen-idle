@@ -34,6 +34,17 @@ const CHIBI_HOP := 2.5        # 歩くときに跳ねる高さ（拡大後のpx�
 const GUEST_WC := {"father": 1.0, "tourist": 1.0, "toji": 1.0, "woman": 1.0, "child": 0.8,
 	"dad": 1.0, "mom": 1.0, "girl": 0.8, "granny": 0.95, "traveler": 0.9}
 const SOAK_PART := 0.55       # 水彩の二頭身が湯につかるとき、上から見せる割合（頭と肩）
+## 源泉ごとの湯の色。湯船は「いちばん良い源泉」（混ぜ湯ならその源泉の平均）の色に染まる。
+## 単純泉はもとの絵のまま（a = 0）。湯口から落ちる湯も、その源泉の色
+const SPRING_COLORS := {
+	"simple": Color(0.62, 0.8, 0.95, 0.0), "soda": Color(0.6, 0.86, 1.0, 0.35), "enso": Color(0.5, 0.82, 0.74, 0.5),
+	"sulfur": Color(0.93, 0.94, 0.86, 0.75), "tetsu": Color(0.78, 0.45, 0.28, 0.7), "nigori": Color(0.96, 0.94, 0.88, 0.85),
+	"sansei": Color(0.62, 0.86, 0.55, 0.55), "kinsen": Color(0.86, 0.58, 0.22, 0.75), "ginsen": Color(0.8, 0.86, 0.92, 0.55),
+	"radium": Color(0.55, 0.72, 1.0, 0.5), "shinen": Color(0.3, 0.45, 0.78, 0.65),
+}
+## 竹の湯口を置く場所（水彩の岩風呂の絵の上の座標、640×357）。flip は右側の向き。最初の源泉は絵の木の湯口
+const SPOUT_AT := [[165, 152, false], [478, 146, true], [112, 178, false], [530, 172, true], [235, 142, false], [418, 140, true]]   # 竹の口の位置
+const SPOUT_SCALE := 0.75
 const BATH_SEATS := [0.0, 0.5, 1.0]   # 湯船の席の横位置（_water_x の 0〜1）。客どうしが近すぎないように3席
 const BATH_H := 0.62          # 湯につかった絵（guest_<種類>_bath.png、肩から上）の高さ。歩く背の高さに対する割合
 const PERSON_FRAMES := 3      # 従業員の絵のコマ：0 = 正面、1・2 = 横向きで歩く
@@ -58,6 +69,8 @@ var _pool: Sprite2D
 var _raiders: Array[Sprite2D] = []   # 襲撃の相手（景色の左から来る）
 var _noren: Sprite2D          # 水彩の宿の入口に掛けるのれん（ドット絵の宿では隠す）
 var _steams: Array[Sprite2D] = []
+var _water: Sprite2D                 # 湯の面に重ねる色（源泉の色）
+var _spouts: Array = []              # 竹の湯口（2つ目からの源泉）
 var _staff_sprites: Array[Sprite2D] = []
 var _guests: Array[Sprite2D] = []
 var _bath_seats := {}   # 湯船の席（番号 → つかっている客）。間をあけて入るように、1席に1人
@@ -207,6 +220,8 @@ func _process(delta: float) -> void:
 		for s in _steams:
 			s.frame = (s.frame + 1) % 3
 			s.modulate.a = a
+		for sp in _spouts:   # 湯口から落ちる湯をちらちらさせる
+			sp.get_child(0).scale = Vector2(_rng.randf_range(0.85, 1.15), 1.0)
 
 	for f in _paid_wait.keys():
 		_paid_wait[f] = float(_paid_wait[f]) - delta
@@ -485,7 +500,55 @@ func _water_x(t: float) -> float:
 
 # ---------------------------------------------------------------- 同期
 
+## 湯の色と竹の湯口を、いまの源泉に合わせる（水彩の岩風呂のときだけ）
+func _sync_springs() -> void:
+	var iwa := _pool.texture != null and _pool.texture.resource_path == WC + "pool_iwa.png"
+	if _water == null:
+		_water = Sprite2D.new()
+		_water.centered = false
+		_water.texture = load(WC + "pool_water.png")
+		_pool.add_child(_water)
+	var ids: Array = GameState.blend.split("+") if GameState.blend != "" else []
+	if ids.is_empty():
+		for sp in GameState.SPRINGS:   # いちばん良い（深い）源泉
+			if GameState.springs.has(sp["id"]):
+				ids = [sp["id"]]
+	var c := Color(0, 0, 0, 0)
+	for id in ids:
+		c += SPRING_COLORS.get(id, Color(0, 0, 0, 0))
+	if not ids.is_empty():
+		c /= float(ids.size())
+	_water.visible = iwa and c.a > 0.0
+	_water.modulate = c
+	# 湯口：最初の源泉は絵の木の湯口。2つ目からは竹の湯口が1本ずつ増える
+	var want: int = mini(maxi(GameState.springs.size() - 1, 0), SPOUT_AT.size()) if iwa else 0
+	while _spouts.size() < want:
+		var at: Array = SPOUT_AT[_spouts.size()]
+		var s := Sprite2D.new()
+		s.centered = false
+		s.texture = load(WC + "spout.png")
+		s.scale = Vector2(-SPOUT_SCALE if at[2] else SPOUT_SCALE, SPOUT_SCALE)
+		s.position = Vector2(float(at[0]) + (122.0 if at[2] else -122.0) * SPOUT_SCALE, float(at[1]) - 60.0 * SPOUT_SCALE)   # 絵の竹の口は (122, 60)
+		var stream := Sprite2D.new()
+		stream.centered = false
+		stream.texture = load(WC + "spout_stream.png")
+		stream.position = Vector2(116, 56)   # 竹の口（絵の上の座標）
+		s.add_child(stream)
+		_pool.add_child(s)
+		_spouts.append(s)
+	while _spouts.size() > want:
+		_spouts.pop_back().queue_free()
+	var order: Array = []
+	for sp in GameState.SPRINGS:
+		if GameState.springs.has(sp["id"]):
+			order.append(sp["id"])
+	for i in _spouts.size():
+		var sc: Color = SPRING_COLORS.get(order[i + 1] if i + 1 < order.size() else "simple", Color.WHITE)
+		_spouts[i].get_child(0).modulate = Color(sc.r, sc.g, sc.b, 0.9).lerp(Color.WHITE, 0.25)
+
+
 func _sync() -> void:
+	_sync_springs()
 	# まだ建てていない施設は景色に出さない（はじめは宿場だけ）
 	_office.visible = GameState.has_built("office")
 	_shop.visible = GameState.has_built("shop")
