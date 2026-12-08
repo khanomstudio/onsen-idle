@@ -51,6 +51,7 @@ const Shop := preload("res://scripts/shop.gd")
 const Story := preload("res://scripts/story.gd")
 const Seasons := preload("res://scripts/seasons.gd")
 const Regulars := preload("res://scripts/regulars.gd")
+const GuestTypes := preload("res://scripts/guest_types.gd")
 const Combos := preload("res://scripts/combos.gd")
 
 const SAVE_PATH := "user://save.json"
@@ -331,24 +332,41 @@ func _tick_visits(delta: float) -> void:
 			i += 1
 
 
-## 1組の客：使う施設を決めて、それぞれの支払いを予約する
+## いま来やすい客のタイプ（id → 割合 0〜1）。宿の方針・年中行事・天気で変わる
+func guest_type_odds() -> Dictionary:
+	var w := GuestTypes.weights(mini(generation, Eras.ERAS.size()) - 1, policy, str(season_event().get("id", "")), str(weather()["id"]))
+	var total := 0.0
+	for k in w:
+		total += float(w[k])
+	var out := {}
+	for k in w:
+		out[k] = float(w[k]) / total
+	return out
+
+
+## 1組の客：タイプを決め、使う施設を決めて、それぞれの支払いを予約する。
+## タイプの好みで施設ごとの割り振りが変わる（1組が使う合計は同じ）
 func _new_visit(spend: float) -> void:
+	var gtype := GuestTypes.pick(GuestTypes.weights(mini(generation, Eras.ERAS.size()) - 1, policy, str(season_event().get("id", "")), str(weather()["id"])), _rng)
+	var pref: Dictionary = GuestTypes.get_def(gtype)["pref"]
 	var uses := open_facilities()
 	var total_w := 0.0
 	for f in uses:
-		total_w += float(FACILITIES[f]["weight"])
+		total_w += float(FACILITIES[f]["weight"]) * float(pref.get(f, 1.0))
 	spend *= _rng.randf_range(0.7, 1.3)
 	if resting:
 		uses.erase("bath")   # 休ませている湯には入れない（その分の入浴料は入らない）
 	for f in uses:
-		var amount := spend * float(FACILITIES[f]["weight"]) / total_w
+		var amount := spend * float(FACILITIES[f]["weight"]) * float(pref.get(f, 1.0)) / total_w
 		amount *= (1.0 + inn_effect("pay_" + f)) * (1.0 + post_bonus(f))
 		if f == "bath":
 			amount *= vigor
 			_use_vigor()
 		_payments.append({"left": float(FACILITIES[f]["at"]), "facility": f, "amount": amount})
 	tally_add("visits")
-	guest_visit.emit({"uses": uses, "party": 1 if _rng.randf() < 0.7 else _rng.randi_range(2, 3)})
+	tally_add("gt_" + gtype)
+	var pr: Array = GuestTypes.get_def(gtype)["party"]
+	guest_visit.emit({"uses": uses, "type": gtype, "party": _rng.randi_range(int(pr[0]), int(pr[1]))})
 
 
 # ---------------------------------------------------------------- 施設への配置
@@ -580,6 +598,12 @@ func book_sections() -> Array:
 	for d in Regulars.LIST:
 		e.append({"name": d["short"], "got": regulars.has(d["id"])})
 	out.append({"name": "常連客", "entries": e})
+	e = []
+	for id in GuestTypes.TYPES:
+		var n := int(tally.get("gt_" + id, 0))
+		var t: Dictionary = GuestTypes.TYPES[id]
+		e.append({"name": "%s（%d組）" % [t["name"], n] if n > 0 else t["name"], "got": n > 0, "hint": t["desc"] + ("・明治・大正から" if int(t["min_era"]) > 0 else "")})
+	out.append({"name": "客のタイプ", "entries": e})
 	e = []
 	for er in Eras.ERAS:
 		e.append({"name": er["name"], "got": era_book.has(er["name"])})

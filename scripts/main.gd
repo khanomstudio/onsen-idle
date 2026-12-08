@@ -3274,7 +3274,11 @@ func _refresh_big() -> void:
 	var w := GameState.weather()
 	var ev := GameState.season_event()
 	_big_sub.text = "%s・%s　★%d　　%s・%s%s%s・今日は「%s」" % [_gen_name(GameState.generation), GameState.era()["name"], GameState.stars(), GameState.season()["name"], w["icon"], w["name"], ("・" + str(ev["name"])) if not ev.is_empty() else "", GameState.daily()["name"]]
-	_big_sub.tooltip_text = "%s\n%s%s" % [GameState.season()["desc"], w["line"], ("\n%s：%s" % [ev["name"], ev["line"]]) if not ev.is_empty() else ""]
+	var odds := GameState.guest_type_odds()
+	var parts := []
+	for k in odds:
+		parts.append("%s %d%%" % [GameState.GuestTypes.get_def(k)["name"], int(round(float(odds[k]) * 100.0))])
+	_big_sub.tooltip_text = "%s\n%s%s\nいま来やすい客：%s" % [GameState.season()["desc"], w["line"], ("\n%s：%s" % [ev["name"], ev["line"]]) if not ev.is_empty() else "", "・".join(parts)]
 	_big_sub.mouse_filter = Control.MOUSE_FILTER_PASS
 	_big_coins.text = "%s 円" % _format(GameState.coins)
 	_big_stats.text = "1分で約 %s 円　・　従業員 %d/%d" % [_format(GameState.rate() * 60.0), GameState.staff.size(), GameState.max_staff()]
