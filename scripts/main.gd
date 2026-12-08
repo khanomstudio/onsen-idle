@@ -2948,12 +2948,14 @@ func _on_scene_clicked(what: String) -> void:
 			_tab = ""
 			_open_overlay(null, false)
 		return
+	_drag_from = Vector2.INF   # 建物などを押したときは、景色を動かさない
 	if not _desk_open:
 		_set_desk(true)   # 帯のときは、まず大きな画面に広げる
 	match what:
 		"inn":
 			_set_desk(true)
-			_on_tab("inn")   # のれんを押したら宿場（宿）を開く
+			_tab = "inn"   # のれんを押したら宿場（宿）を開く（もう開いていても閉じない）
+			_open_overlay(null, false)
 		"office":
 			_tab = "staff"   # 閉じたら従業員のタブへ戻る
 			_open_overlay(_office_panel, true)
@@ -3215,6 +3217,7 @@ func _build_big_ui() -> void:
 		_tab_buttons[t["id"]] = b
 
 	_build_staff_hub()
+	_build_minimap()
 
 
 ## 従業員：名簿（カードの一覧と、選んだ人の詳しい能力）。雇用所・配置・遠征へも（scripts/staff_roster.gd）
@@ -3398,7 +3401,11 @@ func _layout_big() -> void:
 	_scene._deck.visible = sky.has_meta("wc")   # 見張り台は、水彩の背景の山にだけ
 	var ground_y: float = _scene._ground
 	var target := Vector2(scene_rect.position.x + (scene_rect.size.x - span * s) / 2.0, scene_rect.end.y - 12)
-	_scene.position = target - Vector2(left, ground_y) * s
+	_big_base = target - Vector2(left, ground_y) * s
+	_big_scale = s
+	_big_view = scene_rect
+	_layout_sky_pans(sky, scene_rect)
+	_apply_scroll()
 	var sign: Panel = _big_ui.get_node("Sign")
 	sign.position = scene_rect.position + Vector2(10, 10)
 	sign.size = Vector2(420, 78)
@@ -3423,6 +3430,8 @@ func _layout_big() -> void:
 	var g_box: VBoxContainer = goals.get_node("Box")
 	g_box.position = Vector2(8, 6)
 	g_box.size = goals.size - Vector2(16, 12)
+	_minimap.size = Vector2(minf(300.0, status.position.x - sign.position.x - sign.size.x - 40), 30)
+	_minimap.position = Vector2((sign.position.x + sign.size.x + status.position.x - _minimap.size.x) / 2.0, sign.position.y + 4)
 	var review: Panel = _big_ui.get_node("Review")
 	review.size = Vector2(goals.size.x, 50)
 	review.position = Vector2(goals.position.x, goals.position.y + goals.size.y + 6)
@@ -5667,3 +5676,175 @@ func _tab_badge(id: String) -> String:
 			if GameState.journal_has_rare():
 				return "日誌に珍しい出来事があります"
 	return ""
+
+
+# ---------------------------------------------------------------- 景色を左右に動かす（大きな画面）
+# 景色の世界は、いまの建物の並び（_scene.WIDTH）の左右に SCROLL_EXTRA ずつ広い。
+# ドラッグ・マウスホイール・画面の端にマウスを寄せる・上の小さな地図で動かす。帯のときは動かさない。
+
+const SCROLL_EXTRA := 0.75      # 左右に広げる幅（建物の並びの幅に対する割合）
+const SCROLL_EDGE := 28.0       # 景色の左右の端から、この幅にマウスがあると動く
+const SCROLL_EDGE_SPEED := 520.0   # 端に寄せたときの速さ（画面のpx/秒）
+const SCROLL_WHEEL := 90.0      # ホイール1目盛りで動く量（画面のpx）
+const SKY_PARALLAX := 0.8       # 背景は景色より少しゆっくり動く（奥行き）
+
+var _scroll := 0.0              # 景色を左右に動かした量（景色の座標。0＝建物が真ん中）
+var _big_base := Vector2.ZERO   # 動かしていないときの景色の位置
+var _big_scale := 1.0
+var _big_view := Rect2()
+var _drag_from := Vector2.INF   # 景色をドラッグしはじめた所（押していなければ INF）
+var _dragged := false
+var _minimap: Panel
+
+
+func _scroll_max() -> float:
+	return _scene.WIDTH * SCROLL_EXTRA
+
+
+func _apply_scroll() -> void:
+	_scroll = clampf(_scroll, -_scroll_max(), _scroll_max())
+	_scene.scale = Vector2(_big_scale, _big_scale)
+	_scene.position = _big_base - Vector2(_scroll * _big_scale, 0)
+	var sky: TextureRect = _big_bg.get_node("Sky")
+	var pans := sky.get_node_or_null("Pans")
+	if pans:
+		pans.position.x = -_big_view.size.x - _scroll * _big_scale * SKY_PARALLAX
+	_refresh_minimap()
+
+
+## 水彩の背景を、真ん中に元の絵、左右に裏返した絵の3枚つなぎにする（横長の絵が届いたら1枚で差し替わる）
+func _layout_sky_pans(sky: TextureRect, view: Rect2) -> void:
+	if not sky.has_meta("wc"):
+		return
+	var pans := sky.get_node_or_null("Pans")
+	if pans == null:
+		pans = Control.new()
+		pans.name = "Pans"
+		pans.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		sky.add_child(pans)
+		var tex: Texture2D = sky.texture
+		var wide := tex.get_width() >= tex.get_height() * 5   # 横長の絵（5:1より広い）なら1枚で
+		sky.set_meta("wide", wide)
+		for i in (1 if wide else 3):
+			var t := TextureRect.new()
+			t.texture = tex
+			t.flip_h = i != 1
+			t.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			t.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+			t.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			pans.add_child(t)
+		sky.self_modulate.a = 0.0   # 元の1枚は隠して、つないだ絵だけ見せる
+	var n := pans.get_child_count()
+	for i in n:
+		var t: TextureRect = pans.get_child(i)
+		t.size = Vector2(view.size.x * (3.0 if n == 1 else 1.0), view.size.y)
+		t.position = Vector2(view.size.x * i, 0)
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if not _desk_open or _title_panel.visible or _open_panel.visible:
+		return
+	var mb := event as InputEventMouseButton
+	if mb:
+		if mb.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_LEFT] and mb.pressed:
+			_scroll_by(-SCROLL_WHEEL)
+		elif mb.button_index in [MOUSE_BUTTON_WHEEL_DOWN, MOUSE_BUTTON_WHEEL_RIGHT] and mb.pressed:
+			_scroll_by(SCROLL_WHEEL)
+		elif mb.button_index == MOUSE_BUTTON_LEFT:
+			if mb.pressed:
+				_drag_from = mb.position if _big_view.has_point(mb.position) else Vector2.INF
+				_dragged = false
+			else:
+				if _drag_from != Vector2.INF and not _dragged:
+					_on_scene_clicked("empty")   # ドラッグでなければ、何もない所を押した
+				_drag_from = Vector2.INF
+		return
+	var mm := event as InputEventMouseMotion
+	if mm and _drag_from != Vector2.INF and (mm.button_mask & MOUSE_BUTTON_MASK_LEFT):
+		if not _dragged and mm.position.distance_to(_drag_from) > 6.0:
+			_dragged = true
+		if _dragged:
+			_scroll_by(-mm.relative.x)
+
+
+## 画面のpxで景色を動かす（正なら右の方を見る）
+func _scroll_by(px: float) -> void:
+	_scroll += px / maxf(_big_scale, 0.01)
+	_apply_scroll()
+
+
+func _process(delta: float) -> void:
+	if not _desk_open or _title_panel.visible or _open_panel.visible or _drag_from != Vector2.INF:
+		return
+	if not get_window().has_focus():
+		return
+	var m := get_viewport().get_mouse_position()
+	if m.y < _big_view.position.y + 80 or m.y > _big_view.end.y:
+		return   # 上の看板や地図のあたりでは動かさない
+	if get_viewport().gui_get_hovered_control() != null and get_viewport().gui_get_hovered_control() != _minimap:
+		return   # 画面やボタンの上では動かさない
+	if m.x < _big_view.position.x + SCROLL_EDGE and m.x >= 0.0:
+		_scroll_by(-SCROLL_EDGE_SPEED * delta)
+	elif m.x > _big_view.end.x - SCROLL_EDGE and m.x <= get_window().size.x:
+		_scroll_by(SCROLL_EDGE_SPEED * delta)
+
+
+# 上の真ん中の小さな地図：景色全体と、いま見ている範囲・建物の位置。押すとそこへ動く
+func _build_minimap() -> void:
+	_minimap = Panel.new()
+	_minimap.name = "Minimap"
+	_minimap.tooltip_text = "景色の地図：押すとその場所へ。ドラッグ・ホイール・画面の端でも動かせます"
+	_minimap.add_theme_stylebox_override("panel", _wood_style(Color(0.97, 0.93, 0.84, 0.85)))
+	_big_ui.add_child(_minimap)
+	var view := Panel.new()
+	view.name = "View"
+	view.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var vs := StyleBoxFlat.new()
+	vs.bg_color = Color(0.85, 0.55, 0.3, 0.25)
+	vs.border_color = Color(0.7, 0.35, 0.15)
+	vs.set_border_width_all(2)
+	vs.set_corner_radius_all(3)
+	view.add_theme_stylebox_override("panel", vs)
+	_minimap.add_child(view)
+	for b in ["office", "inn", "shop", "pool"]:
+		var mark := ColorRect.new()
+		mark.name = b
+		mark.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		mark.color = Color(0.45, 0.3, 0.2) if b != "pool" else Color(0.35, 0.6, 0.8)
+		_minimap.add_child(mark)
+	_minimap.gui_input.connect(func(ev: InputEvent):
+		var e := ev as InputEventMouseButton
+		var drag := ev as InputEventMouseMotion
+		var x := -1.0
+		if e and e.pressed and e.button_index == MOUSE_BUTTON_LEFT:
+			x = e.position.x
+		elif drag and (drag.button_mask & MOUSE_BUTTON_MASK_LEFT):
+			x = drag.position.x
+		if x >= 0.0:
+			var frac := clampf((x - 6.0) / maxf(1.0, _minimap.size.x - 12.0), 0.0, 1.0)
+			var world: float = _scene.WIDTH * (1.0 + 2.0 * SCROLL_EXTRA)
+			_scroll = frac * world - world / 2.0
+			_apply_scroll())
+
+
+func _refresh_minimap() -> void:
+	if _minimap == null or _big_scale <= 0.0:
+		return
+	var inner := _minimap.size - Vector2(12, 10)
+	var world: float = _scene.WIDTH * (1.0 + 2.0 * SCROLL_EXTRA)
+	var k: float = inner.x / world
+	# 景色の座標 → 地図の x（世界の左端が0）
+	var to_map := func(scene_x: float) -> float: return 6.0 + (scene_x - (_scene._left - _scene.WIDTH * SCROLL_EXTRA)) * k
+	var view: Panel = _minimap.get_node("View")
+	var vw := _big_view.size.x / _big_scale
+	var vx: float = _scene._left + _scene.WIDTH / 2.0 + _scroll - vw / 2.0
+	view.position = Vector2(to_map.call(vx), 3)
+	view.size = Vector2(vw * k, _minimap.size.y - 6)
+	for b in ["office", "inn", "shop", "pool"]:
+		var mark: ColorRect = _minimap.get_node(b)
+		var sp: Sprite2D = _scene.get("_" + b)
+		mark.visible = sp != null and sp.visible
+		if mark.visible:
+			var w: float = _scene._size(sp).x
+			mark.position = Vector2(to_map.call(sp.position.x), inner.y * 0.35 + 5)
+			mark.size = Vector2(maxf(3.0, w * k), inner.y * 0.65)
