@@ -52,6 +52,7 @@ const Story := preload("res://scripts/story.gd")
 const Seasons := preload("res://scripts/seasons.gd")
 const Regulars := preload("res://scripts/regulars.gd")
 const GuestTypes := preload("res://scripts/guest_types.gd")
+const IdleBonus := preload("res://scripts/idle_bonus.gd")
 const Combos := preload("res://scripts/combos.gd")
 
 const SAVE_PATH := "user://save.json"
@@ -184,6 +185,7 @@ var no_save := false                # tools/simulate.gd で測るときはセー
 var offline_earned: float = 0.0
 var offline_levelups: int = 0
 var offline_events: Dictionary = {}   # Events.simulate_offline() の結果
+var idle_gift: Dictionary = {}          # 放置ボーナス：留守中に来た特別な客（戻ったときの知らせ用。セーブしない）
 var offline_spring: String = ""        # 留守中に見つかった源泉の名前
 
 var _ui_tick := 0.0
@@ -604,6 +606,10 @@ func book_sections() -> Array:
 		var t: Dictionary = GuestTypes.TYPES[id]
 		e.append({"name": "%s（%d組）" % [t["name"], n] if n > 0 else t["name"], "got": n > 0, "hint": t["desc"] + ("・明治・大正から" if int(t["min_era"]) > 0 else "")})
 	out.append({"name": "客のタイプ", "entries": e})
+	e = []
+	for d in IdleBonus.LIST:
+		e.append({"name": d["name"], "got": int(tally.get("idle_" + str(d["id"]), 0)) > 0, "hint": "%d時間以上留守にすると来るかも" % int(d["min_h"])})
+	out.append({"name": "留守中の客", "entries": e})
 	e = []
 	for er in Eras.ERAS:
 		e.append({"name": er["name"], "got": era_book.has(er["name"])})
@@ -3935,7 +3941,8 @@ func load_game() -> void:
 	# 留守中の進行：お金、イベント、従業員の経験値
 	var now := Time.get_unix_time_from_system()
 	last_saved = float(data.get("saved_at", 0.0))
-	var away: float = clampf(now - float(data.get("saved_at", now)), 0.0, offline_cap_sec())
+	var raw_away: float = maxf(0.0, now - float(data.get("saved_at", now)))   # 本当に留守にした長さ（放置ボーナス用）
+	var away: float = minf(raw_away, offline_cap_sec())
 	offline_earned = rate() * away
 	offline_events = Events.simulate_offline(away, offline_earned)
 	offline_earned += float(offline_events["bonus"]) - float(offline_events["loss"])
@@ -3963,6 +3970,26 @@ func load_game() -> void:
 		resting = false
 	if away >= OFFLINE_JOURNAL_SEC:
 		_jot_offline(away)
+	_idle_bonus(raw_away)
+
+
+## 放置ボーナス：長く留守にしていたら、特別な客がお礼を置いていってくれている
+func _idle_bonus(raw_away: float) -> void:
+	idle_gift = {}
+	if opening != "" or staff.is_empty():
+		return
+	var d := IdleBonus.pick(raw_away, _rng)
+	if d.is_empty():
+		return
+	var reward := rate() * float(d["sec"])
+	earn(reward)
+	fame = minf(Ads.MAX, fame + float(d["fame"]))
+	var item := ""
+	if bool(d["item"]):
+		item = str(give_item().get("display", ""))
+	idle_gift = {"name": d["name"], "line": d["line"], "reward": reward, "item": item}
+	tally_add("idle_" + str(d["id"]))
+	jot("【留守中の客】%s（お礼 %s円%s）" % [d["line"], _fmt_yen(reward), "・" + item if item != "" else ""], true)
 
 
 ## セーブから従業員を1人読み込む。能力値や特技がない古いセーブは、ここで作る

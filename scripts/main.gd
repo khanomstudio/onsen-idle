@@ -277,6 +277,12 @@ func _enter_game() -> void:
 		_show_opening()
 		return
 	_show_offline_notice()
+	if not GameState.idle_gift.is_empty():   # 放置ボーナス：留守中の特別な客（日誌を開いても、知らせで分かるように）
+		var g: Dictionary = GameState.idle_gift
+		var t := "おかえりなさい！ 留守中に%sが来ていました：お礼 %s円%s" % [g["name"], _format(float(g["reward"])), "と" + str(g["item"]) if str(g["item"]) != "" else ""]
+		GameState.idle_gift = {}
+		# 日付が変わった知らせ（今日の出来事）と重ならないように、少し待ってから出す
+		get_tree().create_timer(6.0).timeout.connect(func(): _show_notice(t))
 	if GameState.offline_away >= GameState.OFFLINE_JOURNAL_SEC and Settings.get_value("open_diary"):
 		_open_overlay(_journal_panel, true)   # 戻ってきたら留守番日誌から
 	GameState.offline_away = 0.0           # TOPへ戻って入り直したときに、もう一度開かないように
