@@ -19,8 +19,9 @@ const ART := "res://art/placeholder/"
 # 水彩の景色（tools/prepare_scene.py で作る）。あれば仮のドット絵の代わりに使う。
 # 幅は景色の中での大きさ（拡大後のpx）。高さは絵の縦横比のまま
 const WC := "res://art/scene_wc/"
-const WC_WIDTH := {"office": 92.0, "inn": 160.0, "shop": 100.0, "pool": 210.0, "deck": 70.0, "drill": 96.0}
-const DECK_X := -80.0         # 見張り台：雇用所の左（景色の左端から、拡大後のpx）
+const WC_WIDTH := {"office": 92.0, "inn": 160.0, "shop": 100.0, "pool": 210.0, "deck": 30.0, "drill": 96.0}
+## 見張り台：奥の山の霧の中に、頭だけ出す（大きな画面だけ）。景色の左端からの x と、地面からの高さ（てっぺん）
+const DECK_AT := Vector2(236.0, 198.0)
 const NOREN_AT := Vector2(0.63, 0.655)   # 水彩の宿で、のれんを掛ける位置（宿の絵の幅・高さに対する割合、のれんの上の真ん中）
 const NOREN_WIDTH := 0.15               # のれんの幅（宿の絵の幅に対する割合）
 # 従業員の水彩の二頭身（tools/prepare_chibi.py で作る）。名前の絵があれば、ドット絵の体＋頭の代わりに使う
@@ -61,7 +62,7 @@ var _guests: Array[Sprite2D] = []
 var _bath_seats := {}   # 湯船の席（番号 → つかっている客）。間をあけて入るように、1席に1人
 var _event_animal: Sprite2D
 var _drill: Sprite2D
-var _deck: Sprite2D           # 見張り台（見張りが立つ。水彩の絵だけ）
+var _deck: Sprite2D           # 見張り台（遠くの山に頭だけ見える。水彩の絵だけ）
 var _tamed: Dictionary = {}   # 動物id → Sprite2D
 var _decos: Dictionary = {}   # 景色の飾り id → Sprite2D（宿が育つと増える）
 
@@ -92,7 +93,7 @@ const PAID_EVERY := 0.8
 var _steam_timer := 0.0
 var _rng := RandomNumberGenerator.new()
 var _hover: Label             # マウスを乗せた建物・客の名前
-const HOVER_NAMES := {"deck": "見張り台", "office": "雇用所", "inn": "帳場を開く", "shop": "お土産屋（見た目）", "pool": "露天風呂（評価）"}
+const HOVER_NAMES := {"office": "雇用所", "inn": "帳場を開く", "shop": "お土産屋（見た目）", "pool": "露天風呂（評価）"}
 
 
 func _ready() -> void:
@@ -102,7 +103,18 @@ func _ready() -> void:
 	_deck.texture = load(WC + "watchtower.png")
 	var ds := WC_WIDTH["deck"] / float(_deck.texture.get_width())
 	_deck.scale = Vector2(ds, ds)
-	_deck.z_index = -2   # 建物と同じく、人より奥
+	_deck.z_index = -9   # 景色の絵（-10）のすぐ手前、建物より奥
+	_deck.visible = false   # 背景の絵がある大きな画面だけ（main.gd が出す）
+	var mat := ShaderMaterial.new()   # 下のほうは霧に溶かして、頭だけ見せる。遠いので少しかすませる
+	mat.shader = Shader.new()
+	mat.shader.code = """shader_type canvas_item;
+void fragment() {
+	vec4 c = texture(TEXTURE, UV);
+	c.rgb = mix(c.rgb, vec3(0.72, 0.7, 0.76), 0.35);
+	c.a *= (1.0 - smoothstep(0.42, 0.62, UV.y)) * 0.9;
+	COLOR = c;
+}"""
+	_deck.material = mat
 	add_child(_deck)
 	_inn = _sprite("inn_" + GameState.skin("noren"))
 	add_child(_inn)
@@ -165,7 +177,7 @@ func place(bottom_right: Vector2) -> void:
 	for pair in [[_office, OFFICE_X], [_inn, INN_X], [_shop, SHOP_X], [_pool, POOL_X]]:
 		var sp: Sprite2D = pair[0]
 		sp.position = Vector2(_left + float(pair[1]), _ground - _size(sp).y)
-	_deck.position = Vector2(_left + DECK_X, _ground - _size(_deck).y)
+	_deck.position = Vector2(_left + DECK_AT.x, _ground - DECK_AT.y)
 	_drill.position = Vector2(_left + WIDTH - _size(_drill).x + 6, _ground - _size(_drill).y - 6)
 	_place_noren()
 	for i in _steams.size():
@@ -394,7 +406,7 @@ func _update_hover() -> void:
 		text = "迷い子（迎える？）"
 		at = _stray.position + Vector2(-10, -20)
 	if text == "":
-		for pair in [[_office, "office"], [_inn, "inn"], [_shop, "shop"], [_pool, "pool"], [_deck, "deck"]]:
+		for pair in [[_office, "office"], [_inn, "inn"], [_shop, "shop"], [_pool, "pool"]]:
 			if _rect(pair[0]).has_point(p):
 				text = HOVER_NAMES[pair[1]]
 				at = pair[0].position + Vector2(4, -20)
@@ -1164,7 +1176,7 @@ func _sprite(tex_name: String, hframes := 1) -> Sprite2D:
 
 
 ## 人が歩くあたりの横位置（0〜1 → x）。宿の前から露天風呂の端まで
-## 従業員が行ったり来たりする横位置：配置された施設のそば（見張りは見張り台のあたり、裏方はどこでも）
+## 従業員が行ったり来たりする横位置：配置された施設のそば（見張りは雇用所と宿のあいだ、裏方はどこでも）
 func _post_x(sp: Sprite2D) -> float:
 	var i := _staff_sprites.find(sp)
 	var post := ""
@@ -1178,8 +1190,8 @@ func _post_x(sp: Sprite2D) -> float:
 			return _inn.position.x + _size(_inn).x * lerpf(0.15, 0.9, t)
 		"shop":
 			return _shop.position.x + _size(_shop).x * lerpf(0.0, 0.8, t)
-		"guard":   # 見張り台のあたりで見張る
-			return lerpf(_left + DECK_X + 10.0, _left + 40.0, t)
+		"guard":
+			return lerpf(_left + 10.0, _inn.position.x + 20.0, t)
 		"defense":
 			if not GameState.raid.is_empty():   # 襲撃の最中は、景色の左端で構える
 				return lerpf(_left + 70.0, _left + 110.0, t)
