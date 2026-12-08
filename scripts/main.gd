@@ -473,6 +473,7 @@ func _build_ui() -> void:
 	columns.add_child(right)
 
 	var header := HBoxContainer.new()
+	header.add_theme_constant_override("separation", 2)   # ボタンが多いので詰めて、宿場の枠に収める
 	right.add_child(header)
 
 	_staff_title = Label.new()
@@ -559,6 +560,14 @@ func _build_ui() -> void:
 	for c in [_inn, _skill_panel, _equip_panel, _staff_skill_panel, _profile_panel, _office_panel, _rest_panel, _career_panel, _rating_panel, _era_panel, _quest_panel, _auto_panel, _journal_panel, _system_panel, _title_panel, _skin_panel, _shop_panel, _staff_hub, _spring_panel, _policy_panel, _post_panel, _ad_panel, _pet_panel, _req_panel, _book_panel, _story_panel, _open_panel, _bar, _big_ui, _event_panel]:
 		c.theme = theme
 		c.z_index = UI_Z   # 景色（湯船の客・浮かぶ金額などは z_index が上がる）より手前に
+	# 生成りの札・和紙の画面では、文字の影を付けない（影がにじんで読みにくくなる）
+	var light := theme.duplicate() as Theme
+	light.set_color("font_shadow_color", "Label", Color(0, 0, 0, 0))
+	for p in [_journal_panel, _story_panel]:
+		p.theme = light
+	for n in ["Sign", "Status", "Goals", "Review"]:
+		if _big_ui.has_node(n):
+			_big_ui.get_node(n).theme = light
 	_staff_hub.z_index = UI_Z + 1   # 名簿は画面いっぱいなので、お知らせの帯よりも手前に
 
 	_notice_label = Label.new()
@@ -1374,11 +1383,11 @@ func _on_break_ended(minutes: int, totonoi_min: int) -> void:
 
 func _refresh_rest() -> void:
 	if Rhythm.on_break:
-		_rest_button.text = "休憩中 %d分" % int(Rhythm.break_sec / 60.0)
+		_rest_button.text = "休憩%d分" % int(Rhythm.break_sec / 60.0)
 	elif Rhythm.totonoi_left > 0.0:
-		_rest_button.text = "♨ととのい %d分" % ceili(Rhythm.totonoi_left / 60.0)
+		_rest_button.text = "♨%d分" % ceili(Rhythm.totonoi_left / 60.0)   # ととのい中（短く出して、帳場の幅に収める）
 	else:
-		_rest_button.text = "作業 %d分" % int(Rhythm.work_sec / 60.0)
+		_rest_button.text = "作業%d分" % int(Rhythm.work_sec / 60.0)
 	_rest_panel.position = _inn.position
 	if not _rest_panel.visible:
 		return
@@ -2466,7 +2475,7 @@ func _ingredient_text() -> String:
 
 func _refresh_skills() -> void:
 	var free_pts := GameState.reputation_free()
-	_skill_button.text = "宿スキル%d" % free_pts if free_pts > 0 else "宿スキル"
+	_skill_button.text = "スキル%d" % free_pts if free_pts > 0 else "スキル"
 	_skill_panel.position = _inn.position
 	_equip_panel.position = _inn.position
 	_rating_panel.position = _inn.position
@@ -3145,8 +3154,8 @@ func _build_big_ui() -> void:
 		col.add_theme_constant_override("separation", 2)
 		row.add_child(col)
 		var text := Label.new()
-		text.add_theme_font_size_override("font_size", 12)
-		text.add_theme_color_override("font_color", Color(0.3, 0.2, 0.12))
+		text.add_theme_font_size_override("font_size", 13)
+		text.add_theme_color_override("font_color", Color(0.18, 0.11, 0.06))   # 生成りの札の上でくっきり読めるよう、濃い墨色
 		text.clip_text = true
 		text.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		col.add_child(text)

@@ -562,7 +562,7 @@ func _sync() -> void:
 	_sync_skins()
 	_sync_staff()
 	_sync_equipment()
-	_drill.visible = GameState.drilling or not GameState.springs.is_empty()
+	_drill.visible = GameState.drilling   # 採掘機は掘っているあいだだけ出す
 	_sync_pets()
 	_sync_decos()
 
