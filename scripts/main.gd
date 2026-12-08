@@ -2989,6 +2989,43 @@ func _on_scene_clicked(what: String) -> void:
 # 上に景色を拡大して出し、下に従業員カード・宿場のパネル・女将の「次にやること」を並べる。
 
 const WC_BACKGROUND := "res://art/scene_wc/background.png"
+## 季節×時間の背景（2880×480の横長1枚）。art/scene_wc/bg_<季節>_<時間>.png。なければ background.png
+const BG_SEASONAL := "res://art/scene_wc/bg_%s_%s.png"
+var _bg_key := ""   # いま敷いている背景（"spring_day" など）
+
+
+## 時刻 → 背景の時間（昼・夕方・夜）。朝焼けのころは夕方の絵
+static func bg_time_of(hour: float) -> String:
+	if hour < 4.5 or hour >= 19.0:
+		return "night"
+	if hour < 6.5 or hour >= 16.0:
+		return "evening"
+	return "day"
+
+
+## いまの季節と時刻に合う背景に替える（替わったときだけ、ふわっと）
+func _apply_seasonal_bg(hour: float) -> void:
+	if _big_bg == null:
+		return
+	var t := bg_time_of(hour) if Settings.get_value("day_night") else "day"
+	var key := "%s_%s" % [GameState.Seasons.season_id(int(GameState.today()["month"])), t]
+	if key == _bg_key:
+		return
+	var path := BG_SEASONAL % Array(key.split("_"))
+	if not ResourceLoader.exists(path):
+		return
+	var first := _bg_key == ""
+	_bg_key = key
+	var tex: Texture2D = load(path)
+	var sky: TextureRect = _big_bg.get_node("Sky")
+	sky.texture = tex
+	var pans := sky.get_node_or_null("Pans")
+	if pans:
+		for p in pans.get_children():
+			p.texture = tex
+	if not first and _big_bg.visible:
+		sky.modulate.a = 0.0
+		create_tween().tween_property(sky, "modulate:a", 1.0, 1.2)
 
 
 func _build_big_bg() -> void:
@@ -3016,9 +3053,14 @@ func _build_big_bg() -> void:
 	sky.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	sky.stretch_mode = TextureRect.STRETCH_SCALE
 	_big_bg.add_child(sky)
-	# 水彩の背景（tools/prepare_scene.py background）があれば、空の代わりに敷く
-	if ResourceLoader.exists(WC_BACKGROUND):
-		sky.texture = load(WC_BACKGROUND)
+	# 水彩の背景があれば、空の代わりに敷く（季節×時間の横長の絵があればそれを。_apply_seasonal_bg）
+	var wc := ""
+	for p in [BG_SEASONAL % ["spring", "day"], WC_BACKGROUND]:
+		if ResourceLoader.exists(p):
+			wc = p
+			break
+	if wc != "":
+		sky.texture = load(wc)
 		sky.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
 		sky.set_meta("wc", true)
 	var hills := ColorRect.new()
@@ -3414,7 +3456,7 @@ func _layout_big() -> void:
 	var s := minf((scene_rect.size.x - 20) / span, (scene_rect.size.y - 110) / (175.0 if sky.has_meta("wc") else 130.0))
 	_scene.scale = Vector2(s, s)
 	var left: float = _scene._left
-	_scene._deck.visible = sky.has_meta("wc")   # 見張り台は、水彩の背景の山にだけ
+	_scene._deck.visible = sky.has_meta("wc") and _bg_key == ""   # 見張り台は、元の水彩の背景の山にだけ（季節の背景は山が低くて浮くので出さない）
 	var ground_y: float = _scene._ground
 	var target := Vector2(scene_rect.position.x + (scene_rect.size.x - span * s) / 2.0, scene_rect.end.y - 12)
 	_big_base = target - Vector2(left, ground_y) * s
@@ -4097,8 +4139,10 @@ func _apply_daylight() -> void:
 	if Settings.get_value("day_night"):
 		c = daylight_at(hour)
 	_scene.modulate = c
+	_apply_seasonal_bg(hour)
 	if _big_bg:
-		_big_bg.modulate = c
+		# 季節×時間の背景は絵そのものが夕方・夜なので、色はかけない（紙の縁だけ）
+		_big_bg.modulate = Color(1, 1, 1) if _bg_key != "" else c
 
 
 # ---------------------------------------------------------------- 女将の日記
