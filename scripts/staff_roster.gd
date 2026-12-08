@@ -303,6 +303,15 @@ func _fill_detail(i: int) -> void:
 
 	# 5つの能力：名前・ランク・数値・棒。性格で上がっている能力は ▲、下がっている能力は ▼
 	var mods: Dictionary = pers["mods"]
+	# Lvの上限：いまの持ち場のLvまで
+	var cap := GameState.level_cap(m)
+	var fac := GameState.fac_of_post(str(m.get("post", "")))
+	var cap_l := Label.new()
+	cap_l.add_theme_font_override("font", main.BODY_FONT)
+	cap_l.add_theme_font_size_override("font_size", 14)
+	cap_l.add_theme_color_override("font_color", Color(0.65, 0.25, 0.1) if int(m["level"]) >= cap else Color(0.3, 0.2, 0.12))
+	cap_l.text = "Lvの上限 %d（%s）%s" % [cap, GameState.FACS[fac]["name"] + "のLv" if fac != "" else "裏方：いちばん高い持ち場のLv", "　上限です。配置の画面で持ち場のLvを上げると、また育ちます" if int(m["level"]) >= cap else ""]
+	_detail.add_child(cap_l)
 	var grid := GridContainer.new()
 	grid.columns = 4
 	grid.add_theme_constant_override("h_separation", 8)
