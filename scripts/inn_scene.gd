@@ -44,7 +44,8 @@ const SPRING_COLORS := {
 }
 ## 竹の湯口を置く場所（水彩の岩風呂の絵の上の座標、640×357）。flip は右側の向き。最初の源泉は絵の木の湯口
 const SPOUT_AT := [[165, 152, false], [478, 146, true], [112, 178, false], [530, 172, true], [235, 142, false], [418, 140, true]]   # 竹の口の位置
-const SPOUT_SCALE := 0.75
+const SPOUT_SCALE := 0.34   # 竹の湯口の絵（320px）を岩風呂の絵の上でこの倍率に
+const SPOUT_MOUTH := Vector2(256, 141)   # 絵の中の竹の口（湯が出るところ）
 const BATH_SEATS := [0.0, 0.5, 1.0]   # 湯船の席の横位置（_water_x の 0〜1）。客どうしが近すぎないように3席
 const BATH_H := 0.62          # 湯につかった絵（guest_<種類>_bath.png、肩から上）の高さ。歩く背の高さに対する割合
 const PERSON_FRAMES := 3      # 従業員の絵のコマ：0 = 正面、1・2 = 横向きで歩く
@@ -223,7 +224,7 @@ func _process(delta: float) -> void:
 			s.frame = (s.frame + 1) % 3
 			s.modulate.a = a
 		for sp in _spouts:   # 湯口から落ちる湯をちらちらさせる
-			sp.get_child(0).scale = Vector2(_rng.randf_range(0.85, 1.15), 1.0)
+			sp.get_child(0).self_modulate.a = _rng.randf_range(0.8, 1.0)
 
 	for f in _paid_wait.keys():
 		_paid_wait[f] = float(_paid_wait[f]) - delta
@@ -531,11 +532,11 @@ func _sync_springs() -> void:
 		s.centered = false
 		s.texture = load(WC + "spout.png")
 		s.scale = Vector2(-SPOUT_SCALE if at[2] else SPOUT_SCALE, SPOUT_SCALE)
-		s.position = Vector2(float(at[0]) + (122.0 if at[2] else -122.0) * SPOUT_SCALE, float(at[1]) - 60.0 * SPOUT_SCALE)   # 絵の竹の口は (122, 60)
+		s.position = Vector2(float(at[0]) + (SPOUT_MOUTH.x if at[2] else -SPOUT_MOUTH.x) * SPOUT_SCALE, float(at[1]) - SPOUT_MOUTH.y * SPOUT_SCALE)
 		var stream := Sprite2D.new()
 		stream.centered = false
 		stream.texture = load(WC + "spout_stream.png")
-		stream.position = Vector2(116, 56)   # 竹の口（絵の上の座標）
+		stream.position = Vector2.ZERO   # 湯の流れは竹と同じ大きさの絵（流れだけを抜き出したもの）
 		s.add_child(stream)
 		_pool.add_child(s)
 		_spouts.append(s)
