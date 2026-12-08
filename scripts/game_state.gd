@@ -2443,6 +2443,18 @@ func stars() -> int:
 	return n
 
 
+## 次の★まで：{"next": 次の★（5なら0）, "from": 今の★の合計の下限, "to": 次の★の合計, "total": 今の合計, "order": 低い順の ["food", …]}
+func star_progress() -> Dictionary:
+	var total := param_inn() + param_onsen() + param_food()
+	var st := stars()
+	var lo := 0 if st <= 1 else int(STAR_STEPS[st - 2])
+	var hi := int(STAR_STEPS[st - 1]) if st - 1 < STAR_STEPS.size() else lo
+	var vals := {"inn": param_inn(), "onsen": param_onsen(), "food": param_food()}
+	var order := vals.keys()
+	order.sort_custom(func(a, b): return vals[a] < vals[b])
+	return {"next": st + 1 if hi > lo else 0, "from": lo, "to": hi, "total": total, "order": order}
+
+
 func onsen_multiplier() -> float:
 	return 1.0 + param_onsen() / 400.0
 

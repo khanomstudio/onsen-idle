@@ -217,6 +217,8 @@ var _pet_button: Button
 var _policy_button: Button          # 宿のタブ：方針
 var _glow_target: Control = null    # いま朱色の枠で光らせているボタン（女将の「次にやること」と同じ物）
 var _glow_tab: Button = null
+var _star_bar: ProgressBar          # 看板：次の★までの棒
+var _star_label: Label
 var _ad_button: Button
 var _ad_fame: Label
 var _ad_bar: ProgressBar
@@ -1589,6 +1591,7 @@ func _build_rating_panel() -> void:
 	box.add_child(header)
 	_rating_header = Label.new()
 	_rating_header.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_rating_header.clip_text = true
 	header.add_child(_rating_header)
 	var policy_button := Button.new()
 	policy_button.text = "方針・名物"
@@ -1634,7 +1637,7 @@ func _build_rating_panel() -> void:
 	_garden_label.add_theme_font_size_override("font_size", 12)
 	box.add_child(_garden_label)
 	var hint := Label.new()
-	hint.text = "3つの合計で★が決まり、★1つごとに収入 +5%"
+	hint.text = "3つの合計で★が決まり、★1つごとに収入 +5%。近道は低い順に上げること"
 	hint.add_theme_font_size_override("font_size", 12)
 	hint.modulate = Color(1, 1, 1, 0.7)
 	box.add_child(hint)
@@ -2403,7 +2406,11 @@ func _refresh_rating() -> void:
 	var total := GameState.param_inn() + GameState.param_onsen() + GameState.param_food()
 	var next_text := ""
 	if st < 5:
-		next_text = "　・　次の★まで あと %d" % (GameState.STAR_STEPS[st - 1] - total)
+		next_text = "・次の★まで あと%d" % (GameState.STAR_STEPS[st - 1] - total)
+	var sp := GameState.star_progress()
+	var how := {"inn": "宿", "onsen": "温泉", "food": "料理"}
+	if st < 5:
+		next_text += "・近道：" + "→".join((sp["order"] as Array).map(func(k): return how[k]))
 	_rating_header.text = "宿の評価 %s（合計 %d）%s" % [_star_text(st), total, next_text]
 	var rows := {
 		"inn": [GameState.param_inn(), "客がよく来る（イベント間隔 ×%.2f）" % GameState.inn_gap_multiplier(), "改装する（%s 円）" % _format(GameState.inn_upgrade_cost()), GameState.inn_upgrade_cost()],
@@ -3115,6 +3122,31 @@ func _build_big_ui() -> void:
 	_big_sub.add_theme_color_override("font_color", Color(0.36, 0.24, 0.14))
 	_big_sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	sign_box.add_child(_big_sub)
+	# 看板の下の段：次の★までの棒と、いちばん低い評価（何を上げればいいか）
+	var star_row := HBoxContainer.new()
+	star_row.add_theme_constant_override("separation", 6)
+	sign_box.add_child(star_row)
+	_star_bar = ProgressBar.new()
+	_star_bar.show_percentage = false
+	_star_bar.custom_minimum_size = Vector2(120, 10)
+	_star_bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	var sfill := StyleBoxFlat.new()
+	sfill.bg_color = Color(0.95, 0.66, 0.1)
+	sfill.set_corner_radius_all(4)
+	var sback := StyleBoxFlat.new()
+	sback.bg_color = Color(0.45, 0.32, 0.2, 0.3)
+	sback.set_corner_radius_all(4)
+	_star_bar.add_theme_stylebox_override("fill", sfill)
+	_star_bar.add_theme_stylebox_override("background", sback)
+	star_row.add_child(_star_bar)
+	_star_label = Label.new()
+	_star_label.add_theme_font_override("font", BODY_FONT)
+	_star_label.add_theme_font_size_override("font_size", 12)
+	_star_label.add_theme_color_override("font_color", Color(0.36, 0.2, 0.1))
+	_star_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_star_label.clip_text = true
+	_star_label.mouse_filter = Control.MOUSE_FILTER_PASS
+	star_row.add_child(_star_label)
 	# 看板の右上に、宿の称号の札（朱色の印）
 	var tag := Label.new()
 	tag.name = "Title"
@@ -3489,7 +3521,7 @@ func _layout_big() -> void:
 	_apply_scroll()
 	var sign: Panel = _big_ui.get_node("Sign")
 	sign.position = scene_rect.position + Vector2(10, 10)
-	sign.size = Vector2(420, 78)
+	sign.size = Vector2(420, 96)
 	var sign_box: VBoxContainer = sign.get_node("Box")
 	sign_box.position = Vector2(10, 6)
 	sign_box.size = sign.size - Vector2(20, 12)
@@ -3692,6 +3724,17 @@ func _refresh_big() -> void:
 	tag.tooltip_text = "宿の称号。図鑑の「称号」でほかの称号も見られる"
 	tag.reset_size()
 	tag.position = Vector2(_big_ui.get_node("Sign").size.x - tag.size.x - 12, -14)
+	var sp := GameState.star_progress()
+	var low_name := {"inn": "宿", "onsen": "温泉", "food": "料理"}
+	if int(sp["next"]) > 0:
+		_star_bar.max_value = float(sp["to"] - sp["from"])
+		_star_bar.value = float(sp["total"] - sp["from"])
+		_star_label.text = "★%d まで あと%d点・上げどき：%s" % [sp["next"], int(sp["to"]) - int(sp["total"]), low_name[sp["order"][0]]]
+		_star_label.tooltip_text = "★が1つ上がるごとに収入 +5%。いちばん低い評価から上げると近道です"
+	else:
+		_star_bar.max_value = 1.0
+		_star_bar.value = 1.0
+		_star_label.text = "★5（いちばん上）　収入 +20%"
 	_big_sub.text = "%s・%s　★%d　　%s・%s%s%s・今日は「%s」" % [_gen_name(GameState.generation), GameState.era()["name"], GameState.stars(), GameState.season()["name"], w["icon"], w["name"], ("・" + str(ev["name"])) if not ev.is_empty() else "", GameState.daily()["name"]]
 	var odds := GameState.guest_type_odds()
 	var parts := []
