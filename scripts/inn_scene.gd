@@ -19,8 +19,8 @@ const ART := "res://art/placeholder/"
 # 水彩の景色（tools/prepare_scene.py で作る）。あれば仮のドット絵の代わりに使う。
 # 幅は景色の中での大きさ（拡大後のpx）。高さは絵の縦横比のまま
 const WC := "res://art/scene_wc/"
-const WC_WIDTH := {"office": 92.0, "inn": 160.0, "shop": 100.0, "pool": 210.0, "deck": 84.0}
-const DECK_X := -88.0         # 展望台（見張りの台）：雇用所の左（景色の左端から、拡大後のpx）
+const WC_WIDTH := {"office": 92.0, "inn": 160.0, "shop": 100.0, "pool": 210.0, "deck": 70.0, "drill": 96.0}
+const DECK_X := -80.0         # 見張り台：雇用所の左（景色の左端から、拡大後のpx）
 const NOREN_AT := Vector2(0.63, 0.655)   # 水彩の宿で、のれんを掛ける位置（宿の絵の幅・高さに対する割合、のれんの上の真ん中）
 const NOREN_WIDTH := 0.15               # のれんの幅（宿の絵の幅に対する割合）
 # 従業員の水彩の二頭身（tools/prepare_chibi.py で作る）。名前の絵があれば、ドット絵の体＋頭の代わりに使う
@@ -61,7 +61,7 @@ var _guests: Array[Sprite2D] = []
 var _bath_seats := {}   # 湯船の席（番号 → つかっている客）。間をあけて入るように、1席に1人
 var _event_animal: Sprite2D
 var _drill: Sprite2D
-var _deck: Sprite2D           # 展望台（見張りが立つ。水彩の絵だけ）
+var _deck: Sprite2D           # 見張り台（見張りが立つ。水彩の絵だけ）
 var _tamed: Dictionary = {}   # 動物id → Sprite2D
 var _decos: Dictionary = {}   # 景色の飾り id → Sprite2D（宿が育つと増える）
 
@@ -92,14 +92,14 @@ const PAID_EVERY := 0.8
 var _steam_timer := 0.0
 var _rng := RandomNumberGenerator.new()
 var _hover: Label             # マウスを乗せた建物・客の名前
-const HOVER_NAMES := {"deck": "展望台（見張り）", "office": "雇用所", "inn": "帳場を開く", "shop": "お土産屋（見た目）", "pool": "露天風呂（評価）"}
+const HOVER_NAMES := {"deck": "見張り台", "office": "雇用所", "inn": "帳場を開く", "shop": "お土産屋（見た目）", "pool": "露天風呂（評価）"}
 
 
 func _ready() -> void:
 	_rng.randomize()
 	_deck = Sprite2D.new()
 	_deck.centered = false
-	_deck.texture = load(WC + "deck.png")
+	_deck.texture = load(WC + "watchtower.png")
 	var ds := WC_WIDTH["deck"] / float(_deck.texture.get_width())
 	_deck.scale = Vector2(ds, ds)
 	_deck.z_index = -2   # 建物と同じく、人より奥
@@ -111,6 +111,7 @@ func _ready() -> void:
 	_shop = _sprite("shop")
 	add_child(_shop)
 	_drill = _sprite("drill")
+	_set_tex(_drill, "drill", WC_WIDTH["drill"], "drill")   # 水彩の採掘機（なければドット絵）
 	_drill.visible = false
 	_drill.z_index = -2   # 露天風呂の奥に立つ
 	add_child(_drill)
@@ -165,7 +166,7 @@ func place(bottom_right: Vector2) -> void:
 		var sp: Sprite2D = pair[0]
 		sp.position = Vector2(_left + float(pair[1]), _ground - _size(sp).y)
 	_deck.position = Vector2(_left + DECK_X, _ground - _size(_deck).y)
-	_drill.position = Vector2(_left + WIDTH - 16 * SCALE, _ground - _drill.texture.get_height() * SCALE - 12)
+	_drill.position = Vector2(_left + WIDTH - _size(_drill).x + 6, _ground - _size(_drill).y - 6)
 	_place_noren()
 	for i in _steams.size():
 		if _is_wc(_pool):
@@ -1163,7 +1164,7 @@ func _sprite(tex_name: String, hframes := 1) -> Sprite2D:
 
 
 ## 人が歩くあたりの横位置（0〜1 → x）。宿の前から露天風呂の端まで
-## 従業員が行ったり来たりする横位置：配置された施設のそば（見張りは展望台のあたり、裏方はどこでも）
+## 従業員が行ったり来たりする横位置：配置された施設のそば（見張りは見張り台のあたり、裏方はどこでも）
 func _post_x(sp: Sprite2D) -> float:
 	var i := _staff_sprites.find(sp)
 	var post := ""
@@ -1177,7 +1178,7 @@ func _post_x(sp: Sprite2D) -> float:
 			return _inn.position.x + _size(_inn).x * lerpf(0.15, 0.9, t)
 		"shop":
 			return _shop.position.x + _size(_shop).x * lerpf(0.0, 0.8, t)
-		"guard":   # 展望台のあたりで見張る
+		"guard":   # 見張り台のあたりで見張る
 			return lerpf(_left + DECK_X + 10.0, _left + 40.0, t)
 		"defense":
 			if not GameState.raid.is_empty():   # 襲撃の最中は、景色の左端で構える
