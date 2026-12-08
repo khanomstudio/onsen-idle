@@ -5,6 +5,8 @@ extends Panel
 const StaffTraits := preload("res://scripts/staff_traits.gd")
 const CHIBI := "res://art/chibi_wc/"
 const MENU_FONT := preload("res://fonts/YujiSyuku-Regular.ttf")
+const BODY_FONT := preload("res://fonts/ZenMaruGothic-Medium.ttf")   # 説明の文字は読みやすい丸ゴシックで
+const INK := Color(0.2, 0.12, 0.06)   # 紙の上の文字：濃い焦げ茶
 const DETAIL_W := 470
 const CARD_SIZE := Vector2(118, 158)
 ## レア度ごとの枠の色（★1〜★6）
@@ -206,17 +208,19 @@ func _card(i: int) -> Button:
 	name_l.position = Vector2(4, 116)
 	name_l.size = Vector2(CARD_SIZE.x - 8, 40)
 	name_l.clip_text = true
-	name_l.add_theme_font_size_override("font_size", 12)
-	name_l.add_theme_color_override("font_color", Color(0.3, 0.2, 0.12))
+	name_l.add_theme_font_override("font", BODY_FONT)
+	name_l.add_theme_font_size_override("font_size", 13)
+	name_l.add_theme_color_override("font_color", INK)
 	name_l.add_theme_constant_override("line_spacing", -2)
 	name_l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	b.add_child(name_l)
 	return b
 
 
-func _label(text: String, size_: int, color := Color(0.3, 0.2, 0.12)) -> Label:
+func _label(text: String, size_: int, color := INK) -> Label:
 	var l := Label.new()
 	l.text = text
+	l.add_theme_font_override("font", BODY_FONT)
 	l.add_theme_font_size_override("font_size", size_)
 	l.add_theme_color_override("font_color", color)
 	return l
@@ -268,7 +272,7 @@ func _fill_detail(i: int) -> void:
 	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	info.add_theme_constant_override("separation", 2)
 	top.add_child(info)
-	info.add_child(_label(m["role"] + ("・" + str(m["lineage"]) if m.has("lineage") else ""), 13, Color(0.6, 0.3, 0.15)))
+	info.add_child(_label(m["role"] + ("・" + str(m["lineage"]) if m.has("lineage") else ""), 15, Color(0.55, 0.24, 0.1)))
 	var name_l := _label(m["name"], 28)
 	name_l.add_theme_font_override("font", MENU_FONT)
 	info.add_child(name_l)
@@ -277,25 +281,25 @@ func _fill_detail(i: int) -> void:
 	stars.add_theme_constant_override("outline_size", 3)
 	info.add_child(stars)
 	var pers := StaffTraits.personality(m)
-	var trait_l := _label("性格：%s" % m.get("trait", "ふつう"), 14)
+	var trait_l := _label("性格：%s" % m.get("trait", "ふつう"), 16)
 	info.add_child(trait_l)
-	var desc := _label(str(pers["desc"]), 11, Color(0.45, 0.35, 0.25))
+	var desc := _label(str(pers["desc"]), 14, Color(0.32, 0.22, 0.13))
 	desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	desc.custom_minimum_size = Vector2(250, 0)
 	info.add_child(desc)
 	var total_row := HBoxContainer.new()
 	info.add_child(total_row)
-	total_row.add_child(_label("総合", 14, Color(0.5, 0.35, 0.2)))
+	total_row.add_child(_label("総合", 16, Color(0.4, 0.26, 0.14)))
 	var total := _label("  %d" % StaffTraits.overall(m), 26, Color(0.75, 0.3, 0.1))
 	total.add_theme_font_override("font", MENU_FONT)
 	total_row.add_child(total)
 	var lv_row := HBoxContainer.new()
 	lv_row.add_theme_constant_override("separation", 6)
 	info.add_child(lv_row)
-	lv_row.add_child(_label("Lv %d" % int(m["level"]), 15))
+	lv_row.add_child(_label("Lv %d" % int(m["level"]), 17))
 	var need := GameState.xp_to_next(int(m["level"]))
 	lv_row.add_child(_bar(float(m["xp"]), need, Color(0.35, 0.7, 0.4), 12))
-	lv_row.add_child(_label("Next %d" % int(ceil(need - float(m["xp"]))), 12, Color(0.45, 0.35, 0.25)))
+	lv_row.add_child(_label("あと %d" % int(ceil(need - float(m["xp"]))), 14, Color(0.32, 0.22, 0.13)))
 
 	# 5つの能力：名前・ランク・数値・棒。性格で上がっている能力は ▲、下がっている能力は ▼
 	var mods: Dictionary = pers["mods"]
@@ -311,20 +315,20 @@ func _fill_detail(i: int) -> void:
 			mark = "▲"
 		elif int(mods.get(s, 0)) < 0:
 			mark = "▼"
-		var nl := _label(s + mark, 13)
-		nl.custom_minimum_size = Vector2(54, 0)
+		var nl := _label(s + mark, 16)
+		nl.custom_minimum_size = Vector2(66, 0)
 		grid.add_child(nl)
 		var rk := StaffTraits.rank(v)
-		var rl := _label(rk, 15, RANK_COLORS.get(rk, Color.WHITE))
+		var rl := _label(rk, 18, RANK_COLORS.get(rk, Color.WHITE))
 		rl.add_theme_color_override("font_outline_color", Color(0.3, 0.2, 0.12))
 		rl.add_theme_constant_override("outline_size", 3)
 		grid.add_child(rl)
-		var vl := _label(str(v), 13)
-		vl.custom_minimum_size = Vector2(28, 0)
+		var vl := _label(str(v), 16)
+		vl.custom_minimum_size = Vector2(34, 0)
 		vl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		grid.add_child(vl)
 		var bar := _bar(v, StaffTraits.STAT_MAX, RANK_COLORS.get(rk, Color.WHITE).darkened(0.1))
-		bar.custom_minimum_size = Vector2(300, 12)
+		bar.custom_minimum_size = Vector2(300, 14)
 		grid.add_child(bar)
 
 	# 特技と技
@@ -343,7 +347,7 @@ func _fill_detail(i: int) -> void:
 		var def := StaffTraits.talent_def(id)
 		if not def.is_empty():
 			tals.append("%s（%s）" % [def["name"], def["desc"]])
-	var t := _label("特技：" + ("、".join(tals) if not tals.is_empty() else "なし"), 12)
+	var t := _label("特技：" + ("、".join(tals) if not tals.is_empty() else "なし"), 15)
 	t.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	sk.add_child(t)
 	var learned := []
@@ -352,7 +356,7 @@ func _fill_detail(i: int) -> void:
 		if not def.is_empty():
 			learned.append(def["name"])
 	var place: String = "遠征中" if GameState.is_away(m) else "%sで仕事中" % GameState.POSTS.get(m.get("post", ""), {"name": "宿"})["name"]
-	var k := _label("技：%s　　%s" % ["、".join(learned) if not learned.is_empty() else "まだ覚えていない", place], 12)
+	var k := _label("技：%s　　%s" % ["、".join(learned) if not learned.is_empty() else "まだ覚えていない", place], 15)
 	k.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	sk.add_child(k)
 	# おすすめの配置先：効く能力がいちばん高い施設と、その次。いまと違えば、押してそこへ置ける
@@ -366,17 +370,17 @@ func _fill_detail(i: int) -> void:
 		var p: String = rec[n][0]
 		var st: String = GameState.POSTS[p]["stat"]
 		parts.append("%s%s（%s%s）" % ["◎" if n == 0 else "○", GameState.POSTS[p]["name"], st, StaffTraits.rank(rec[n][1])])
-	var rl := _label("おすすめ配置：" + "　".join(parts), 13, Color(0.55, 0.25, 0.1))
+	var rl := _label("おすすめ配置：" + "　".join(parts), 15, Color(0.5, 0.2, 0.06))
 	rl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	rec_row.add_child(rl)
 	if m.get("post", "") != best:
 		var put := Button.new()
 		put.text = "%sに置く" % GameState.POSTS[best]["name"]
-		put.add_theme_font_size_override("font_size", 12)
+		put.add_theme_font_size_override("font_size", 14)
 		put.pressed.connect(func(): GameState.set_post(i, best))
 		rec_row.add_child(put)
 	else:
-		rec_row.add_child(_label("いまここ", 12, Color(0.3, 0.55, 0.3)))
+		rec_row.add_child(_label("いまここ", 14, Color(0.2, 0.45, 0.2)))
 	var more := Button.new()
 	more.text = "役割・装備・技を見る"
 	more.pressed.connect(func(): main._open_profile(i))
