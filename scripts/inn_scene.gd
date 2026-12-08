@@ -404,6 +404,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			clicked.emit(pair[1])
 			get_viewport().set_input_as_handled()
 			return
+	clicked.emit("empty")   # 何もない所（景色）を押した：大きな画面なら開いている枠をしまう
 
 
 ## 建物や客にマウスを乗せると、名前を出す

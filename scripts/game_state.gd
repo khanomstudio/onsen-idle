@@ -151,6 +151,7 @@ var dish_choices: Array = []        # 名物料理の候補（台所をはじめ
 var bonds: Dictionary = {}          # 従業員どうしの縁（その代だけ）："名前|名前" → 0〜BOND_MAX
 var spouses: Dictionary = {}        # 夫婦（その代だけ）：名前 → 相手の名前
 var _bond_tick := 0.0
+var ad_points: int = 0              # 宣伝の腕（宣伝Lvのもと）。下がらず、代を越えて残る
 var fame: float = 0.0               # 知名度（0〜Ads.MAX）。宣伝で上がり、少しずつ下がる。代を越えて半分残る
 var pets: Array = []                # 飼っている子 {species, name, bond, pet_wait, feed_wait}。代を越えて残る
 var stray: String = ""              # 軒下で待っている迷い子（species）。迎えるか見送るまで残る
@@ -594,11 +595,20 @@ func start_raid() -> void:
 # ---------------------------------------------------------------- 宣伝と知名度（決まりは ads.gd）
 
 func _tick_fame(delta: float) -> void:
-	fame *= pow(0.5, delta / Ads.HALF_LIFE)
+	fame *= pow(0.5, delta / fame_half_life())
 	for k in _ad_ready.keys():
 		_ad_ready[k] = float(_ad_ready[k]) - delta
 		if _ad_ready[k] <= 0.0:
 			_ad_ready.erase(k)
+
+
+func ad_level() -> int:
+	return Ads.level(ad_points)
+
+
+## 知名度が半分になるまでの秒数（宣伝Lvが高いほど長い）
+func fame_half_life() -> float:
+	return Ads.HALF_LIFE * (1.0 + Ads.LV_HALF * (ad_level() - 1))
 
 
 # ---------------------------------------------------------------- 宿の図鑑
@@ -1461,10 +1471,14 @@ func advertise(i: int) -> bool:
 		return false
 	var def: Dictionary = ad_methods()[i]
 	coins -= ad_cost(def)
-	fame = minf(Ads.MAX, fame + float(def["fame"]) * (1.0 + pet_effect("fame") + regular_effect("fame")))
+	fame = minf(Ads.MAX, fame + float(def["fame"]) * (1.0 + pet_effect("fame") + regular_effect("fame") + Ads.LV_FAME * (ad_level() - 1)))
 	_ad_ready[def["name"]] = Ads.COOLDOWN
 	tally_add("ads")
 	jot("%s。知名度が %d になった" % [def["line"], int(fame)])
+	var before := ad_level()
+	ad_points += int(Ads.POINTS[mini(i, Ads.POINTS.size() - 1)])
+	if ad_level() > before:
+		jot("宣伝の腕が上がった：宣伝Lv%d（知名度の上がり +%d%%・下がりにくさ +%d%%）" % [ad_level(), int(Ads.LV_FAME * (ad_level() - 1) * 100), int(Ads.LV_HALF * (ad_level() - 1) * 100)], true)
 	save_game()
 	changed.emit()
 	return true
@@ -3229,6 +3243,7 @@ func _load_generations(data: Dictionary) -> void:
 		for k in bd:
 			bonds[str(k)] = clampf(float(bd[k]), 0.0, BOND_MAX)
 	fame = clampf(float(data.get("fame", 0.0)), 0.0, Ads.MAX)
+	ad_points = maxi(0, int(data.get("ad_points", 0)))
 	pets = []
 	for p in data.get("pets", []):
 		if typeof(p) == TYPE_DICTIONARY and not Pets.get_def(str(p.get("species", ""))).is_empty() and pets.size() < Pets.MAX:
@@ -4248,6 +4263,7 @@ func save_game() -> void:
 		"legends": legends,
 		"bonds": bonds,
 		"fame": fame,
+		"ad_points": ad_points,
 		"pets": pets,
 		"tally": tally,
 		"pet_book": pet_book,
@@ -4378,6 +4394,7 @@ func new_game() -> void:
 	pets = []
 	stray = ""
 	fame = 0.0
+	ad_points = 0
 	auto_mode = false
 	auto = {}
 	for k in AUTO_KINDS:
@@ -4490,7 +4507,7 @@ func load_game() -> void:
 	if not found.is_empty():
 		offline_spring = found["name"]
 	offline_away = away
-	fame *= pow(0.5, away / Ads.HALF_LIFE)
+	fame *= pow(0.5, away / fame_half_life())
 	_tick_requests(away)
 	for p in pets:
 		p["pet_wait"] = maxf(0.0, float(p["pet_wait"]) - away)
