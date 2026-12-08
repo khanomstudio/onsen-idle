@@ -41,6 +41,7 @@ var _big_stats: Label
 var _goal_rows: Array = []   # 大きな画面の「目標」3段：{label, bar, action}
 var _tab := ""                       # 大きな画面で開いている下のボタン（宿・温泉・従業員・お店・設定）
 var _tab_buttons: Dictionary = {}
+var _review_tween: Tween
 var _staff_hub   # 従業員名簿（Panel、scripts/staff_roster.gd）
 var _big_step: Label
 var _big_step_button: Button              # 帳場を開いているか（閉じていると景色が主役）
@@ -3064,6 +3065,32 @@ func _build_big_ui() -> void:
 		btn.pressed.connect(func(): _on_goal_pressed(str(entry["action"])))
 		_goal_rows.append(entry)
 
+	# 目標の下に、口コミの札（ときどき客の感想が流れてくる）
+	var review := Panel.new()
+	review.name = "Review"
+	review.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	review.add_theme_stylebox_override("panel", _wood_style(Color(0.97, 0.93, 0.84, 0.88)))
+	review.modulate.a = 0.0
+	_big_ui.add_child(review)
+	var rv_box := VBoxContainer.new()
+	rv_box.name = "Box"
+	rv_box.add_theme_constant_override("separation", 0)
+	rv_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	review.add_child(rv_box)
+	var rv_head := Label.new()
+	rv_head.name = "Head"
+	rv_head.add_theme_font_size_override("font_size", 11)
+	rv_head.add_theme_color_override("font_color", Color(0.55, 0.35, 0.2))
+	rv_box.add_child(rv_head)
+	var rv_text := Label.new()
+	rv_text.name = "Text"
+	rv_text.add_theme_font_size_override("font_size", 13)
+	rv_text.add_theme_color_override("font_color", Color(0.3, 0.2, 0.12))
+	rv_text.clip_text = true
+	rv_text.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	rv_box.add_child(rv_text)
+	GameState.review_posted.connect(_on_review)
+
 	# 景色の下のほうに、女将の「次にやること」を1行だけ
 	var step := Panel.new()
 	step.name = "Step"
@@ -3107,6 +3134,19 @@ func _build_staff_hub() -> void:
 	_staff_hub.main = self
 	add_child(_staff_hub)
 	_staff_hub.build()
+
+
+## 口コミが1つ流れてきた：目標の下の札にふわっと出して、しばらくしたら消す
+func _on_review(rv: Dictionary) -> void:
+	var review: Panel = _big_ui.get_node("Review")
+	review.get_node("Box/Head").text = "%s　%s　— %s" % [rv["board"], "★".repeat(int(rv["stars"])) + "☆".repeat(5 - int(rv["stars"])), rv["who"]]
+	review.get_node("Box/Text").text = "「%s」" % rv["text"]
+	if _review_tween:
+		_review_tween.kill()
+	_review_tween = create_tween()
+	_review_tween.tween_property(review, "modulate:a", 1.0, 0.6)
+	_review_tween.tween_interval(14.0)
+	_review_tween.tween_property(review, "modulate:a", 0.0, 1.2)
 
 
 ## 下のボタンを押した：同じボタンならしまう。宿は帳場のパネル、ほかはそれぞれの画面
@@ -3254,6 +3294,12 @@ func _layout_big() -> void:
 	var g_box: VBoxContainer = goals.get_node("Box")
 	g_box.position = Vector2(8, 6)
 	g_box.size = goals.size - Vector2(16, 12)
+	var review: Panel = _big_ui.get_node("Review")
+	review.size = Vector2(goals.size.x, 50)
+	review.position = Vector2(goals.position.x, goals.position.y + goals.size.y + 6)
+	var rv_box: VBoxContainer = review.get_node("Box")
+	rv_box.position = Vector2(14, 4)
+	rv_box.size = review.size - Vector2(28, 8)
 	var step: Panel = _big_ui.get_node("Step")
 	step.size = Vector2(minf(820.0, scene_rect.size.x - 40), STEP_HEIGHT - 6)
 	step.position = Vector2(scene_rect.position.x + (scene_rect.size.x - step.size.x) / 2.0, scene_rect.end.y - step.size.y - 10)
@@ -3336,6 +3382,7 @@ func _refresh_big() -> void:
 		if p.visible:
 			panel_open = true
 	_big_ui.get_node("Step").visible = not panel_open
+	_big_ui.get_node("Review").visible = not panel_open
 	# 名簿は景色の所いっぱいに（下の大きなボタンの段の上まで）
 	var win := Vector2(get_window().size)
 	_staff_hub.position = Vector2(12, 12)
