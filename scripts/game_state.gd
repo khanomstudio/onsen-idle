@@ -127,6 +127,9 @@ var stray_done: bool = false        # この代の迷い子はもう来た
 var _stray_wait: float = -1.0       # 迷い子が来るまでの秒数
 var pet_book: Dictionary = {}       # 図鑑（代を越えて残る）：飼ったことのある子の species → 1
 var dish_book: Dictionary = {}      # 図鑑：名物にしたことのある料理の id → 回数
+var ashiyu: bool = false            # 足湯（その代だけ）：客がよく来る。晴れの日はもっと
+var uchiyu: bool = false            # 内湯（その代だけ）：入浴料が上がる。雨の日はもっと
+var garden_work: float = 0.0        # 庭の手入れ（代を越えて残る）。庭師がいると早く育つ
 var recipe_book: Dictionary = {}    # 開発で見つけた料理（代を越えて残る）：id → 見つけた代
 var dish_dev: Dictionary = {}       # いま工夫している料理 {id, left}（その代だけ）
 var festival_book: Dictionary = {}  # 図鑑：見たことのある復活祭の id → 回数
@@ -241,6 +244,7 @@ func _process(delta: float) -> void:
 	_tick_bout(delta)
 	_tick_review(delta)
 	_tick_dish_dev(delta)
+	_tick_garden(delta)
 	_tick_pets(delta)
 	_tick_book(delta)
 	_tick_requests(delta)
@@ -313,7 +317,7 @@ var _payments: Array = []   # これから払われる [{left: 秒, facility, am
 ## 客が来る間隔（秒）。宿の★が高いほどよく来る
 func visit_gap() -> float:
 	var gap := clampf(4.0 / (1.0 + 0.15 * (stars() - 1)), 1.2, 4.0)
-	return gap / ((1.0 + blend_effect("visit") + pet_effect("visit") + season_effect("visit")) * festival_multiplier("odori", 2.0) * (BUSTLE_MULT if bustle_left > 0.0 else 1.0) * (1.0 + fame_visit()))
+	return gap / ((1.0 + blend_effect("visit") + pet_effect("visit") + season_effect("visit") + garden_effect("visit")) * festival_multiplier("odori", 2.0) * (BUSTLE_MULT if bustle_left > 0.0 else 1.0) * (1.0 + fame_visit()))
 
 
 ## いま客が使える施設（湯といつでもあるお土産屋のほか、台所や改装があれば食事・宿泊）
@@ -2039,11 +2043,11 @@ func _role_rating(kind: String) -> int:
 
 
 func param_inn() -> int:
-	return 10 + inn_level * 12 + int(role_sum("rating_inn")) + _role_rating("inn")
+	return 10 + inn_level * 12 + int(role_sum("rating_inn")) + _role_rating("inn") + garden_stage() * GARDEN_RATING
 
 
 func param_onsen() -> int:
-	return 10 + baths + springs.size() * 12 + int(role_sum("rating_onsen")) + _role_rating("onsen") + int(kakun_sum("rating_onsen")) + int(blend_effect("rating_onsen"))
+	return 10 + baths + springs.size() * 12 + (BATHS_RATING if ashiyu else 0) + (BATHS_RATING if uchiyu else 0) + int(role_sum("rating_onsen")) + _role_rating("onsen") + int(kakun_sum("rating_onsen")) + int(blend_effect("rating_onsen"))
 
 
 func param_food() -> int:
@@ -2714,6 +2718,8 @@ func _reset_generation() -> void:
 	dish = ""
 	dish_choices = []
 	dish_dev = {}
+	ashiyu = false
+	uchiyu = false
 	_payments = []
 	Events.tame = {}
 	_refill_candidates()
@@ -2784,6 +2790,7 @@ func inn_effect(kind: String) -> float:
 			v += float(def["value"])
 	if kind == "pay_food":
 		v += recipe_bonus()
+	v += garden_effect(kind)
 	return v + pet_effect(kind) + season_effect(kind) + regular_effect(kind)
 
 
@@ -2854,6 +2861,90 @@ func _tick_dish_dev(delta: float) -> void:
 	elif dish_choices.is_empty() and kitchen_level > 0:
 		_make_dish_choices()
 	changed.emit()
+
+
+# ---------------------------------------------------------------- 庭と、足湯・内湯
+
+## 庭の段（花壇 → 石庭 → 池 → 松 → 紅葉の木）。手入れの時間（秒）でこの値をこえると、その段になる
+const GARDEN := [
+	{"name": "花壇", "at": 180.0}, {"name": "石庭", "at": 600.0}, {"name": "池", "at": 1200.0},
+	{"name": "松", "at": 2400.0}, {"name": "紅葉の木", "at": 4000.0},
+]
+const GARDEN_BASE := 0.25          # 庭師がいなくても、ゆっくり育つ（1秒に0.25）
+const GARDEN_PER := 0.75           # 庭師1人ぶん（宿にいる人）で足す
+const GARDEN_RATING := 4           # 庭の段1つごとに、宿の評価 +4
+const GARDEN_VISIT := 0.01         # 庭の段1つごとに、客 +1%
+const ASHIYU_COST := 1500
+const UCHIYU_COST := 6000
+const BATHS_RATING := 6            # 足湯・内湯それぞれ、温泉の評価 +6
+
+
+func garden_stage() -> int:
+	var n := 0
+	for g in GARDEN:
+		if garden_work >= float(g["at"]):
+			n += 1
+	return n
+
+
+func garden_name() -> String:
+	var n := garden_stage()
+	return "まだ何もない" if n == 0 else str(GARDEN[n - 1]["name"])
+
+
+func gardeners() -> int:
+	return staff.filter(func(m): return m["role"] == "庭師" and not is_away(m)).size()
+
+
+func _tick_garden(delta: float) -> void:
+	if opening != "" or garden_stage() >= GARDEN.size():
+		return
+	var before := garden_stage()
+	garden_work += delta * (GARDEN_BASE + GARDEN_PER * gardeners())
+	if garden_stage() > before:
+		var g: Dictionary = GARDEN[garden_stage() - 1]
+		jot("庭に%sができた（宿の評価 +%d・客 +%d%%）" % [g["name"], GARDEN_RATING, int(GARDEN_VISIT * 100.0)], true)
+		changed.emit()
+
+
+func ashiyu_cost() -> int:
+	return int(ASHIYU_COST * (1.0 - bonus("cost_discount")))
+
+
+func uchiyu_cost() -> int:
+	return int(UCHIYU_COST * (1.0 - bonus("cost_discount")))
+
+
+## 足湯か内湯をつくる（kind は "ashiyu" / "uchiyu"）
+func build_bath(kind: String) -> bool:
+	var cost := ashiyu_cost() if kind == "ashiyu" else uchiyu_cost()
+	if coins < cost or (kind == "ashiyu" and ashiyu) or (kind == "uchiyu" and uchiyu):
+		return false
+	coins -= cost
+	if kind == "ashiyu":
+		ashiyu = true
+		jot("宿の前に足湯をつくった。通りがかりの人が足をひたしていく", true)
+	else:
+		uchiyu = true
+		jot("内湯をつくった。雨の日も湯に入れる", true)
+	save_game()
+	changed.emit()
+	return true
+
+
+## 庭と足湯・内湯の効き目
+func garden_effect(kind: String) -> float:
+	var v := 0.0
+	var w: String = weather()["id"]
+	match kind:
+		"visit":
+			v += GARDEN_VISIT * garden_stage()
+			if ashiyu:
+				v += 0.06 + (0.04 if w == "hare" else 0.0)
+		"pay_bath":
+			if uchiyu:
+				v += 0.10 + (0.08 if w == "ame" else 0.0)
+	return v
 
 
 ## 開発で見つけた料理の数ぶん、お食事がずっと上がる
@@ -3002,6 +3093,9 @@ func _load_generations(data: Dictionary) -> void:
 	pet_book = _load_counts(data.get("pet_book", {}))
 	dish_book = _load_counts(data.get("dish_book", {}))
 	recipe_book = _load_counts(data.get("recipe_book", {}))
+	ashiyu = bool(data.get("ashiyu", false))
+	uchiyu = bool(data.get("uchiyu", false))
+	garden_work = maxf(0.0, float(data.get("garden_work", 0.0)))
 	dish_dev = {}
 	var dd = data.get("dish_dev", {})
 	if typeof(dd) == TYPE_DICTIONARY and not Policies.dish_def(str(dd.get("id", ""))).is_empty():
@@ -3298,6 +3392,10 @@ func next_step() -> Dictionary:
 	if not drilling and not target.is_empty() and coins >= spring_cost(target):
 		return {"text": "次の源泉を掘りましょう", "sub": "%sまで%dm・収入×%.2f" % [target["name"], int(target["depth"]), target["mult"]],
 			"action": "drill", "button": "掘る %d円" % spring_cost(target)}
+	if stars() >= 2 and not ashiyu and coins >= ashiyu_cost() * 2:
+		return {"text": "足湯をつくりましょう", "sub": "通りがかりの客が寄るようになります（客 +6%・晴れの日はもっと）", "action": "rating", "button": "★の画面へ"}
+	if stars() >= 3 and ashiyu and not uchiyu and coins >= uchiyu_cost() * 2:
+		return {"text": "内湯をつくりましょう", "sub": "入浴料 +10%（雨の日はもっと）", "action": "rating", "button": "★の画面へ"}
 	if policy == "" and policy_unlocked():
 		return {"text": "宿の方針を決めましょう", "sub": "★%dになりました。方針の噂が広まりやすくなります" % Policies.UNLOCK_STARS, "action": "policy", "button": "方針を選ぶ"}
 	if not dish_choices.is_empty() and dish != "":
@@ -3625,6 +3723,11 @@ func _run_auto() -> void:
 			upgrade_inn()
 		elif coins >= kitchen_upgrade_cost():
 			upgrade_kitchen()
+	if auto_on("upgrade") and stars() >= 2:
+		if not ashiyu and coins >= ashiyu_cost() * 2:
+			build_bath("ashiyu")
+		elif ashiyu and not uchiyu and stars() >= 3 and coins >= uchiyu_cost() * 2:
+			build_bath("uchiyu")
 	if auto_on("upgrade") and not dish_choices.is_empty():
 		choose_dish(0)
 	if auto_on("office") and can_upgrade_office():
@@ -3891,6 +3994,9 @@ func save_game() -> void:
 		"pet_book": pet_book,
 		"dish_book": dish_book,
 		"recipe_book": recipe_book,
+		"ashiyu": ashiyu,
+		"uchiyu": uchiyu,
+		"garden_work": garden_work,
 		"dish_dev": dish_dev,
 		"festival_book": festival_book,
 		"era_book": era_book,
@@ -3983,6 +4089,9 @@ func new_game() -> void:
 	dish_book = {}
 	recipe_book = {}
 	dish_dev = {}
+	ashiyu = false
+	uchiyu = false
+	garden_work = 0.0
 	festival_book = {}
 	era_book = {}
 	book_level = 0

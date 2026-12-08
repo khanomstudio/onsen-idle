@@ -42,6 +42,7 @@ var _goal_rows: Array = []   # 大きな画面の「目標」3段：{label, bar,
 var _tab := ""                       # 大きな画面で開いている下のボタン（宿・温泉・従業員・お店・設定）
 var _tab_buttons: Dictionary = {}
 var _review_tween: Tween
+var _garden_label: Label
 var _staff_hub   # 従業員名簿（Panel、scripts/staff_roster.gd）
 var _big_step: Label
 var _big_step_button: Button              # 帳場を開いているか（閉じていると景色が主役）
@@ -1617,11 +1618,14 @@ func _build_rating_panel() -> void:
 			button.pressed.connect(func(): GameState.upgrade_inn())
 		elif key == "food":
 			button.pressed.connect(func(): GameState.upgrade_kitchen())
-		else:
-			button.visible = false
+		else:   # 温泉の行：足湯 → 内湯をつくる
+			button.pressed.connect(func(): GameState.build_bath("uchiyu" if GameState.ashiyu else "ashiyu"))
 		row.add_child(button)
 		_rating_rows[key] = {"bar": bar, "label": label, "button": button}
 
+	_garden_label = Label.new()
+	_garden_label.add_theme_font_size_override("font_size", 12)
+	box.add_child(_garden_label)
 	var hint := Label.new()
 	hint.text = "3つの合計で★が決まり、★1つごとに収入 +5%"
 	hint.add_theme_font_size_override("font_size", 12)
@@ -2362,7 +2366,9 @@ func _refresh_rating() -> void:
 	_rating_header.text = "宿の評価 %s（合計 %d）%s" % [_star_text(st), total, next_text]
 	var rows := {
 		"inn": [GameState.param_inn(), "客がよく来る（イベント間隔 ×%.2f）" % GameState.inn_gap_multiplier(), "改装する（%s 円）" % _format(GameState.inn_upgrade_cost()), GameState.inn_upgrade_cost()],
-		"onsen": [GameState.param_onsen(), "収入 ×%.2f（湯船・源泉・湯番で上がる）" % GameState.onsen_multiplier(), "", 0],
+		"onsen": [GameState.param_onsen(), "収入 ×%.2f（湯船・源泉・湯番で上がる）" % GameState.onsen_multiplier(),
+			"足湯をつくる（%s 円）" % _format(GameState.ashiyu_cost()) if not GameState.ashiyu else ("内湯をつくる（%s 円）" % _format(GameState.uchiyu_cost()) if not GameState.uchiyu else ""),
+			GameState.ashiyu_cost() if not GameState.ashiyu else GameState.uchiyu_cost()],
 		"food": [GameState.param_food(), "客の報酬 ×%.2f　%s" % [GameState.food_multiplier(), _ingredient_text()], "台所を広げる（%s 円）" % _format(GameState.kitchen_upgrade_cost()), GameState.kitchen_upgrade_cost()],
 	}
 	for key in rows:
@@ -2370,9 +2376,15 @@ func _refresh_rating() -> void:
 		var v: Array = rows[key]
 		r["bar"].value = v[0]
 		r["label"].text = "%d　%s" % [v[0], v[1]]
+		r["button"].visible = v[2] != ""
 		if v[2] != "":
 			r["button"].text = v[2]
 			r["button"].disabled = GameState.coins < v[3]
+	_rating_rows["onsen"]["button"].tooltip_text = "足湯：客 +6%（晴れの日は +10%）・温泉の評価 +6／内湯：入浴料 +10%（雨の日は +18%）・温泉の評価 +6。その代だけ"
+	var gs := GameState.garden_stage()
+	var nxt := "" if gs >= GameState.GARDEN.size() else "　次は%s（あと%d%%）" % [GameState.GARDEN[gs]["name"], int(100.0 * (1.0 - GameState.garden_work / float(GameState.GARDEN[gs]["at"])))]
+	_garden_label.text = "庭：%s（宿の評価 +%d・客 +%d%%）%s　庭師 %d人%s" % [GameState.garden_name(), gs * GameState.GARDEN_RATING, gs, nxt, GameState.gardeners(), "（庭師がいると早く育つ）" if GameState.gardeners() == 0 else ""]
+	_garden_label.text += "　足湯%s・内湯%s" % ["◯" if GameState.ashiyu else "－", "◯" if GameState.uchiyu else "－"]
 
 
 ## 倉庫の食材（とる人がいないものは出さない）
@@ -2864,6 +2876,8 @@ func _do_step(action: String) -> void:
 			_open_overlay(_pet_panel, true)
 		"policy":
 			_open_overlay(_policy_panel, true)
+		"rating":
+			_open_overlay(_rating_panel, true)
 
 
 ## 景色の建物をクリックしたとき
