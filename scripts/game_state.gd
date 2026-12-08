@@ -18,6 +18,7 @@ signal bout_ended(won: bool, rank_up: bool)       # 湯比べが終わった
 signal shard_found(def: Dictionary)               # 幻の湯のかけらを見つけた
 signal maboroshi_revived                           # 幻の湯がよみがえった（7つそろった）
 signal title_earned(def: Dictionary)                # 宿に称号が付いた
+signal dish_found(def: Dictionary)                 # 名物料理の開発で新しい料理ができた
 signal review_posted(review: Dictionary)           # 口コミが1つ流れてきた {text, stars, who}
 signal festival_started(def: Dictionary)          # 湯の勢いが戻って復活祭が始まった
 signal reputation_up(total: int)
@@ -126,6 +127,8 @@ var stray_done: bool = false        # この代の迷い子はもう来た
 var _stray_wait: float = -1.0       # 迷い子が来るまでの秒数
 var pet_book: Dictionary = {}       # 図鑑（代を越えて残る）：飼ったことのある子の species → 1
 var dish_book: Dictionary = {}      # 図鑑：名物にしたことのある料理の id → 回数
+var recipe_book: Dictionary = {}    # 開発で見つけた料理（代を越えて残る）：id → 見つけた代
+var dish_dev: Dictionary = {}       # いま工夫している料理 {id, left}（その代だけ）
 var festival_book: Dictionary = {}  # 図鑑：見たことのある復活祭の id → 回数
 var era_book: Dictionary = {}       # 図鑑：営んだことのある時代の名前 → 1
 var combo_book: Dictionary = {}     # 見つけた組み合わせ（代を越えて残る）：id → 1
@@ -237,6 +240,7 @@ func _process(delta: float) -> void:
 	_tick_fame(delta)
 	_tick_bout(delta)
 	_tick_review(delta)
+	_tick_dish_dev(delta)
 	_tick_pets(delta)
 	_tick_book(delta)
 	_tick_requests(delta)
@@ -597,6 +601,9 @@ func book_sections() -> Array:
 	e = []
 	for d in Policies.DISHES:
 		e.append({"name": d["name"], "got": dish_book.has(d["id"])})
+	for d in Policies.DEV_DISHES:
+		var need: String = "と".join(d["need"].map(func(i): return Roles.INGREDIENTS[i]["name"]))
+		e.append({"name": d["name"] + "（開発）", "got": recipe_book.has(d["id"]), "hint": "%sがそろうと料理人が工夫する%s" % [need, "・明治・大正から" if int(d["min_era"]) == 2 else ("・現代から" if int(d["min_era"]) == 3 else "")]})
 	out.append({"name": "名物料理", "entries": e})
 	e = []
 	for f in Blends.FESTIVALS:
@@ -2706,6 +2713,7 @@ func _reset_generation() -> void:
 	policy_changes = 0
 	dish = ""
 	dish_choices = []
+	dish_dev = {}
 	_payments = []
 	Events.tame = {}
 	_refill_candidates()
@@ -2774,6 +2782,8 @@ func inn_effect(kind: String) -> float:
 	for def in [Policies.policy_def(policy), Policies.dish_def(dish)]:
 		if def.get("effect", "") == kind:
 			v += float(def["value"])
+	if kind == "pay_food":
+		v += recipe_bonus()
 	return v + pet_effect(kind) + season_effect(kind) + regular_effect(kind)
 
 
@@ -2803,6 +2813,52 @@ func _make_dish_choices() -> void:
 	var ids: Array = Policies.DISHES.map(func(d): return d["id"])
 	ids.shuffle()
 	dish_choices = ids.slice(0, 3)
+	for id in recipe_book:   # 開発で見つけた料理は、いつも候補に入る
+		if not dish_choices.has(id):
+			dish_choices.append(id)
+
+
+## 名物料理の開発：倉庫に食材がそろうと、料理人（か台所）が押さなくても新しい料理を工夫する
+func _tick_dish_dev(delta: float) -> void:
+	if opening != "" or (kitchen_level <= 0 and role_sum("cook") <= 0.0):
+		return
+	var era_i := mini(generation, Eras.ERAS.size()) - 1
+	if dish_dev.is_empty():
+		for d in Policies.DEV_DISHES:
+			if recipe_book.has(d["id"]) or era_i < int(d["min_era"]):
+				continue
+			var ok := true
+			for ing in d["need"]:
+				if float(ingredients.get(ing, 0.0)) < Policies.DEV_NEED:
+					ok = false
+			if ok:
+				dish_dev = {"id": d["id"], "left": Policies.DEV_SEC}
+				jot("料理人が、%sで新しい料理の工夫を始めた" % "と".join(d["need"].map(func(i): return Roles.INGREDIENTS[i]["name"])))
+				break
+		return
+	var cooks := maxf(1.0, role_sum("cook"))
+	dish_dev["left"] = float(dish_dev["left"]) - delta * minf(3.0, cooks)
+	if float(dish_dev["left"]) > 0.0:
+		return
+	var def := Policies.dish_def(str(dish_dev["id"]))
+	dish_dev = {}
+	if def.is_empty():
+		return
+	for ing in def["need"]:
+		ingredients[ing] = maxf(0.0, float(ingredients.get(ing, 0.0)) - Policies.DEV_USE)
+	recipe_book[def["id"]] = generation
+	jot("新しい料理「%s」ができた！ %s（%s。名物料理の候補に入る）" % [def["name"], def["line"], def["desc"]], true)
+	dish_found.emit(def)
+	if dish != "":   # もう名物があれば、入れ替えるかどうか選べる（オートなら今のまま）
+		dish_choices = [dish, def["id"]]
+	elif dish_choices.is_empty() and kitchen_level > 0:
+		_make_dish_choices()
+	changed.emit()
+
+
+## 開発で見つけた料理の数ぶん、お食事がずっと上がる
+func recipe_bonus() -> float:
+	return Policies.DEV_BONUS * recipe_book.size()
 
 
 ## 名物料理を候補から選ぶ（i は dish_choices の番号）
@@ -2945,6 +3001,11 @@ func _load_generations(data: Dictionary) -> void:
 				"pet_wait": maxf(0.0, float(p.get("pet_wait", 0.0))), "feed_wait": maxf(0.0, float(p.get("feed_wait", 0.0)))})
 	pet_book = _load_counts(data.get("pet_book", {}))
 	dish_book = _load_counts(data.get("dish_book", {}))
+	recipe_book = _load_counts(data.get("recipe_book", {}))
+	dish_dev = {}
+	var dd = data.get("dish_dev", {})
+	if typeof(dd) == TYPE_DICTIONARY and not Policies.dish_def(str(dd.get("id", ""))).is_empty():
+		dish_dev = {"id": str(dd["id"]), "left": float(dd.get("left", Policies.DEV_SEC))}
 	festival_book = _load_counts(data.get("festival_book", {}))
 	era_book = _load_counts(data.get("era_book", {}))
 	book_level = int(data.get("book_level", 0))
@@ -3239,6 +3300,8 @@ func next_step() -> Dictionary:
 			"action": "drill", "button": "掘る %d円" % spring_cost(target)}
 	if policy == "" and policy_unlocked():
 		return {"text": "宿の方針を決めましょう", "sub": "★%dになりました。方針の噂が広まりやすくなります" % Policies.UNLOCK_STARS, "action": "policy", "button": "方針を選ぶ"}
+	if not dish_choices.is_empty() and dish != "":
+		return {"text": "新しい料理ができました", "sub": "名物料理を入れ替えるか選べます", "action": "policy", "button": "名物を見る"}
 	if not dish_choices.is_empty():
 		return {"text": "名物料理を決めましょう", "sub": "台所が広がりました。看板メニューを1つ選べます", "action": "policy", "button": "名物を選ぶ"}
 	if springs.size() >= 2 and blend == "" and coins >= blend_cost(springs.slice(0, 2)):
@@ -3827,6 +3890,8 @@ func save_game() -> void:
 		"tally": tally,
 		"pet_book": pet_book,
 		"dish_book": dish_book,
+		"recipe_book": recipe_book,
+		"dish_dev": dish_dev,
 		"festival_book": festival_book,
 		"era_book": era_book,
 		"book_level": book_level,
@@ -3916,6 +3981,8 @@ func new_game() -> void:
 	quest_log = []
 	pet_book = {}
 	dish_book = {}
+	recipe_book = {}
+	dish_dev = {}
 	festival_book = {}
 	era_book = {}
 	book_level = 0
