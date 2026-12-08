@@ -196,6 +196,7 @@ var shop_stock: Array = []           # お土産屋の棚：{key, price, sold}
 var shop_restock_left := 0.0         # 次の仕入れまで（秒）
 var requests: Array = []            # 来ている頼みごと Requests.SLOTS 個。{id, need, base} か、次が来るまでの {wait}
 var requests_done: int = 0          # 片づけた頼みごとの数（ずっと）
+var seen_buttons: Array = []        # 一度押したボタン（「新」の印を消す）
 var _swap_wait: float = 0.0         # 頼みごとを次に取り替えられるまでの秒数
 var _ad_ready: Dictionary = {}      # 宣伝の名前 → また打てるまでの秒数（セーブしない）
 var bustle_left: float = 0.0        # 大繁盛の残り秒数（0 ならふだん）
@@ -610,6 +611,10 @@ func shows(key: String) -> bool:
 		"book":
 			return generation >= 3
 	return true
+func mark_seen(id: String) -> void:
+	if not seen_buttons.has(id):
+		seen_buttons.append(id)
+		save_game()
 
 
 func set_post(index: int, post: String) -> void:
@@ -4498,6 +4503,7 @@ func save_game() -> void:
 	var data := {
 		"coins": coins,
 		"baths": baths,
+		"seen_buttons": seen_buttons,
 		"fac_levels": fac_levels,
 		"staff": staff,
 		"candidates": candidates,
@@ -4688,6 +4694,7 @@ func load_game() -> void:
 		return
 	coins = float(data.get("coins", 0.0))
 	baths = int(data.get("baths", 1))
+	seen_buttons = Array(data.get("seen_buttons", []))
 	fac_levels = {}
 	var fl = data.get("fac_levels", {})
 	if typeof(fl) == TYPE_DICTIONARY:

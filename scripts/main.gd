@@ -214,6 +214,9 @@ var _pet_summary: Label
 var _pet_rows: Array = []            # 飼っている子1匹ごと {box, label, bar, name, pet, feed, release}
 var _pet_adopt_row: HBoxContainer    # 迎えられる子のボタン
 var _pet_button: Button
+var _policy_button: Button          # 宿のタブ：方針
+var _glow_target: Control = null    # いま朱色の枠で光らせているボタン（女将の「次にやること」と同じ物）
+var _glow_tab: Button = null
 var _ad_button: Button
 var _ad_fame: Label
 var _ad_bar: ProgressBar
@@ -431,6 +434,7 @@ func _build_ui() -> void:
 	_skill_button.tooltip_text = "宿スキル：評判ポイントで覚える"
 	_skill_button.pressed.connect(func(): _set_skills_open(not _skill_panel.visible))
 	var policy_button := Button.new()
+	_policy_button = policy_button
 	policy_button.text = "方針"
 	policy_button.tooltip_text = "宿の方針と名物料理（★2から）"
 	policy_button.pressed.connect(func(): _open_overlay(_policy_panel, not _policy_panel.visible))
@@ -443,6 +447,9 @@ func _build_ui() -> void:
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		b.clip_text = true
 		grid.add_child(b)
+	# あとから出てくるボタンには、一度押すまで右上に小さな「新」（はじめからあるボタンには付けない）
+	for pair in [["req", _req_button], ["ad", _ad_button], ["skill", _skill_button], ["policy", policy_button]]:
+		_add_new_mark(pair[1], pair[0])
 
 	# --- 右：従業員の顔ぶれ ---
 	var right := VBoxContainer.new()
@@ -3539,6 +3546,118 @@ func _place_top_left() -> void:
 	_notice_label.size = Vector2(minf(760.0, goals.position.x - 10 - sign.position.x), 26)
 
 
+## ボタンの右上の「新」。一度押したら消える（押したかどうかはセーブに残る）
+func _add_new_mark(b: Button, id: String) -> void:
+	var l := Label.new()
+	l.name = "New"
+	l.text = "新"
+	l.add_theme_font_override("font", BODY_FONT)
+	l.add_theme_font_size_override("font_size", 10)
+	l.add_theme_color_override("font_color", Color(1.0, 0.95, 0.9))
+	var st := StyleBoxFlat.new()
+	st.bg_color = Color(0.85, 0.27, 0.15)
+	st.set_corner_radius_all(6)
+	st.content_margin_left = 3
+	st.content_margin_right = 3
+	l.add_theme_stylebox_override("normal", st)
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	l.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
+	l.position += Vector2(-18, -4)
+	b.add_child(l)
+	b.set_meta("new_id", id)
+	b.pressed.connect(func(): GameState.mark_seen(id); l.visible = false)
+	l.visible = not GameState.seen_buttons.has(id)
+
+
+## 女将の「次にやること」と同じボタンを朱色の枠で光らせる（ほかは光らせない）。そのボタンがあるタブも光る
+func _step_target(action: String) -> Control:
+	match action:
+		"drill", "drill_up":
+			return _drill_button
+		"build_pool", "build_office", "build_shop", "annex":
+			return _build_button
+		"bath":
+			return _upgrade_button
+		"office":
+			return _hire_button
+		"journal":
+			return _journal_button
+		"quest":
+			return _quest_button
+		"era":
+			return _era_button
+		"ads":
+			return _ad_button
+		"requests":
+			return _req_button
+		"pets":
+			return _pet_button
+		"policy":
+			return _policy_button
+		"rating":
+			return _rating_button
+		"book":
+			return _book_button
+	return null
+
+
+func _glow(c: Control, on: bool) -> void:
+	if c == null:
+		return
+	var g := c.get_node_or_null("Glow")
+	if g == null:
+		if not on:
+			return
+		g = Panel.new()
+		g.name = "Glow"
+		g.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var st := StyleBoxFlat.new()
+		st.draw_center = false
+		st.set_border_width_all(3)
+		st.border_color = Color(0.92, 0.33, 0.16)
+		st.set_corner_radius_all(9)
+		st.expand_margin_left = 3
+		st.expand_margin_right = 3
+		st.expand_margin_top = 3
+		st.expand_margin_bottom = 3
+		g.add_theme_stylebox_override("panel", st)
+		g.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		c.add_child(g)
+		var tw := g.create_tween().set_loops()   # ゆっくり明るくなったり暗くなったり
+		tw.tween_property(g, "modulate:a", 0.35, 0.9)
+		tw.tween_property(g, "modulate:a", 1.0, 0.9)
+	g.visible = on
+
+
+func _refresh_glow(action: String) -> void:
+	# 宿のタブのボタンは、使えるようになってから出す（評価と作業はいつも）
+	_req_button.visible = GameState.requests_done > 0 or GameState.requests.any(func(r): return not r.has("wait"))
+	_ad_button.visible = GameState.stars() >= 2 or GameState.ad_points > 0
+	_policy_button.visible = GameState.policy_unlocked()
+	var target := _step_target(action)
+	if target != _glow_target:
+		_glow(_glow_target, false)
+		_glow_target = target
+	_glow(target, target != null and target.is_visible_in_tree() and not (target is Button and target.disabled))
+	var tab_b: Button = null
+	if target != null:
+		for id in _tab_buttons:
+			var p := _tab_panel(id) if id != "inn" else _inn
+			if p != null and p.is_ancestor_of(target):
+				tab_b = _tab_buttons[id]
+	if tab_b != _glow_tab:
+		_glow(_glow_tab, false)
+		_glow_tab = tab_b
+	_glow(tab_b, tab_b != null and _tab != _tab_id_of(tab_b))
+
+
+func _tab_id_of(b: Button) -> String:
+	for id in _tab_buttons:
+		if _tab_buttons[id] == b:
+			return id
+	return ""
+
+
 ## 目標の段を押したとき：その目標の画面を開く
 func _on_goal_pressed(action: String) -> void:
 	match action:
@@ -3594,6 +3713,7 @@ func _refresh_big() -> void:
 	var st := GameState.next_step()
 	_big_step.text = st["text"] + ("　" + st["sub"] if st["sub"] != "" else "")
 	_big_step_action = st["action"]
+	_refresh_glow(st["action"])
 	_big_step_button.visible = st["button"] != ""
 	_big_step_button.text = st["button"]
 	_big_step_button.disabled = st["action"] == "drill" and not GameState.can_start_drill() or st["action"] == "bath" and not GameState.can_buy_bath() \
