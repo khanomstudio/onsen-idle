@@ -23,6 +23,9 @@ func _ready() -> void:
 		for r in rules.split(","):
 			gs.house_rules.append({"id": r, "generation": 1, "era": "戦国"})
 		gs._reset_generation()
+	if gs.springs.is_empty() and gs.built.has("pool"):
+		gs.opening_dig()   # 開業の「最初の泉を掘る」と同じ（最初の従業員も来る）
+		gs.opening = ""
 	gs.set_process(false)
 	Events.set_process(false)
 	var t := 0

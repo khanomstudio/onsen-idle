@@ -12,7 +12,7 @@ extends RefCounted
 ## 測り方は tools/simulate.tscn（README の「初代の長さを測る」）。
 
 const ERAS := [
-	{"name": "戦国", "title": "戦国の湯治場", "goal": {"stars": 4, "springs": 4, "earned": 3000000.0},
+	{"name": "戦国", "title": "戦国の湯治場", "goal": {"stars": 4, "springs": 4, "earned": 6000000.0},
 		"desc": "合戦帰りの武将や足軽が傷を癒しに来る"},
 	{"name": "江戸", "title": "街道の湯宿", "goal": {"stars": 5, "springs": 5, "earned": 3.0e7},
 		"desc": "旅人や飛脚、浮世絵師でにぎわう湯治場ブーム"},

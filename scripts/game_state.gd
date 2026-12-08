@@ -3,6 +3,7 @@ extends Node
 ## project.godot で「GameState」という名前の自動読み込み（Autoload）に登録している。
 
 signal changed
+signal era_preview(text: String)   # 初代で30分遊んだら、次の時代を一度だけ見せる
 signal staff_leveled(member: Dictionary)
 signal spring_found(spring: Dictionary)
 signal blend_made(def: Dictionary, first: bool)   # 湯を混ぜた（first は図鑑にはじめて載ったとき）
@@ -223,6 +224,8 @@ var quest_log: Array = []           # 最近の遠征の結果（新しい順、
 var history: Array = []
 var gen_log: Array = []             # この代の主な出来事（日誌の珍しい出来事、古い順、最大 GEN_LOG_MAX）。代を譲ると年表に残る
 var gen_started: float = 0.0        # この代が始まった時刻（unix秒）
+var revealed_more: bool = false     # ★3に一度届いた（能力5つ・性格・特技を見せる）。代を越えて残る
+var era_previewed: bool = false     # 次の時代の予告を見せた（初代で30分）
 const GEN_LOG_MAX := 40
 var auto_mode: bool = false         # オート（おまかせ）全体のオン／オフ
 var auto: Dictionary = {}           # オートで任せること → オンか（AUTO_KINDS）
@@ -259,7 +262,7 @@ func _ready() -> void:
 	load_game()
 	if not has_save():
 		opening = "name"   # はじめて遊ぶときは開業から
-		built = ["inn"]    # 宿場だけから
+		built = ["inn", "pool"]    # 温泉（露天風呂）つきで開業。最初の源泉は開業のときに掘る
 
 
 func _process(delta: float) -> void:
@@ -292,6 +295,7 @@ func _process(delta: float) -> void:
 		_auto_tick = 0.0
 		_run_auto()
 		_drill_machine_auto()
+		_check_era_preview()
 	office_refresh_left -= delta
 	if office_refresh_left <= 0.0:
 		_refill_candidates()
@@ -571,6 +575,41 @@ func _auto_bath_helper() -> void:
 			best = i
 	if best >= 0:
 		set_post(best, "bath")
+
+
+# ---------------------------------------------------------------- 見せる数字の段階
+# 中の仕組みは最初から全部動いている。画面に出すものだけを、遊ぶほど増やす。
+#   stats：能力5つ・性格・特技（★3に届いてから。2代目からはいつも）
+#   deep ：宿スキル・技・装備・資格（2代目から）
+#   book ：図鑑の湯のブレンド・組み合わせ・復活祭の頁（3代目から）
+
+## 初代で30分遊んだら、次の時代（江戸）の宿と客を一度だけ予告する（日誌にも残す）
+const ERA_PREVIEW_SEC := 1800.0
+
+
+func _check_era_preview() -> void:
+	if era_previewed or generation != 1 or opening != "" or gen_started <= 0.0:
+		return
+	if Time.get_unix_time_from_system() - gen_started < ERA_PREVIEW_SEC:
+		return
+	era_previewed = true
+	var nx: Dictionary = Eras.ERAS[1]
+	var text := "次の時代は%s。「%s」になる。%s。代を譲ると行けます" % [nx["name"], nx["title"], nx["desc"]]
+	jot(text)
+	era_preview.emit(text)
+
+
+func shows(key: String) -> bool:
+	match key:
+		"stats":
+			if not revealed_more and (generation >= 2 or stars() >= 3):
+				revealed_more = true
+			return revealed_more
+		"deep":
+			return generation >= 2
+		"book":
+			return generation >= 3
+	return true
 
 
 func set_post(index: int, post: String) -> void:
@@ -2142,8 +2181,12 @@ func _drill_machine_auto() -> void:
 		start_drill()
 
 
+## 初代のはじめは、2つ目の源泉までを早く掘れる（最初の15分のうちに「当たり」を1つ見せる）
+const FIRST_DIG_BOOST := 2.5
+
+
 func drill_speed() -> float:
-	return DRILL_SPEED * float(drill_def()["speed"]) * (1.0 + 0.1 * staff.size()) * (1.0 + bonus("drill_speed") + blend_effect("drill_speed") + inn_effect("drill_speed"))
+	return (FIRST_DIG_BOOST if generation == 1 and springs.size() < 2 else 1.0) * DRILL_SPEED * float(drill_def()["speed"]) * (1.0 + 0.1 * staff.size()) * (1.0 + bonus("drill_speed") + blend_effect("drill_speed") + inn_effect("drill_speed"))
 
 
 ## 採掘の値段（家訓「源泉の地図」と採掘機の Lv で安くなる）
@@ -3563,6 +3606,8 @@ func _load_generations(data: Dictionary) -> void:
 	for t in data.get("gen_log", []):
 		gen_log.append(str(t))
 	gen_started = float(data.get("gen_started", Time.get_unix_time_from_system()))
+	revealed_more = bool(data.get("revealed_more", generation >= 2))
+	era_previewed = bool(data.get("era_previewed", generation >= 2))
 	history = []
 	for h in data.get("history", []):
 		if typeof(h) == TYPE_DICTIONARY:
@@ -3603,6 +3648,8 @@ func display_inn_name() -> String:
 func opening_set_name(name_: String, noren: String) -> void:
 	var n := name_.strip_edges().left(INN_NAME_MAX)
 	inn_name = n if n != "" else random_inn_name()
+	if gen_started <= 0.0:   # はじめての開業：この代の始まり（次の時代の予告などに使う）
+		gen_started = Time.get_unix_time_from_system()
 	if Skins.has_skin("noren", noren):
 		skins["noren"] = noren
 	if built.has("pool"):
@@ -4535,6 +4582,8 @@ func save_game() -> void:
 		"history": history,
 		"gen_log": gen_log,
 		"gen_started": gen_started,
+		"revealed_more": revealed_more,
+		"era_previewed": era_previewed,
 		"expeditions": expeditions,
 		"auto_mode": auto_mode,
 		"auto": auto,
@@ -4572,7 +4621,9 @@ func new_game() -> void:
 	inn_name = ""
 	opening = "name"
 	opening_choices = []
-	built = ["inn"]   # はじめは宿場だけ
+	built = ["inn", "pool"]   # はじめから露天風呂がある（開業で最初の源泉を掘る）
+	revealed_more = false
+	era_previewed = false
 	spring_book = {}
 	blend_book = {}
 	journal = []
