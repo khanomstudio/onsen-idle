@@ -249,6 +249,7 @@ func _ready() -> void:
 		if not ev.is_empty():
 			t = "いまは%s！　" % ev["name"] + t
 		_show_notice(t))
+	GameState.title_earned.connect(func(def): _show_notice("宿に「%s」の称号が付いた！ 看板に出ます" % def["name"]))
 	GameState.combo_found.connect(func(def): _show_notice("組み合わせ「%s」を見つけた！ そろっている間、収入 +%d%%" % [def["name"], int(round(float(def["value"]) * 100.0))]))
 	GameState.story_page.connect(func(c, _p): _show_notice("女将の日記に新しいページ（第%d章「%s」）" % [c + 1, GameState.Story.CHAPTERS[c]["title"]]))
 	GameState.book_milestone.connect(func(lv): _show_notice("宿の図鑑が%d件に！ 収入がずっと +%d%%" % [lv * GameState.BOOK_STEP, int(round(GameState.BOOK_BONUS * 100.0 * lv))]))
@@ -2956,6 +2957,25 @@ func _build_big_ui() -> void:
 	_big_sub.add_theme_color_override("font_color", Color(0.36, 0.24, 0.14))
 	_big_sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	sign_box.add_child(_big_sub)
+	# 看板の右上に、宿の称号の札（朱色の印）
+	var tag := Label.new()
+	tag.name = "Title"
+	tag.add_theme_font_override("font", MENU_FONT)
+	tag.add_theme_font_size_override("font_size", 15)
+	tag.add_theme_color_override("font_color", Color(1.0, 0.96, 0.88))
+	var seal := StyleBoxFlat.new()
+	seal.bg_color = Color(0.72, 0.22, 0.15)
+	seal.set_corner_radius_all(4)
+	seal.set_border_width_all(2)
+	seal.border_color = Color(0.98, 0.84, 0.55)
+	seal.content_margin_left = 8
+	seal.content_margin_right = 8
+	seal.shadow_color = Color(0, 0, 0, 0.3)
+	seal.shadow_size = 2
+	tag.add_theme_stylebox_override("normal", seal)
+	tag.visible = false
+	tag.mouse_filter = Control.MOUSE_FILTER_PASS   # マウスを乗せると説明
+	sign.add_child(tag)
 
 	# 右上：お金・毎分・従業員・★（和紙の札）と、帯に戻すボタン
 	var status := Panel.new()
@@ -3279,6 +3299,12 @@ func _refresh_big() -> void:
 	_big_title.text = "♨ %s" % GameState.display_inn_name()
 	var w := GameState.weather()
 	var ev := GameState.season_event()
+	var tag: Label = _big_ui.get_node("Sign/Title")
+	tag.visible = GameState.title_name() != ""
+	tag.text = GameState.title_name()
+	tag.tooltip_text = "宿の称号。図鑑の「称号」でほかの称号も見られる"
+	tag.reset_size()
+	tag.position = Vector2(_big_ui.get_node("Sign").size.x - tag.size.x - 12, -14)
 	_big_sub.text = "%s・%s　★%d　　%s・%s%s%s・今日は「%s」" % [_gen_name(GameState.generation), GameState.era()["name"], GameState.stars(), GameState.season()["name"], w["icon"], w["name"], ("・" + str(ev["name"])) if not ev.is_empty() else "", GameState.daily()["name"]]
 	var odds := GameState.guest_type_odds()
 	var parts := []
