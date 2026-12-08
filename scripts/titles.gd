@@ -19,6 +19,7 @@ const LIST := [
 	{"id": "shinise", "name": "老舗", "hint": "3代目になる"},
 	{"id": "hyakunen", "name": "百年の宿", "hint": "5代目になる"},
 	{"id": "maboroshi", "name": "幻の湯の宿", "hint": "幻の湯をよみがえらせる"},
+	{"id": "sekaiichi", "name": "世界一深い湯", "hint": "305mの源泉を掘り当てる"},
 ]
 
 

@@ -16,10 +16,15 @@ const BY_ERA := [
 		{"id": "ukiyoe", "name": "浮世絵「湯けむり八景」", "desc": "客がよく来る（間隔 −10%）", "effect": {"event_gap": 0.10}},
 		{"id": "daifuku", "name": "宿場の大福帳", "desc": "代の始めの雇用所のランク +1", "effect": {"start_office": 1}},
 	],
-	[   # 明治・大正
+	[   # 明治
 		{"id": "jikokuhyo", "name": "汽車の時刻表", "desc": "客がよく来る（間隔 −8%）・報酬 +10%", "effect": {"event_gap": 0.08, "guest_reward": 0.10}},
 		{"id": "youshoku", "name": "洋食のレシピ帳", "desc": "料理の評価 +15", "effect": {"rating_food": 15}},
 		{"id": "shikishi", "name": "文豪の色紙", "desc": "収入 +5%", "effect": {"income": 0.05}},
+	],
+	[   # 大正・昭和
+		{"id": "kasshaki", "name": "上総掘りの滑車", "desc": "採掘 +25%", "effect": {"drill_speed": 0.25}},
+		{"id": "radio", "name": "真空管ラジオ", "desc": "客がよく来る（間隔 −10%）", "effect": {"event_gap": 0.10}},
+		{"id": "ginmaku", "name": "銀幕スターのサイン", "desc": "おもてなしの報酬 +20%", "effect": {"guest_reward": 0.20}},
 	],
 	[   # 現代
 		{"id": "sauna", "name": "サウナ小屋の設計図", "desc": "ととのいの収入 +0.5倍", "effect": {"totonoi": 0.5}},

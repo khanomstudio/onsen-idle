@@ -41,7 +41,7 @@ const DEV_DISHES := [
 	{"id": "jigokumushi", "name": "地獄蒸し", "need": ["veg", "fish", "meat"], "min_era": 0, "effect": "pay_bath", "value": 0.10, "desc": "入浴料 +10%", "line": "源泉の湯気で、野菜も魚も肉も蒸しあげる"},
 	{"id": "kaiseki", "name": "山の幸の会席", "need": ["veg", "fish", "meat", "sansai"], "min_era": 0, "effect": "pay_food", "value": 0.25, "desc": "お食事 +25%", "line": "山と川の幸を、ひと皿ずつ運ぶ"},
 	{"id": "curry", "name": "ジビエのカレー", "need": ["meat", "veg"], "min_era": 2, "effect": "pay_food", "value": 0.20, "desc": "お食事 +20%", "line": "ハイカラな香辛料で煮込んだ、猪肉のカレー"},
-	{"id": "pudding", "name": "温泉プリン", "need": ["veg", "sansai"], "min_era": 3, "effect": "pay_shop", "value": 0.35, "desc": "お土産 +35%", "line": "源泉の熱でじっくり蒸した、とろけるプリン"},
+	{"id": "pudding", "name": "温泉プリン", "need": ["veg", "sansai"], "min_era": 4, "effect": "pay_shop", "value": 0.35, "desc": "お土産 +35%", "line": "源泉の熱でじっくり蒸した、とろけるプリン"},
 ]
 const DEV_NEED := 40.0       # 開発に要る、食材1種類あたりの量（見つけたときに DEV_USE ずつ使う）
 const DEV_USE := 20.0

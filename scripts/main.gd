@@ -433,7 +433,7 @@ func _build_ui() -> void:
 	_drill_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	drill_row.add_child(_drill_label)
 	_drill_button = Button.new()
-	_drill_button.pressed.connect(func(): GameState.start_drill())
+	_drill_button.pressed.connect(func(): GameState.start_drill() if not GameState.next_spring().is_empty() else GameState.upgrade_drill())
 	drill_row.add_child(_drill_button)
 	var spring_button := Button.new()
 	spring_button.text = "湯"
@@ -2594,16 +2594,25 @@ func _refresh() -> void:
 func _refresh_drill() -> void:
 	var target := GameState.next_spring()
 	if target.is_empty():
-		_drill_label.text = "採掘：すべての源泉を掘り当てた"
+		var deeper := GameState.next_spring_any()
 		_drill_button.visible = false
+		if deeper.is_empty():
+			_drill_label.text = "採掘：すべての源泉を掘り当てた"
+		elif float(deeper["depth"]) > GameState.era_depth():
+			_drill_label.text = "採掘：この時代は%dmまで（次の%sは%dm。次の時代で掘れる）" % [int(GameState.era_depth()), deeper["name"], int(deeper["depth"])]
+		else:
+			_drill_label.text = "採掘機 Lv%d：%dmまで（次の%sは%dm）" % [GameState.drill_level, int(GameState.depth_cap()), deeper["name"], int(deeper["depth"])]
+			_drill_button.visible = true
+			_drill_button.text = "採掘機を強化（%s 円）" % _format(GameState.drill_upgrade_cost())
+			_drill_button.disabled = not GameState.can_upgrade_drill()
 		return
 	var left := int(target["depth"] - GameState.depth)
 	if GameState.drilling:
 		var sec := int(left / GameState.drill_speed())
-		_drill_label.text = "採掘中：%sまであと%dm（約%d分）" % [target["name"], left, ceili(sec / 60.0)]
+		_drill_label.text = "採掘中（採掘機 Lv%d）：%sまであと%dm（約%d分）" % [GameState.drill_level, target["name"], left, ceili(sec / 60.0)]
 		_drill_button.visible = false
 	else:
-		_drill_label.text = "次の源泉：%s（%dm）" % [target["name"], int(target["depth"])]
+		_drill_label.text = "次の源泉：%s（%dm）・採掘機 Lv%d" % [target["name"], int(target["depth"]), GameState.drill_level]
 		_drill_button.visible = true
 		_drill_button.text = "掘る（%s 円）" % _format(GameState.spring_cost(target))
 		_drill_button.disabled = not GameState.can_start_drill()
@@ -2886,6 +2895,8 @@ func _do_step(action: String) -> void:
 	match action:
 		"drill":
 			GameState.start_drill()
+		"drill_up":
+			GameState.upgrade_drill()
 		"bath":
 			GameState.buy_bath()
 		"office":
@@ -3938,7 +3949,7 @@ func _apply_daylight() -> void:
 
 # ---------------------------------------------------------------- 女将の日記
 
-const KANJI_NUM := ["一", "二", "三", "四", "五", "六", "七"]
+const KANJI_NUM := ["一", "二", "三", "四", "五", "六", "七", "八"]
 
 
 func _build_story_panel() -> void:
@@ -4732,6 +4743,8 @@ func _build_spring_panel() -> void:
 	bl.text = "混ぜる："
 	brow.add_child(bl)
 	for sp in GameState.SPRINGS:
+		if not GameState.Blends.BASE.has(sp["id"]):
+			continue   # 混ぜられるのは、はじまりの5つの泉だけ
 		var b := Button.new()
 		b.text = sp["name"]
 		b.toggle_mode = true
