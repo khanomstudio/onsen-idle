@@ -5752,7 +5752,7 @@ func _tab_badge(id: String) -> String:
 # 景色の世界は、いまの建物の並び（_scene.WIDTH）の左右に SCROLL_EXTRA ずつ広い。
 # ドラッグ・マウスホイール・画面の端にマウスを寄せる・上の小さな地図で動かす。帯のときは動かさない。
 
-const SCROLL_EXTRA := 0.75      # 左右に広げる幅（建物の並びの幅に対する割合）
+const SCROLL_EXTRA := 1.0      # 左右に広げる幅（建物の並びの幅に対する割合）
 const SCROLL_EDGE := 28.0       # 景色の左右の端から、この幅にマウスがあると動く
 const SCROLL_EDGE_SPEED := 520.0   # 端に寄せたときの速さ（画面のpx/秒）
 const SCROLL_WHEEL := 90.0      # ホイール1目盛りで動く量（画面のpx）
