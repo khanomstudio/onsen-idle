@@ -166,6 +166,8 @@ var _era_succeed: Button
 var _era_note: Label
 var _rule_cards: HBoxContainer
 var _rule_shown := ""
+var _heir_row: HBoxContainer        # 時代の遺産を選ぶ札（3つ）
+var _heir_pick := ""               # 選んだ時代の遺産（空なら1つ目）
 var _hist_label: Label
 var _quest_button: Button            # 遠征（採掘・討伐）
 var _quest_panel: Panel
@@ -1153,7 +1155,7 @@ func _refresh_office() -> void:
 		var n: Dictionary = GameState.OFFICE[lv]
 		hint += "　→ 次：%d人・+%d・%d%%" % [n["slots"], n["stat_bonus"], int(n["two_talents"] * 100)]
 	if GameState.staff.size() >= GameState.max_staff():
-		hint = "満員です（湯船を増やすと雇える）　" + hint
+		hint = ("全員そろいました（同じ人は来ません）　" if GameState.staff_all_here() else "満員です（湯船を増やすと雇える）　") + hint
 	_office_hint.text = hint
 
 	# 候補が変わったときだけカードを作り直す
@@ -1782,11 +1784,14 @@ func _build_era_panel() -> void:
 	_era_page_rule.add_theme_constant_override("separation", 4)
 	box.add_child(_era_page_rule)
 	var rt := Label.new()
-	rt.text = "この代の功績から、次の代に残す家訓を1つ選んでください（選ぶと代を譲ります）"
+	rt.text = "時代の遺産を1つ選び、家訓を1つ選んでください（家訓を選ぶと代を譲ります）"
 	rt.add_theme_font_size_override("font_size", 12)
 	rt.clip_text = true
 	rt.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_era_page_rule.add_child(rt)
+	_heir_row = HBoxContainer.new()
+	_heir_row.add_theme_constant_override("separation", 6)
+	_era_page_rule.add_child(_heir_row)
 	_rule_cards = HBoxContainer.new()
 	_rule_cards.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_rule_cards.add_theme_constant_override("separation", 8)
@@ -1794,7 +1799,7 @@ func _build_era_panel() -> void:
 	var rb := HBoxContainer.new()
 	_era_page_rule.add_child(rb)
 	var rnote := Label.new()
-	rnote.text = "お金・湯船・従業員などは最初から。家訓・伝説・年表は残ります"
+	rnote.text = "お金・湯船・従業員などは最初から。家訓・時代の遺産・伝説・年表は残ります"
 	rnote.add_theme_font_size_override("font_size", 12)
 	rnote.modulate = Color(1, 1, 1, 0.7)
 	rnote.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1818,7 +1823,7 @@ func _build_era_panel() -> void:
 	_hist_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	hs.add_child(_hist_label)
 
-	GameState.succeeded.connect(func(gen, rule): _show_notice("%sに宿を譲りました。家訓「%s」を残し、時代は「%s」へ" % [_gen_name(gen), rule.get("name", ""), GameState.era()["name"]]))
+	GameState.succeeded.connect(func(gen, rule): _show_notice("%sに宿を譲りました。家訓「%s」と「%s」を残し、時代は「%s」へ" % [_gen_name(gen), rule.get("name", ""), GameState.Heirlooms.get_def(str(GameState.heirlooms.back()["id"])).get("name", ""), GameState.era()["name"]]))
 	_set_era_page(_era_page_era)
 
 
@@ -1835,8 +1840,9 @@ func _set_era_page(page: VBoxContainer) -> void:
 
 func _on_rule_chosen(id: String) -> void:
 	var picks := _era_legend_pick.duplicate()
-	if GameState.succeed(id, picks):
+	if GameState.succeed(id, picks, _heir_pick):
 		_era_legend_pick = []
+		_heir_pick = ""
 		_era_legend_shown = ""
 		_set_era_page(_era_page_era)
 		_open_overlay(_era_panel, false)
@@ -1853,6 +1859,29 @@ func _toggle_legend(i: int) -> void:
 
 
 ## 家訓の候補のカード
+## 時代の遺産の札：その時代ならではの品3つ。押した物が残る（選ばなければ1つ目）
+func _fill_heir_row() -> void:
+	for c in _heir_row.get_children():
+		c.queue_free()
+	var head := Label.new()
+	head.text = "時代の遺産："
+	head.add_theme_font_size_override("font_size", 12)
+	_heir_row.add_child(head)
+	var heirs := GameState.heirloom_choices()
+	if not heirs.any(func(h): return h["id"] == _heir_pick):
+		_heir_pick = heirs[0]["id"]
+	for h in heirs:
+		var b := Button.new()
+		b.toggle_mode = true
+		b.button_pressed = h["id"] == _heir_pick
+		b.text = "%s%s（%s）" % ["◉" if b.button_pressed else "○", h["name"], h["desc"]]
+		b.add_theme_font_size_override("font_size", 11)
+		b.focus_mode = Control.FOCUS_NONE
+		var hid: String = h["id"]
+		b.pressed.connect(func(): _heir_pick = hid; _refresh_era())
+		_heir_row.add_child(b)
+
+
 func _make_rule_card(id: String, feats: Dictionary) -> Button:
 	var d := GameState.Eras.kakun_def(id)
 	var card := Button.new()
@@ -1947,9 +1976,10 @@ func _refresh_era() -> void:
 		_story_label.text = title + "\n" + "\n".join(GameState.generation_story())
 	elif _era_page_rule.visible:
 		var choices := GameState.rule_choices()
-		var key := str(choices) + str(GameState.house_rules.size())
+		var key := str(choices) + str(GameState.house_rules.size()) + _heir_pick
 		if key != _rule_shown:
 			_rule_shown = key
+			_fill_heir_row()
 			for c in _rule_cards.get_children():
 				c.queue_free()
 			var feats := GameState.all_feats()
@@ -1973,6 +2003,12 @@ func _history_text() -> String:
 			var d := GameState.Eras.kakun_def(id)
 			parts.append("「%s」%s（%s）" % [d["name"], "×%d" % counts[id] if counts[id] > 1 else "", d["desc"]])
 		lines.append("代々の家訓：" + "　".join(parts))
+	if not GameState.heirlooms.is_empty():
+		var hs := []
+		for o in GameState.heirlooms:
+			var hd := GameState.Heirlooms.get_def(str(o["id"]))
+			hs.append("%s（%s・%s）" % [hd.get("name", "?"), o.get("era", ""), hd.get("desc", "")])
+		lines.append("時代の遺産：" + "　".join(hs))
 	for h in GameState.history:
 		var rule := GameState.Eras.kakun_def(str(h.get("rule", "")))
 		var legends: Array = h.get("legends", [])

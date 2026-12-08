@@ -7,8 +7,8 @@ const CHIBI := "res://art/chibi_wc/"
 const MENU_FONT := preload("res://fonts/KaiseiDecol-Bold.ttf")
 const DETAIL_W := 470
 const CARD_SIZE := Vector2(118, 158)
-## レア度ごとの枠の色（★1〜★5）
-const RARITY_COLORS := [Color(0.62, 0.6, 0.56), Color(0.42, 0.66, 0.42), Color(0.36, 0.56, 0.86), Color(0.66, 0.42, 0.82), Color(0.95, 0.74, 0.24)]
+## レア度ごとの枠の色（★1〜★6）
+const RARITY_COLORS := [Color(0.62, 0.6, 0.56), Color(0.42, 0.66, 0.42), Color(0.36, 0.56, 0.86), Color(0.66, 0.42, 0.82), Color(0.95, 0.74, 0.24), Color(0.92, 0.3, 0.42)]
 const RANK_COLORS := {"S": Color(1.0, 0.72, 0.2), "A": Color(1.0, 0.45, 0.4), "B": Color(0.5, 0.75, 1.0), "C": Color(0.6, 0.85, 0.55), "D": Color(0.7, 0.7, 0.7)}
 const SORTS := [["overall", "総合順"], ["rarity", "★順"], ["level", "Lv順"]]
 

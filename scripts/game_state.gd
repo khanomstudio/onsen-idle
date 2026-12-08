@@ -39,6 +39,7 @@ const StaffTraits := preload("res://scripts/staff_traits.gd")
 const Roles := preload("res://scripts/roles.gd")
 const Licenses := preload("res://scripts/licenses.gd")
 const Eras := preload("res://scripts/eras.gd")
+const Heirlooms := preload("res://scripts/heirlooms.gd")
 const Quests := preload("res://scripts/quests.gd")
 const Famous := preload("res://scripts/famous.gd")
 const Maboroshi := preload("res://scripts/maboroshi.gd")
@@ -110,6 +111,7 @@ var _last_rep := 0
 # 代替わり（代を越えて残るもの）
 var generation: int = 1             # いまが何代目か（時代は Eras.era(generation)）
 var house_rules: Array = []         # 代々の家訓 [{id, generation, era}]（代を譲るときに1つずつ増える）
+var heirlooms: Array = []           # 時代の遺産 [{id, generation, era}]（代を譲るときに1つずつ増える。scripts/heirlooms.gd）
 var feats: Dictionary = {}          # この代の功績（家訓の候補を決める）: 名前 → 数
 var _rule_choices: Array = []       # いま出ている家訓の候補（代を譲るまで同じものを出す）
 var legends: Array = []             # 伝説の従業員 [{name, role, stats, talents, generation, spouse?}]
@@ -1487,7 +1489,12 @@ func buy_bath() -> bool:
 
 ## 雇える人数の上限：湯船3つごとに1人増える
 func max_staff() -> int:
-	return 1 + int(baths / 3.0) + int(skill_sum("staff_slots"))
+	return mini(1 + int(baths / 3.0) + int(skill_sum("staff_slots")), NAMES.size())
+
+
+## 雇える人数が、登場する人の数で止まっているか（全員そろうところまで来た）
+func staff_all_here() -> bool:
+	return 1 + int(baths / 3.0) + int(skill_sum("staff_slots")) >= NAMES.size()
 
 
 func hire_cost() -> int:
@@ -1505,10 +1512,14 @@ func hire(index: int = 0) -> bool:
 	coins -= hire_cost()
 	var m: Dictionary = candidates[index]
 	candidates.remove_at(index)
-	if _name_taken(m["name"]):
-		m["name"] = _pick_name()
+	if _name_taken(m["name"]):   # 同じ人は2人雇えない（古いセーブの候補など）
+		coins += hire_cost()
+		_purge_candidates()
+		changed.emit()
+		return false
 	m["post"] = default_post(m)
 	staff.append(m)
+	_purge_candidates()
 	add_feat("hires")
 	save_game()
 	changed.emit()
@@ -1548,7 +1559,10 @@ func upgrade_office() -> bool:
 	coins -= office_upgrade_cost()
 	office_level += 1
 	while candidates.size() < int(office()["slots"]):
-		candidates.append(_make_candidate())
+		var c := _make_candidate()
+		if c.is_empty():
+			break
+		candidates.append(c)
 	save_game()
 	changed.emit()
 	return true
@@ -1575,21 +1589,29 @@ func reroll_candidates() -> bool:
 func _refill_candidates() -> void:
 	candidates = []
 	for _i in int(office()["slots"]):
-		candidates.append(_make_candidate())
+		var c := _make_candidate()
+		if c.is_empty():
+			break   # もう雇っていない人がいない
+		candidates.append(c)
 	# 伝説の従業員の子や孫が、ときどき雇用所に来る
-	if not legends.is_empty() and _rng.randf() < LEGEND_CHILD_CHANCE:
-		candidates[0] = _make_descendant(legends[_rng.randi_range(0, legends.size() - 1)])
+	if not candidates.is_empty() and not legends.is_empty() and _rng.randf() < LEGEND_CHILD_CHANCE:
+		_put_descendant_first(legends[_rng.randi_range(0, legends.size() - 1)])
 		jot("雇用所に%s（%s）が来ている" % [candidates[0]["lineage"], candidates[0]["name"]], true)
 	office_refresh_left = float(office()["refresh"])
 	changed.emit()
 
 
-## 雇う前の候補を作る。能力に合わせて、いちばん向いている役割に就く
+## 雇う前の候補を作る。能力に合わせて、いちばん向いている役割に就く。
+## もう雇っている人と、いま並んでいる人は来ない。来られる人がいなければ {} を返す
 func _make_candidate() -> Dictionary:
 	var used := {}
 	for c in candidates:
 		used[c["name"]] = true
+	for c in opening_choices:
+		used[c["name"]] = true
 	var name_ := _pick_name(used)
+	if name_ == "":
+		return {}
 	var stats := StaffTraits.roll_stats(name_, _rng)
 	for st in stats:
 		stats[st] = mini(StaffTraits.STAT_MAX, int(stats[st]) + int(office()["stat_bonus"]))
@@ -1786,6 +1808,11 @@ func _gain_xp(member: Dictionary, seconds: float) -> int:
 	return ups
 
 
+## もう雇っている人と同じ人を、雇用所の列から外す
+func _purge_candidates() -> void:
+	candidates = candidates.filter(func(c): return not _name_taken(c["name"]))
+
+
 func _name_taken(name_: String) -> bool:
 	for member in staff:
 		if member["name"] == name_:
@@ -1799,7 +1826,7 @@ func _pick_name(used: Dictionary = {}) -> String:
 		used[member["name"]] = true
 	var pool := NAMES.filter(func(n): return not used.has(n))
 	if pool.is_empty():
-		pool = NAMES
+		return ""   # 全員そろっている（同じ人は出さない）
 	return pool[_rng.randi_range(0, pool.size() - 1)]
 
 
@@ -2455,12 +2482,17 @@ func era() -> Dictionary:
 	return Eras.era(generation)
 
 
+## いまの時代を終えたときに選べる時代の遺産（3つ）
+func heirloom_choices() -> Array:
+	return Heirlooms.choices(generation - 1)
+
+
 func is_last_era() -> bool:
 	return generation >= Eras.ERAS.size()
 
 
 func kakun_sum(key: String) -> float:
-	return Eras.kakun_sum(house_rules, key)
+	return Eras.kakun_sum(house_rules, key) + Heirlooms.sum(heirlooms, key)   # 家訓と時代の遺産
 
 
 ## 功績を1つ数える（おもてなし・追い払い・遠征の成功など）
@@ -2642,7 +2674,8 @@ func era_goal_met() -> bool:
 
 
 ## 代を譲る。rule_id は候補から選んだ家訓、legend_indices の従業員（最大 MAX_LEGENDS 人）が伝説になる
-func succeed(rule_id: String, legend_indices: Array = []) -> bool:
+## heir_id は時代の遺産（その時代の3つから。空や違うものなら1つ目が残る）
+func succeed(rule_id: String, legend_indices: Array = [], heir_id: String = "") -> bool:
 	if not era_goal_met() or not rule_choices().has(rule_id):
 		return false
 	var chosen := []
@@ -2663,9 +2696,13 @@ func succeed(rule_id: String, legend_indices: Array = []) -> bool:
 		names.append(m["name"])
 	var rule := {"id": rule_id, "generation": generation, "era": era()["name"]}
 	house_rules.append(rule)
+	var heirs := heirloom_choices()
+	if not heirs.any(func(h): return h["id"] == heir_id):
+		heir_id = heirs[0]["id"]
+	heirlooms.append({"id": heir_id, "generation": generation, "era": era()["name"]})
 	history.append({
 		"generation": generation, "era": era()["name"], "earned": total_earned,
-		"stars": stars(), "springs": springs.size(), "legends": names, "rule": rule_id,
+		"stars": stars(), "springs": springs.size(), "legends": names, "rule": rule_id, "heir": heir_id,
 		"events": gen_highlights(4),
 	})
 	var letters := _make_letters()
@@ -2685,7 +2722,7 @@ func _reset_generation() -> void:
 	bout_target = 0.0   # 代が替わったら、湯比べは新しいライバルと始め直す
 	gen_log = []
 	gen_started = Time.get_unix_time_from_system()
-	coins = 0.0
+	coins = kakun_sum("start_coins")   # 千両箱など
 	total_earned = 0.0
 	_last_rep = 0
 	baths = 1 + int(kakun_sum("start_baths"))
@@ -2725,7 +2762,16 @@ func _reset_generation() -> void:
 	_refill_candidates()
 	# 新しい代の最初は、伝説の子や孫が必ず1人来る
 	if not legends.is_empty():
-		candidates[0] = _make_descendant(legends[legends.size() - 1])
+		_put_descendant_first(legends[legends.size() - 1])
+
+
+## 雇用所の列の先頭を、伝説の跡継ぎに入れ替える（来られる人がいなければそのまま）
+func _put_descendant_first(legend: Dictionary) -> void:
+	if candidates.is_empty():
+		return
+	var first: Dictionary = candidates.pop_front()
+	var heir := _make_descendant(legend)
+	candidates.push_front(first if heir.is_empty() else heir)
 
 
 ## 伝説の従業員の跡継ぎを作る。夫婦だった伝説は子（両親の能力の平均に寄り、特技を1つずつ受け継ぐ）、
@@ -2733,6 +2779,8 @@ func _reset_generation() -> void:
 ## 代が離れると 孫・子孫／孫弟子・一門 になる
 func _make_descendant(legend: Dictionary) -> Dictionary:
 	var m := _make_candidate()
+	if m.is_empty():
+		return {}
 	var sp: Dictionary = legend.get("spouse", {})
 	var used := {}
 	for c in candidates:
@@ -2741,6 +2789,8 @@ func _make_descendant(legend: Dictionary) -> Dictionary:
 		used[legend.get("name", "")] = true
 		used[sp.get("name", "")] = true
 		m["name"] = _pick_name(used)
+		if m["name"] == "":
+			return {}
 	var steps := maxi(1, generation - int(legend.get("generation", generation - 1)))
 	var plus := int(kakun_sum("legend_bonus"))
 	for st in StaffTraits.STATS:
@@ -3062,6 +3112,10 @@ func _top_free_pair(free: Array) -> Array:
 
 func _load_generations(data: Dictionary) -> void:
 	generation = clampi(int(data.get("generation", 1)), 1, Eras.ERAS.size())
+	heirlooms = []
+	for r in data.get("heirlooms", []):
+		if typeof(r) == TYPE_DICTIONARY and not Heirlooms.get_def(str(r.get("id", ""))).is_empty():
+			heirlooms.append({"id": str(r["id"]), "generation": int(r.get("generation", 1)), "era": str(r.get("era", ""))})
 	house_rules = []
 	for r in data.get("house_rules", []):
 		if typeof(r) == TYPE_DICTIONARY and not Eras.kakun_def(str(r.get("id", ""))).is_empty():
@@ -3288,7 +3342,9 @@ func _make_opening_choices() -> void:
 	candidates = saved
 	# 2代目からは、1人は伝説の子孫
 	if not legends.is_empty():
-		opening_choices[0] = _make_descendant(legends[legends.size() - 1])
+		var first: Dictionary = opening_choices.pop_front()
+		var heir := _make_descendant(legends[legends.size() - 1])
+		opening_choices.push_front(first if heir.is_empty() else heir)
 
 
 ## 開業3：最初の従業員を選ぶ（無料）
@@ -3385,7 +3441,8 @@ func next_step() -> Dictionary:
 	# 湯船を勧めるのは、雇える枠が埋まっているときだけ（枠が空いているのに湯船を勧め続けないように）
 	if staff.size() >= max_staff() and coins >= bath_cost():
 		var more := 3 - baths % 3
-		return {"text": "湯船を増やしましょう", "sub": "あと%dつで、雇える人が1人増えます" % more, "action": "bath", "button": "増やす %d円" % bath_cost()}
+		var why := "全員そろいました。湯船を増やすと客が増えます" if staff_all_here() else "あと%dつで、雇える人が1人増えます" % more
+		return {"text": "湯船を増やしましょう", "sub": why, "action": "bath", "button": "増やす %d円" % bath_cost()}
 	if staff.size() < max_staff() and candidates.is_empty():
 		return {"text": "雇える枠が空いています（%d/%d）" % [staff.size(), max_staff()], "sub": "雇用所に次の人が来るまで あと%d分" % maxi(1, int(ceil(office_refresh_left / 60.0))),
 			"action": "office", "button": "雇用所へ"}
@@ -3984,6 +4041,7 @@ func save_game() -> void:
 		"total_earned": total_earned,
 		"generation": generation,
 		"house_rules": house_rules,
+		"heirlooms": heirlooms,
 		"feats": feats,
 		"rule_choices": _rule_choices,
 		"legends": legends,
@@ -4070,6 +4128,7 @@ func has_save() -> bool:
 func new_game() -> void:
 	generation = 1
 	house_rules = []
+	heirlooms = []
 	legends = []
 	history = []
 	gen_log = []
@@ -4155,6 +4214,7 @@ func load_game() -> void:
 		for c in cand:
 			if typeof(c) == TYPE_DICTIONARY:
 				candidates.append(_load_member(c))
+	_purge_candidates()
 
 	depth = float(data.get("depth", 0.0))
 	drilling = bool(data.get("drilling", false))
@@ -4291,7 +4351,7 @@ func _load_member(m: Dictionary) -> Dictionary:
 		for _i in out["level"] - 1:
 			StaffTraits.grow(out, _rng)
 	if m.has("rarity"):
-		out["rarity"] = clampi(int(m["rarity"]), 1, 5)
+		out["rarity"] = clampi(int(m["rarity"]), 1, StaffTraits.RARITY_NAMES.size())
 	out["career"] = {}
 	var career = m.get("career", null)
 	if typeof(career) == TYPE_DICTIONARY:
