@@ -4581,6 +4581,18 @@ func _refresh_policy() -> void:
 		name_label.add_theme_color_override("font_color", Color(1.0, 0.85, 0.5))
 		_dish_row.add_child(name_label)
 		_dish_desc.text = "%s。%s" % [d["line"], d["desc"]]
+		if GameState.dish_choices.size() == 2:   # 開発で新しい料理ができた：入れ替えるか選べる
+			var nd := P.dish_def(GameState.dish_choices[1])
+			var swap := Button.new()
+			swap.text = "「%s」に替える" % nd["name"]
+			swap.tooltip_text = "%s。%s" % [nd["line"], nd["desc"]]
+			swap.pressed.connect(func(): GameState.choose_dish(1); _show_notice("名物料理を「%s」に替えました" % nd["name"]))
+			_dish_row.add_child(swap)
+			var keep := Button.new()
+			keep.text = "このまま"
+			keep.pressed.connect(func(): GameState.choose_dish(0))
+			_dish_row.add_child(keep)
+			_dish_desc.text += "　／新しい料理「%s」：%s" % [nd["name"], nd["desc"]]
 	elif not GameState.dish_choices.is_empty():
 		var lines := []
 		for i in GameState.dish_choices.size():
