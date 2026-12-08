@@ -1672,7 +1672,7 @@ func _build_era_panel() -> void:
 	var box := VBoxContainer.new()
 	box.position = Vector2(12, 8)
 	box.size = INN_SIZE - Vector2(24, 16)
-	box.add_theme_constant_override("separation", 4)
+	box.add_theme_constant_override("separation", 2)
 	_era_panel.add_child(box)
 
 	var header := HBoxContainer.new()
@@ -1700,7 +1700,7 @@ func _build_era_panel() -> void:
 	# --- 時代のページ ---
 	_era_page_era = VBoxContainer.new()
 	_era_page_era.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_era_page_era.add_theme_constant_override("separation", 3)
+	_era_page_era.add_theme_constant_override("separation", 0)
 	box.add_child(_era_page_era)
 	_era_desc = Label.new()
 	_era_desc.add_theme_font_size_override("font_size", 12)
@@ -3314,17 +3314,18 @@ func _plank_style(state: String, small: bool) -> StyleBoxTexture:
 	st.texture_margin_right = m
 	st.texture_margin_top = 11.0 if small else 26.0
 	st.texture_margin_bottom = 11.0 if small else 26.0
-	st.content_margin_left = 14.0 if small else 24.0
-	st.content_margin_right = 14.0 if small else 24.0
-	st.content_margin_top = 3.0
-	st.content_margin_bottom = 4.0
+	# 小さなボタンは左右の余白を前の和紙のボタン（8px）とそろえ、帳場などの決まった幅に収まるようにする
+	st.content_margin_left = 8.0 if small else 24.0
+	st.content_margin_right = 8.0 if small else 24.0
+	st.content_margin_top = 1.0 if small else 3.0
+	st.content_margin_bottom = 2.0 if small else 4.0
 	match state:
 		"hover":
 			st.modulate_color = Color(1.1, 1.08, 1.04)
 		"hover_pressed":
 			st.modulate_color = Color(1.08, 1.06, 1.0)
 		"disabled":
-			st.modulate_color = Color(0.62, 0.58, 0.54, 0.8)
+			st.modulate_color = Color(0.72, 0.68, 0.64, 0.85)   # 押せないボタン：くすんだ板。文字は読めるまま
 	return st
 
 
@@ -5253,6 +5254,11 @@ func _show_title(on: bool) -> void:
 	if on and not _desk_open:
 		_set_desk(true)   # TOP画面は大きな画面いっぱいに出す
 	_open_overlay(_title_panel, on)
+	# TOP画面のあいだは宿を止める（はじめる・宿を管理などを押してから動き出す）。
+	# 遠征・講習など、終わる時刻が決まっているものは時計どおりに進む
+	var mode := Node.PROCESS_MODE_DISABLED if on else Node.PROCESS_MODE_INHERIT
+	GameState.process_mode = mode
+	_scene.process_mode = mode
 	_title_panel.move_to_front()   # いちばん手前（下のボタンより前）で押せるように
 	_refresh_system()
 	Events.process_mode = Node.PROCESS_MODE_DISABLED if on else Node.PROCESS_MODE_INHERIT
@@ -5318,7 +5324,7 @@ func _make_theme() -> Theme:
 	t.set_color("font_pressed_color", "Button", Color(0.3, 0.15, 0.0))
 	t.set_color("font_hover_pressed_color", "Button", Color(0.3, 0.15, 0.0))
 	t.set_color("font_focus_color", "Button", ink)
-	t.set_color("font_disabled_color", "Button", Color(0.24, 0.16, 0.1, 0.65))
+	t.set_color("font_disabled_color", "Button", Color(0.26, 0.18, 0.12, 0.8))
 	t.set_color("font_color", "Label", Color(0.99, 0.96, 0.9))
 	t.set_color("font_shadow_color", "Label", Color(0.08, 0.04, 0.02, 0.6))   # 木の板の上でも読めるよう、薄い影
 	t.set_constant("shadow_offset_x", "Label", 1)
