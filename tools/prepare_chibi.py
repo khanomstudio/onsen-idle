@@ -12,6 +12,8 @@
 - 背景透過の PNG（透明の部分がある絵）は切り抜かず、余白を切って縮めるだけ。--white などは効かない。
 - --center X：元の絵で体の真ん中が x=X にそろえてあるとき、左右の余白を X を真ん中にして同じ幅で切る
   （片側だけの髪の束や飾りで体が横にずれないように）。Bスタイルの全身は --center 512。
+- --match 正面.png：横向きの絵を、正面の絵と同じ縮尺にする。縦は正面の絵の高さぶんを足もとから切るので、
+  歩き出して横向きになっても大きさが変わらない（景色では高さで縮尺を決めているため）。
 """
 import argparse
 from pathlib import Path
@@ -106,7 +108,11 @@ def cut(im: Image.Image) -> Image.Image:
     return res.crop(box) if box else res
 
 
-def from_alpha(im: Image.Image, center=None) -> Image.Image:
+def alpha_box(im: Image.Image):
+    return im.convert("RGBA").getchannel("A").point(lambda v: 255 if v > max(8, ALPHA_DUST) else 0).getbbox()
+
+
+def from_alpha(im: Image.Image, center=None, height=None) -> Image.Image:
     """背景透過で作った絵：切り抜きはせず、ほぼ透明のちりを消し、ほぼ不透明を不透明にして余白を切る"""
     rgba = np.asarray(im.convert("RGBA")).copy()
     a = rgba[..., 3]
@@ -117,6 +123,8 @@ def from_alpha(im: Image.Image, center=None) -> Image.Image:
     if box and center is not None:   # 体の真ん中を中心に、左右同じ幅で切る
         half = max(center - box[0], box[2] - center)
         box = (center - half, box[1], center + half, box[3])
+    if box and height is not None:   # 足もとをそろえて、縦を height px にする（上が足りなければ透明で足す）
+        box = (box[0], box[3] - max(height, box[3] - box[1]), box[2], box[3])   # 正面より背が高ければ頭を切らない
     return res.crop(box) if box else res
 
 
@@ -131,6 +139,8 @@ def main():
                     help="--white といっしょに：腕と体のすきまに残った白い紙を抜く（白髪のてっぺんが欠けるときは付けない）")
     ap.add_argument("--center", type=int, default=None,
                     help="背景透過の絵で、体の真ん中の x（元の絵の px）。左右をこの x を中心に同じ幅で切る")
+    ap.add_argument("--match", default=None,
+                    help="正面の絵（背景透過・元の大きさ）。横向きの絵をこれと同じ縮尺・同じ高さで切る")
     args = ap.parse_args()
     if args.white:
         global PAPER_MIN, PAPER_SAT, STRICT_MIN, STRICT_SAT, CLOSE_R, PURE_CUT
@@ -138,7 +148,11 @@ def main():
         PURE_CUT = args.gaps
     src = Image.open(args.src)
     if src.mode in ("RGBA", "LA") or "transparency" in src.info:
-        im = from_alpha(src, args.center)   # 背景透過の絵は切り抜かない
+        height = None
+        if args.match:
+            mb = alpha_box(Image.open(args.match))
+            height = mb[3] - mb[1]
+        im = from_alpha(src, args.center, height)   # 背景透過の絵は切り抜かない
     else:
         im = cut(src)
     s = HEIGHT / im.height
