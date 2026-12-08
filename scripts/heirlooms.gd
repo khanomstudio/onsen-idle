@@ -32,13 +32,13 @@ const BY_ERA := [
 		{"id": "kenshu", "name": "研修の手引き", "desc": "従業員の経験値 +25%", "effect": {"team_xp": 0.25}},
 	],
 	[   # 近未来
-		{"id": "robo", "name": "自動湯番ロボ", "desc": "代の始めの湯船 +3", "effect": {"start_baths": 3}},
+		{"id": "robo", "name": "自動湯番ロボ", "desc": "代の始めの湯の質 +3", "effect": {"start_baths": 3}},
 		{"id": "jinkou", "name": "人工源泉の装置", "desc": "温泉の評価 +20", "effect": {"rating_onsen": 20}},
 		{"id": "ai_bantou", "name": "AI番頭", "desc": "収入 +8%", "effect": {"income": 0.08}},
 	],
 	[   # 宇宙
 		{"id": "inseki", "name": "隕石の湯の花", "desc": "温泉の評価 +25", "effect": {"rating_onsen": 25}},
-		{"id": "mujuryoku", "name": "無重力の湯船", "desc": "代の始めの湯船 +5", "effect": {"start_baths": 5}},
+		{"id": "mujuryoku", "name": "無重力の湯船", "desc": "代の始めの湯の質 +5", "effect": {"start_baths": 5}},
 		{"id": "meishi", "name": "宇宙人の名刺", "desc": "伝説の子や孫の能力 +8", "effect": {"legend_bonus": 8}},
 	],
 	[   # 時空の果て（何度でも）

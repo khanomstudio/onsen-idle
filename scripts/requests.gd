@@ -30,7 +30,7 @@ const LIST := [
 	{"id": "levels", "from": "okami", "key": "levels", "need": [3, 8], "reward": 120.0,
 		"text": "従業員のレベルを合わせて%d上げて", "line": "みんなの成長が楽しみだよ"},
 	{"id": "bath", "from": "tabi", "key": "baths", "need": [1, 3], "reward": 90.0, "needs": "pool",
-		"text": "湯船を%d個増やして", "line": "混んでいて入れなかったんだ"},
+		"text": "湯の質を%d上げて", "line": "もっといい湯につかりたいんだ"},
 	{"id": "ads", "from": "okami", "key": "ads", "need": [1, 2], "reward": 70.0, "fame": 5.0, "needs": "ads",
 		"text": "宿を%d回宣伝して", "line": "もっと宿の名前を広めたいね"},
 	{"id": "pet", "from": "joren", "key": "pet", "need": [2, 4], "reward": 60.0, "bond": 5.0, "needs": "pets",

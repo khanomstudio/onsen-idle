@@ -127,7 +127,7 @@ var inn_level: int = 0              # 宿の改装の段階
 ## 古いセーブ（この項目がない）は全部建っていることにする。代を譲っても建物は残る
 var built: Array = ["inn", "pool", "office", "shop"]
 const BUILDINGS := {
-	"pool": {"name": "温泉（露天風呂）", "cost": 100, "desc": "湯船ができて、客が入浴料を払うようになります。最初の源泉も湧きます"},
+	"pool": {"name": "温泉（露天風呂）", "cost": 100, "desc": "露天風呂ができて、客が入浴料を払うようになります。最初の源泉も湧きます"},
 	"office": {"name": "雇用所", "cost": 300, "desc": "人を雇えるようになります"},
 	"shop": {"name": "お土産屋", "cost": 1500, "desc": "客がお土産を買い、装備を仕入れられるようになります"},
 }
@@ -2638,7 +2638,7 @@ func generation_story() -> Array:
 	var lines := []
 	var mins := int((Time.get_unix_time_from_system() - gen_started) / 60.0) if gen_started > 0.0 else 0
 	lines.append("%s「%s」　%s" % [era()["name"], era()["title"], ("%d時間%d分つづいた" % [mins / 60, mins % 60]) if mins >= 60 else ("%d分つづいた" % mins) if mins > 0 else ""])
-	lines.append("宿は★%d、源泉%dつ、湯船%dつ。この代で%s円を稼いだ" % [stars(), springs.size(), baths, _short_yen(total_earned)])
+	lines.append("宿は★%d、源泉%dつ、湯の質Lv%d。この代で%s円を稼いだ" % [stars(), springs.size(), baths, _short_yen(total_earned)])
 	lines.append("客を%d組もてなし、動物を%d回追い払い、%d人を雇った" % [int(f.get("welcomed", 0)), int(f.get("chased", 0)), int(f.get("hires", 0))])
 	var met := []
 	for id in gen_famous:
@@ -3631,11 +3631,11 @@ func next_step() -> Dictionary:
 		return {"text": "湯の勢いが落ちてきました", "sub": "入浴料 ×%.2f。休ませて全快すると、復活祭が起きます" % vigor, "action": "rest", "button": "湯を休ませる"}
 	if journal_has_rare():
 		return {"text": "日誌に珍しい出来事が書かれています", "sub": "名物客や源泉の話かも", "action": "journal", "button": "日誌を読む"}
-	# 湯船を勧めるのは、雇える枠が埋まっているときだけ（枠が空いているのに湯船を勧め続けないように）
+	# 湯の質を勧めるのは、雇える枠が埋まっているときだけ（枠が空いているのに勧め続けないように）
 	if staff.size() >= max_staff() and coins >= bath_cost():
 		var more := 3 - baths % 3
-		var why := "全員そろいました。湯船を増やすと客が増えます" if staff_all_here() else "あと%dつで、雇える人が1人増えます" % more
-		return {"text": "湯船を増やしましょう", "sub": why, "action": "bath", "button": "増やす %d円" % bath_cost()}
+		var why := "全員そろいました。湯の質を上げると客が増えます" if staff_all_here() else "あと%d上げると、雇える人が1人増えます" % more
+		return {"text": "湯の質を上げましょう", "sub": why, "action": "bath", "button": "上げる %d円" % bath_cost()}
 	if built.has("office") and staff.size() < max_staff() and candidates.is_empty():
 		return {"text": "雇える枠が空いています（%d/%d）" % [staff.size(), max_staff()], "sub": "雇用所に次の人が来るまで あと%d分" % maxi(1, int(ceil(office_refresh_left / 60.0))),
 			"action": "office", "button": "雇用所へ"}
@@ -3923,7 +3923,7 @@ func _on_event_ended(def: Dictionary, result: String) -> void:
 const AUTO_KINDS := {
 	"events": {"name": "客のおもてなし・動物の追い払い", "desc": "報酬は9割", "default": true},
 	"build": {"name": "施設を建てる", "desc": "温泉・雇用所・お土産屋を、お金がたまったら", "default": true},
-	"bath": {"name": "湯船を増やす", "desc": "", "default": true},
+	"bath": {"name": "湯の質を上げる", "desc": "", "default": true},
 	"hire": {"name": "雇用所で雇う", "desc": "空きがあれば一番向いている人", "default": true},
 	"drill": {"name": "温泉を掘る", "desc": "", "default": true},
 	"ads": {"name": "宣伝する", "desc": "知名度が30より下がったら、安い宣伝を", "default": false},

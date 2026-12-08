@@ -81,7 +81,7 @@ const LETTER_FEAT := {
 	"hunts": "用心棒の方々に助けていただいた恩が忘れられず",
 	"licenses": "物知りな従業員さんたちの話が忘れられず",
 	"hires": "にぎやかな従業員さんたちの顔が忘れられず",
-	"baths": "ずらりと並んだ湯船の景色が忘れられず",
+	"baths": "磨きぬかれた湯の質が忘れられず",
 	"earned": "大繁盛のにぎわいが忘れられず",
 	"kitchen": "あの料理の味が忘れられず",
 	"totonoi": "あの湯で『ととのった』心地が忘れられず",
@@ -122,7 +122,7 @@ static func need_text(g: Dictionary) -> String:
 	if n.has("spring"):
 		parts.append(str(SPRING_NAMES.get(n["spring"], n["spring"])))
 	if n.has("baths"):
-		parts.append("湯船%dつ" % int(n["baths"]))
+		parts.append("湯の質Lv%d" % int(n["baths"]))
 	if n.has("kitchen"):
 		parts.append("台所")
 	if n.has("blend"):

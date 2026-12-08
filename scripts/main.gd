@@ -19,7 +19,7 @@ const SPRING_EXTRA := 64                # 温泉のタブは、湯船と採掘�
 const MENU_H := 92                      # 大きな画面のいちばん下の、大きなボタンの段の高さ
 const TABS := [
 	{"id": "inn", "icon": "⌂", "name": "宿", "seal": Color(0.22, 0.3, 0.5), "desc": "宿場：お金・時代・オート・頼みごと・宣伝・評価・スキル・方針・休憩"},
-	{"id": "onsen", "icon": "♨", "name": "温泉", "seal": Color(0.72, 0.24, 0.16), "desc": "温泉：湯船を増やす・源泉を掘る・湯の勢い・湯を混ぜる"},
+	{"id": "onsen", "icon": "♨", "name": "温泉", "seal": Color(0.72, 0.24, 0.16), "desc": "温泉：湯の質を上げる・源泉を掘る・湯の勢い・湯を混ぜる"},
 	{"id": "staff", "icon": "☺", "name": "従業員", "seal": Color(0.25, 0.45, 0.3), "desc": "従業員の顔ぶれ・雇用所・配置・遠征・ペット"},
 	{"id": "shop", "icon": "✿", "name": "お店", "seal": Color(0.6, 0.25, 0.45), "desc": "お土産屋：装備の仕入れと、客のお土産"},
 	{"id": "records", "icon": "✎", "name": "記録", "seal": Color(0.4, 0.37, 0.33), "desc": "宿の図鑑・女将の日記・宿の日誌・年表"},
@@ -397,8 +397,8 @@ func _build_ui() -> void:
 	_rate_label = Label.new()
 	left.add_child(_rate_label)
 
-	_baths_row = HBoxContainer.new()
-	_baths_row.custom_minimum_size = Vector2(0, 16)
+	_baths_row = HBoxContainer.new()   # 湯船は1つなので、数の四角はもう出さない（湯の質は文字で出す）
+	_baths_row.visible = false
 	left.add_child(_baths_row)
 
 	# 次に建てる建物（全部建てたらしまう）
@@ -1146,7 +1146,7 @@ func _refresh_office() -> void:
 	if not GameState.has_built("office"):
 		hint = "雇用所はまだ建っていません（%s円で建てられます）　" % _format(GameState.build_cost("office")) + hint
 	elif GameState.staff.size() >= GameState.max_staff():
-		hint = ("全員そろいました（同じ人は来ません）　" if GameState.staff_all_here() else "満員です（湯船を増やすと雇える）　") + hint
+		hint = ("全員そろいました（同じ人は来ません）　" if GameState.staff_all_here() else "満員です（湯の質を上げると雇える）　") + hint
 	_office_hint.text = hint
 
 	# 候補が変わったときだけカードを作り直す
@@ -1632,7 +1632,7 @@ func _build_rating_panel() -> void:
 const FEAT_TEXT := {
 	"welcomed": "客を%d人もてなした", "springs": "源泉を%d本掘り当てた", "digs": "採掘に%d回成功",
 	"chased": "動物を%d回追い払った", "hunts": "討伐に%d回成功", "licenses": "資格を%d個とった",
-	"hires": "%d人雇った", "baths": "湯船を%dに増やした", "earned": "%s円稼いだ", "kitchen": "台所を%d段広げた",
+	"hires": "%d人雇った", "baths": "湯の質をLv%dに上げた", "earned": "%s円稼いだ", "kitchen": "台所を%d段広げた",
 	"totonoi": "%d回ととのった", "levels": "従業員のレベルが合わせて%d上がった",
 }
 
@@ -1790,7 +1790,7 @@ func _build_era_panel() -> void:
 	var rb := HBoxContainer.new()
 	_era_page_rule.add_child(rb)
 	var rnote := Label.new()
-	rnote.text = "お金・湯船・従業員などは最初から。家訓・時代の遺産・伝説・年表は残ります"
+	rnote.text = "お金・湯の質・従業員などは最初から。家訓・時代の遺産・伝説・年表は残ります"
 	rnote.add_theme_font_size_override("font_size", 12)
 	rnote.modulate = Color(1, 1, 1, 0.7)
 	rnote.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -2393,7 +2393,7 @@ func _refresh_rating() -> void:
 	_rating_header.text = "宿の評価 %s（合計 %d）%s" % [_star_text(st), total, next_text]
 	var rows := {
 		"inn": [GameState.param_inn(), "客がよく来る（イベント間隔 ×%.2f）" % GameState.inn_gap_multiplier(), "改装する（%s 円）" % _format(GameState.inn_upgrade_cost()), GameState.inn_upgrade_cost()],
-		"onsen": [GameState.param_onsen(), "収入 ×%.2f（湯船・源泉・湯番で上がる）" % GameState.onsen_multiplier(),
+		"onsen": [GameState.param_onsen(), "収入 ×%.2f（湯の質・源泉・湯番で上がる）" % GameState.onsen_multiplier(),
 			"足湯をつくる（%s 円）" % _format(GameState.ashiyu_cost()) if not GameState.ashiyu else ("内湯をつくる（%s 円）" % _format(GameState.uchiyu_cost()) if not GameState.uchiyu else ""),
 			GameState.ashiyu_cost() if not GameState.ashiyu else GameState.uchiyu_cost()],
 		"food": [GameState.param_food(), "客の報酬 ×%.2f　%s" % [GameState.food_multiplier(), _ingredient_text()], "台所を広げる（%s 円）" % _format(GameState.kitchen_upgrade_cost()), GameState.kitchen_upgrade_cost()],
@@ -2536,14 +2536,14 @@ func _update_click_area() -> void:
 
 func _refresh() -> void:
 	_coin_label.text = "%s 円" % _format(GameState.coins)
-	_rate_label.text = "1分で約 %s 円　・　%s" % [_format(GameState.rate() * 60.0), "湯船 %d" % GameState.baths if GameState.has_built("pool") else "宿場だけ（温泉はまだ）"]
+	_rate_label.text = "1分で約 %s 円　・　%s" % [_format(GameState.rate() * 60.0), "湯の質 Lv%d" % GameState.baths if GameState.has_built("pool") else "宿場だけ（温泉はまだ）"]
 	var best := GameState.best_spring_name()
 	if best != "":
 		_rate_label.text += "　・　%s" % best
 	_refresh_drill()
 
 	var cost := GameState.bath_cost()
-	_upgrade_button.text = "湯船を増やす（%s 円）" % _format(cost)
+	_upgrade_button.text = "湯の質を上げる（%s 円）" % _format(cost)
 	_upgrade_button.disabled = GameState.coins < cost
 	if not GameState.has_built("pool"):   # はじめは宿場だけ：まず温泉を作る
 		_upgrade_button.text = "温泉を作る（%s 円）" % _format(GameState.build_cost("pool"))
@@ -4944,7 +4944,7 @@ func _refresh_spring() -> void:
 		return
 	var has_pool := GameState.has_built("pool")
 	_spring_body.visible = has_pool
-	_pool_label.text = "湯船 %d・%s" % [GameState.baths, GameState.best_spring_name()] if has_pool else "温泉はまだありません。作ると最初の源泉が湧きます"
+	_pool_label.text = "湯の質 Lv%d・%s" % [GameState.baths, GameState.best_spring_name()] if has_pool else "温泉はまだありません。作ると最初の源泉が湧きます"
 	var B := GameState.Blends
 	var v := GameState.vigor
 	_vigor_label.text = "湯の勢い %d%%" % int(round(v * 100.0))
