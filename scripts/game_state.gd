@@ -49,6 +49,7 @@ const Blends := preload("res://scripts/blends.gd")
 const Policies := preload("res://scripts/policies.gd")
 const Raids := preload("res://scripts/raids.gd")
 const Ads := preload("res://scripts/ads.gd")
+const Annexes := preload("res://scripts/annexes.gd")
 const Pets := preload("res://scripts/pets.gd")
 const Requests := preload("res://scripts/requests.gd")
 const Shop := preload("res://scripts/shop.gd")
@@ -151,6 +152,7 @@ var dish_choices: Array = []        # 名物料理の候補（台所をはじめ
 var bonds: Dictionary = {}          # 従業員どうしの縁（その代だけ）："名前|名前" → 0〜BOND_MAX
 var spouses: Dictionary = {}        # 夫婦（その代だけ）：名前 → 相手の名前
 var _bond_tick := 0.0
+var annexes: Array = []             # 建てた施設（普請、annexes.gd）。代を越えて残る
 var ad_points: int = 0              # 宣伝の腕（宣伝Lvのもと）。下がらず、代を越えて残る
 var fame: float = 0.0               # 知名度（0〜Ads.MAX）。宣伝で上がり、少しずつ下がる。代を越えて半分残る
 var pets: Array = []                # 飼っている子 {species, name, bond, pet_wait, feed_wait}。代を越えて残る
@@ -353,7 +355,7 @@ var _payments: Array = []   # これから払われる [{left: 秒, facility, am
 ## 客が来る間隔（秒）。宿の★が高いほどよく来る
 func visit_gap() -> float:
 	var gap := clampf(4.0 / (1.0 + 0.15 * (stars() - 1)), 1.2, 4.0)
-	return gap / ((1.0 + blend_effect("visit") + pet_effect("visit") + season_effect("visit") + garden_effect("visit")) * festival_multiplier("odori", 2.0) * (BUSTLE_MULT if bustle_left > 0.0 else 1.0) * (1.0 + fame_visit()))
+	return gap / ((1.0 + blend_effect("visit") + pet_effect("visit") + season_effect("visit") + garden_effect("visit") + annex_effect("visit")) * festival_multiplier("odori", 2.0) * (BUSTLE_MULT if bustle_left > 0.0 else 1.0) * (1.0 + fame_visit()))
 
 
 ## いま客が使える施設（湯といつでもあるお土産屋のほか、台所や改装があれば食事・宿泊）
@@ -600,6 +602,60 @@ func _tick_fame(delta: float) -> void:
 		_ad_ready[k] = float(_ad_ready[k]) - delta
 		if _ad_ready[k] <= 0.0:
 			_ad_ready.erase(k)
+
+
+# ---------------------------------------------------------------- 普請（景色に建てる施設、決まりは annexes.gd）
+
+func annex_effect(kind: String) -> float:
+	var v := 0.0
+	for id in annexes:
+		var eff: Dictionary = Annexes.get_def(id).get("effect", {})
+		v += float(eff.get(kind, 0.0))
+		if kind == "pay_bath" and Rhythm.totonoi_left > 0.0:   # 砂むし場など：ととのい中だけ上乗せ
+			v += float(eff.get("totonoi_bath", 0.0))
+	return v
+
+
+func annex_cost(id: String) -> int:
+	return int(float(Annexes.get_def(id).get("cost", 0)) * (1.0 - bonus("cost_discount")))
+
+
+## 建てられる状態か（お金は見ない）。理由があれば文字で返す（空なら建てられる）
+func annex_lock(id: String) -> String:
+	var d := Annexes.get_def(id)
+	if d.is_empty() or annexes.has(id):
+		return "建てた"
+	if stars() < int(d.get("stars", 0)):
+		return "★%dから" % int(d["stars"])
+	var need := str(d.get("need", ""))
+	if need != "" and not has_built(need):
+		return "%sが要る" % BUILDINGS[need]["name"]
+	return ""
+
+
+func can_build_annex(id: String) -> bool:
+	return annex_lock(id) == "" and coins >= annex_cost(id)
+
+
+func build_annex(id: String) -> bool:
+	if not can_build_annex(id):
+		return false
+	coins -= annex_cost(id)
+	annexes.append(id)
+	var d := Annexes.get_def(id)
+	jot("%sを建てた（%s）" % [d["name"], d["desc"]], true)
+	save_game()
+	changed.emit()
+	return true
+
+
+## まだ建てていなくて、いま建てられる（お金以外の条件を満たす）施設のうち、いちばん安いもの
+func cheapest_annex() -> String:
+	var best := ""
+	for d in Annexes.LIST:
+		if annex_lock(d["id"]) == "" and (best == "" or annex_cost(d["id"]) < annex_cost(best)):
+			best = d["id"]
+	return best
 
 
 func ad_level() -> int:
@@ -2035,7 +2091,7 @@ func festival_multiplier(id: String, mult: float) -> float:
 
 ## 客が1組湯を使った：勢いが少し落ちる
 func _use_vigor() -> void:
-	vigor = maxf(Blends.VIGOR_MIN, vigor - Blends.VIGOR_USE * (1.0 - blend_effect("vigor_keep")))
+	vigor = maxf(Blends.VIGOR_MIN, vigor - Blends.VIGOR_USE * (1.0 - blend_effect("vigor_keep")) * (1.0 - annex_effect("vigor_keep")))
 	_vigor_low = minf(_vigor_low, vigor)
 
 
@@ -2044,7 +2100,7 @@ func _tick_vigor(delta: float) -> void:
 		festival["left"] = float(festival["left"]) - delta
 		if festival["left"] <= 0.0:
 			festival = {}
-	var regen := Blends.REST_REGEN if resting else Blends.VIGOR_REGEN
+	var regen := Blends.REST_REGEN * (1.0 + annex_effect("vigor_rest")) if resting else Blends.VIGOR_REGEN
 	vigor = minf(1.0, vigor + regen * delta)
 	if vigor >= 1.0:
 		_recovered()
@@ -2943,6 +2999,7 @@ func inn_effect(kind: String) -> float:
 	if kind == "pay_food":
 		v += recipe_bonus()
 	v += garden_effect(kind)
+	v += annex_effect(kind)
 	return v + pet_effect(kind) + season_effect(kind) + regular_effect(kind)
 
 
@@ -3244,6 +3301,10 @@ func _load_generations(data: Dictionary) -> void:
 			bonds[str(k)] = clampf(float(bd[k]), 0.0, BOND_MAX)
 	fame = clampf(float(data.get("fame", 0.0)), 0.0, Ads.MAX)
 	ad_points = maxi(0, int(data.get("ad_points", 0)))
+	annexes = []
+	for a in data.get("annexes", []):
+		if not Annexes.get_def(str(a)).is_empty() and not annexes.has(str(a)):
+			annexes.append(str(a))
 	pets = []
 	for p in data.get("pets", []):
 		if typeof(p) == TYPE_DICTIONARY and not Pets.get_def(str(p.get("species", ""))).is_empty() and pets.size() < Pets.MAX:
@@ -3661,6 +3722,10 @@ func next_step() -> Dictionary:
 		return {"text": "足湯をつくりましょう", "sub": "通りがかりの客が寄るようになります（客 +6%・晴れの日はもっと）", "action": "rating", "button": "★の画面へ"}
 	if stars() >= 3 and ashiyu and not uchiyu and coins >= uchiyu_cost() * 2:
 		return {"text": "内湯をつくりましょう", "sub": "入浴料 +10%（雨の日はもっと）", "action": "rating", "button": "★の画面へ"}
+	var cheap := cheapest_annex()
+	if cheap != "" and coins >= annex_cost(cheap) * 2:
+		var ad: Dictionary = Annexes.get_def(cheap)
+		return {"text": "%sを建てましょう" % ad["name"], "sub": str(ad["desc"]), "action": "annex", "button": "普請へ"}
 	if policy == "" and policy_unlocked():
 		return {"text": "宿の方針を決めましょう", "sub": "★%dになりました。方針の噂が広まりやすくなります" % Policies.UNLOCK_STARS, "action": "policy", "button": "方針を選ぶ"}
 	if not dish_choices.is_empty() and dish != "":
@@ -3998,6 +4063,10 @@ func _run_auto() -> void:
 			build_bath("ashiyu")
 		elif ashiyu and not uchiyu and stars() >= 3 and coins >= uchiyu_cost() * 2:
 			build_bath("uchiyu")
+	if auto_on("upgrade"):
+		var cheap := cheapest_annex()
+		if cheap != "" and annex_cost(cheap) <= coins * Annexes.AUTO_SHARE:
+			build_annex(cheap)
 	if auto_on("upgrade") and not dish_choices.is_empty():
 		choose_dish(0)
 	if auto_on("office") and can_upgrade_office():
@@ -4264,6 +4333,7 @@ func save_game() -> void:
 		"bonds": bonds,
 		"fame": fame,
 		"ad_points": ad_points,
+		"annexes": annexes,
 		"pets": pets,
 		"tally": tally,
 		"pet_book": pet_book,
@@ -4395,6 +4465,7 @@ func new_game() -> void:
 	stray = ""
 	fame = 0.0
 	ad_points = 0
+	annexes = []
 	auto_mode = false
 	auto = {}
 	for k in AUTO_KINDS:

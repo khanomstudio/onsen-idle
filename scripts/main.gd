@@ -92,6 +92,8 @@ var _hire_button: Button
 var _build_button: Button           # 宿のタブ：次に建てる建物
 var _pool_label: Label
 var _spring_body: VBoxContainer
+var _annex_panel: Panel             # 普請：景色の空き地に建てる施設
+var _annex_rows: Array = []
 var _record_panel: Panel            # 記録のタブ：図鑑・日記・日誌・年表
 var _drill_label: Label
 var _drill_button: Button
@@ -403,7 +405,7 @@ func _build_ui() -> void:
 
 	# 次に建てる建物（全部建てたらしまう）
 	_build_button = Button.new()
-	_build_button.pressed.connect(func(): GameState.build(GameState.next_building()))
+	_build_button.pressed.connect(func(): GameState.build(GameState.next_building()) if GameState.next_building() != "" else _open_overlay(_annex_panel, true))
 	left.add_child(_build_button)
 
 	# 宿のことのボタン：3つずつ2段
@@ -507,10 +509,11 @@ func _build_ui() -> void:
 	_build_book_panel()
 	_build_story_panel()
 	_build_record_panel()
+	_build_annex_panel()
 	_build_opening_panel()
 	_build_big_ui()
 	var theme := _make_theme()
-	for c in [_inn, _skill_panel, _equip_panel, _staff_skill_panel, _profile_panel, _office_panel, _rest_panel, _career_panel, _rating_panel, _era_panel, _quest_panel, _auto_panel, _journal_panel, _system_panel, _title_panel, _skin_panel, _shop_panel, _staff_hub, _spring_panel, _policy_panel, _post_panel, _ad_panel, _pet_panel, _req_panel, _book_panel, _story_panel, _open_panel, _record_panel, _bar, _big_ui, _event_panel]:
+	for c in [_inn, _skill_panel, _equip_panel, _staff_skill_panel, _profile_panel, _office_panel, _rest_panel, _career_panel, _rating_panel, _era_panel, _quest_panel, _auto_panel, _journal_panel, _system_panel, _title_panel, _skin_panel, _shop_panel, _staff_hub, _spring_panel, _policy_panel, _post_panel, _ad_panel, _pet_panel, _req_panel, _book_panel, _story_panel, _open_panel, _record_panel, _annex_panel, _bar, _big_ui, _event_panel]:
 		c.theme = theme
 		c.z_index = UI_Z   # 景色（湯船の客・浮かぶ金額などは z_index が上がる）より手前に
 	# 生成りの札・和紙の画面では、文字の影を付けない（影がにじんで読みにくくなる）
@@ -1521,7 +1524,7 @@ func _set_skills_open(open: bool) -> void:
 
 ## 宿パネルの上に重ねる画面（スキル・装備・評価）を1つだけ開く。open=false で閉じる
 func _open_overlay(panel: Panel, open: bool) -> void:
-	for p in [_skill_panel, _equip_panel, _rating_panel, _staff_skill_panel, _profile_panel, _office_panel, _rest_panel, _career_panel, _era_panel, _quest_panel, _auto_panel, _journal_panel, _system_panel, _title_panel, _skin_panel, _shop_panel, _staff_hub, _spring_panel, _policy_panel, _post_panel, _ad_panel, _pet_panel, _req_panel, _book_panel, _story_panel, _open_panel, _record_panel]:
+	for p in [_skill_panel, _equip_panel, _rating_panel, _staff_skill_panel, _profile_panel, _office_panel, _rest_panel, _career_panel, _era_panel, _quest_panel, _auto_panel, _journal_panel, _system_panel, _title_panel, _skin_panel, _shop_panel, _staff_hub, _spring_panel, _policy_panel, _post_panel, _ad_panel, _pet_panel, _req_panel, _book_panel, _story_panel, _open_panel, _record_panel, _annex_panel]:
 		p.visible = open and p == panel
 	if _desk_open and panel != null:
 		var hub := _tab_panel(_tab)
@@ -2504,6 +2507,7 @@ func _update_click_area() -> void:
 		return
 	_scene.scale = Vector2.ONE
 	_scene.position = Vector2.ZERO
+	_scene.wide = false
 	_scene._deck.visible = false   # 帯の画面には山がないので、見張り台は出さない
 	_big_bg.visible = false
 	_big_ui.visible = false
@@ -2550,7 +2554,13 @@ func _refresh() -> void:
 		_upgrade_button.disabled = not GameState.can_build("pool")
 
 	var nb := GameState.next_building()
-	_build_button.visible = nb != ""
+	_build_button.disabled = false
+	if nb == "":   # 宿場・温泉・雇用所・お土産屋がそろったら、景色の空き地に建てる施設（普請）へ
+		var n := 0
+		for d in GameState.Annexes.LIST:
+			if GameState.annex_lock(d["id"]) == "":
+				n += 1
+		_build_button.text = "普請（建てられる施設 %d）" % n if n > 0 else "普請（施設を建てる）"
 	if nb != "":
 		_build_button.text = "%s（%s 円）" % [{"pool": "温泉を作る", "office": "雇用所を建てる", "shop": "お土産屋を建てる"}.get(nb, nb), _format(GameState.build_cost(nb))]
 		_build_button.disabled = not GameState.can_build(nb)
@@ -2592,6 +2602,7 @@ func _refresh() -> void:
 	_refresh_story()
 	_refresh_event()
 	_refresh_record()
+	_refresh_annex()
 
 
 func _refresh_drill() -> void:
@@ -2933,6 +2944,8 @@ func _do_step(action: String) -> void:
 			_open_overlay(_req_panel, true)
 		"pets":
 			_open_overlay(_pet_panel, true)
+		"annex":
+			_open_overlay(_annex_panel, true)
 		"policy":
 			_open_overlay(_policy_panel, true)
 		"rating":
@@ -2966,6 +2979,9 @@ func _on_scene_clicked(what: String) -> void:
 			_open_overlay(_pet_panel, true)
 		"pool":
 			_open_overlay(_spring_panel, true)
+		"annex":
+			_tab = "inn"
+			_open_overlay(_annex_panel, true)
 
 
 # ---------------------------------------------------------------- 大きな画面（宿場）
@@ -3519,7 +3535,7 @@ func _refresh_big() -> void:
 		_tab_buttons[id].set_pressed_no_signal(_tab == id)
 		_tab_buttons[id].get_node("Dot").visible = _tab_badge(id) != ""
 		_tab_buttons[id].tooltip_text = _tab_desc(id) + ("\n● " + _tab_badge(id) if _tab_badge(id) != "" else "")
-	for p in [_skill_panel, _equip_panel, _rating_panel, _staff_skill_panel, _profile_panel, _office_panel, _rest_panel, _career_panel, _era_panel, _quest_panel, _auto_panel, _journal_panel, _system_panel, _skin_panel, _shop_panel, _staff_hub, _spring_panel, _policy_panel, _post_panel, _ad_panel, _pet_panel, _req_panel, _book_panel, _story_panel, _record_panel]:
+	for p in [_skill_panel, _equip_panel, _rating_panel, _staff_skill_panel, _profile_panel, _office_panel, _rest_panel, _career_panel, _era_panel, _quest_panel, _auto_panel, _journal_panel, _system_panel, _skin_panel, _shop_panel, _staff_hub, _spring_panel, _policy_panel, _post_panel, _ad_panel, _pet_panel, _req_panel, _book_panel, _story_panel, _record_panel, _annex_panel]:
 		if p.visible:
 			panel_open = true
 	# 女将のひと言：宿のタブ（いつもの画面）では宿場のパネルのすぐ上に、ほかの画面を開いたらしまう（重なるので）
@@ -5705,6 +5721,7 @@ func _apply_scroll() -> void:
 	_scroll = clampf(_scroll, -_scroll_max(), _scroll_max())
 	_scene.scale = Vector2(_big_scale, _big_scale)
 	_scene.position = _big_base - Vector2(_scroll * _big_scale, 0)
+	_scene.wide = true
 	var sky: TextureRect = _big_bg.get_node("Sky")
 	var pans := sky.get_node_or_null("Pans")
 	if pans:
@@ -5848,3 +5865,116 @@ func _refresh_minimap() -> void:
 			var w: float = _scene._size(sp).x
 			mark.position = Vector2(to_map.call(sp.position.x), inner.y * 0.35 + 5)
 			mark.size = Vector2(maxf(3.0, w * k), inner.y * 0.65)
+	for id in _scene._annex_sprites:   # 普請の施設は緑の印
+		var asp: Sprite2D = _scene._annex_sprites[id]
+		var am: ColorRect = _minimap.get_node_or_null("a_" + id)
+		if am == null:
+			am = ColorRect.new()
+			am.name = "a_" + id
+			am.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			am.color = Color(0.35, 0.55, 0.3)
+			_minimap.add_child(am)
+		am.visible = GameState.annexes.has(id)
+		am.position = Vector2(to_map.call(asp.position.x), inner.y * 0.45 + 5)
+		am.size = Vector2(maxf(3.0, _scene._size(asp).x * k), inner.y * 0.55)
+
+
+# ---------------------------------------------------------------- 普請（景色の空き地に建てる施設）
+
+func _build_annex_panel() -> void:
+	_annex_panel = Panel.new()
+	_annex_panel.size = INN_SIZE + Vector2(0, SPRING_EXTRA)
+	_annex_panel.add_theme_stylebox_override("panel", _panel_style(Color(0.3, 0.24, 0.18, 0.97)))
+	_annex_panel.visible = false
+	add_child(_annex_panel)
+	var box := VBoxContainer.new()
+	box.position = Vector2(14, 6)
+	box.size = _annex_panel.size - Vector2(28, 12)
+	box.add_theme_constant_override("separation", 4)
+	_annex_panel.add_child(box)
+	var header := HBoxContainer.new()
+	box.add_child(header)
+	var title := Label.new()
+	title.text = "普請　景色の空き地に施設を建てる（建てるとずっと効き、代を越えて残る）"
+	title.add_theme_font_size_override("font_size", 16)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title.clip_text = true
+	header.add_child(title)
+	var back := Button.new()
+	back.text = "戻る"
+	back.pressed.connect(func(): _open_overlay(_annex_panel, false))
+	header.add_child(back)
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	box.add_child(scroll)
+	var list := VBoxContainer.new()
+	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	list.add_theme_constant_override("separation", 3)
+	scroll.add_child(list)
+	var group := ""
+	for d in GameState.Annexes.LIST:
+		if d["group"] != group:
+			group = d["group"]
+			var g := Label.new()
+			g.text = "― %s ―" % group
+			g.add_theme_font_size_override("font_size", 13)
+			g.add_theme_color_override("font_color", Color(1.0, 0.8, 0.55))
+			list.add_child(g)
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 10)
+		list.add_child(row)
+		var name := Label.new()
+		name.text = d["name"]
+		name.custom_minimum_size = Vector2(110, 0)
+		name.add_theme_font_size_override("font_size", 15)
+		row.add_child(name)
+		var desc := Label.new()
+		desc.text = d["desc"]
+		desc.add_theme_font_size_override("font_size", 12)
+		desc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		desc.clip_text = true
+		desc.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		desc.tooltip_text = d["desc"]
+		desc.mouse_filter = Control.MOUSE_FILTER_PASS
+		row.add_child(desc)
+		var b := Button.new()
+		b.custom_minimum_size = Vector2(150, 0)
+		b.add_theme_font_size_override("font_size", 12)
+		var id: String = d["id"]
+		b.pressed.connect(func():
+			if GameState.build_annex(id):
+				_scroll_to_annex(id))
+		row.add_child(b)
+		_annex_rows.append({"id": id, "button": b, "name": name})
+
+
+func _refresh_annex() -> void:
+	_annex_panel.position = _inn.position - Vector2(0, SPRING_EXTRA)
+	if not _annex_panel.visible:
+		return
+	for r in _annex_rows:
+		var id: String = r["id"]
+		var b: Button = r["button"]
+		var lock := GameState.annex_lock(id)
+		if GameState.annexes.has(id):
+			b.text = "建てました"
+			b.disabled = true
+			r["name"].modulate = Color(1.0, 0.85, 0.45)
+		elif lock != "":
+			b.text = lock
+			b.disabled = true
+			r["name"].modulate = Color(1, 1, 1, 0.55)
+		else:
+			b.text = "建てる（%s 円）" % _format(GameState.annex_cost(id))
+			b.disabled = not GameState.can_build_annex(id)
+			r["name"].modulate = Color.WHITE
+
+
+## 建てた施設が見えるところまで景色を動かす（大きな画面のとき）
+func _scroll_to_annex(id: String) -> void:
+	var d := GameState.Annexes.get_def(id)
+	if d.is_empty() or not _desk_open:
+		return
+	_scroll = float(d["slot"]) + 40.0 - _scene.WIDTH / 2.0
+	_apply_scroll()
