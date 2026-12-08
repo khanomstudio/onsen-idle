@@ -712,7 +712,7 @@ func _enhance_button(key: String, member_index: int) -> Button:
 		b.text = "強化 最大"
 		b.disabled = true
 		return b
-	var cost: int = I.enhance_cost(key)
+	var cost: int = GameState.enhance_cost(key)
 	b.text = "強化 %s円" % _format(cost)
 	b.tooltip_text = "+%d にする（成功率 %d%%、失敗してもアイテムは無くならない）" % [plus + 1, int(I.PLUS_SUCCESS[plus] * 100)]
 	b.disabled = GameState.coins < cost
