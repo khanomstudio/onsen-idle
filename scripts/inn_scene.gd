@@ -112,6 +112,9 @@ const HOVER_NAMES := {"office": "雇用所", "inn": "宿場を開く", "shop": "
 
 func _ready() -> void:
 	_rng.randomize()
+	# 水彩の絵（人・建物）は大きく描いて小さく出すので、なめらかに縮める（にじみ・ギザギザを出さない）。
+	# ドット絵の仮の絵だけは _sprite() でくっきり（NEAREST）のまま
+	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	_deck = Sprite2D.new()
 	_deck.centered = false
 	_deck.texture = load(WC + "watchtower.png")
@@ -154,7 +157,6 @@ void fragment() {
 		_decos[d["id"]] = dsp
 	_sync_skins()
 	_hover = Label.new()
-	_hover.add_theme_font_override("font", FONT)
 	_hover.add_theme_font_size_override("font_size", 13)
 	_hover.add_theme_color_override("font_outline_color", Color(0.2, 0.12, 0.08))
 	_hover.add_theme_constant_override("outline_size", 5)
@@ -458,6 +460,7 @@ func _set_tex(sp: Sprite2D, wc_name: String, wc_width: float, pixel_name: String
 		sp.texture = load(path)
 	var s := wc_width / float(sp.texture.get_width()) if path == wc_path else SCALE
 	sp.scale = Vector2(s, s)
+	sp.texture_filter = CanvasItem.TEXTURE_FILTER_PARENT_NODE if path == wc_path else CanvasItem.TEXTURE_FILTER_NEAREST
 
 
 func _place_noren() -> void:
@@ -1015,7 +1018,6 @@ func _pose(sp: Sprite2D, frame: int) -> void:
 ## ふわっと浮かんで消える文字
 func _float_text(text: String, pos: Vector2, color: Color, size: int, life := 1.4) -> void:
 	var label := Label.new()
-	label.add_theme_font_override("font", FONT)
 	label.text = text
 	label.add_theme_font_size_override("font_size", size)
 	label.add_theme_color_override("font_color", color)
@@ -1192,6 +1194,7 @@ func _staff_sprite(member: Dictionary) -> Sprite2D:
 	var art: Array = GameState.role_art(member["role"])
 	var body := _sprite("body_" + art[0], PERSON_FRAMES)
 	var head := Sprite2D.new()
+	head.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST   # ドット絵
 	head.texture = load(ART + "head_" + GameState.NAME_ART.get(member["name"], "taro") + ".png")
 	head.hframes = 2
 	head.centered = false
@@ -1247,6 +1250,7 @@ func _set_flip(sp: Sprite2D, flip: bool) -> void:
 func _sprite(tex_name: String, hframes := 1) -> Sprite2D:
 	var sp := Sprite2D.new()
 	sp.texture = load(ART + tex_name + ".png")
+	sp.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST   # ドット絵
 	sp.hframes = hframes
 	sp.centered = false
 	sp.scale = Vector2(SCALE, SCALE)

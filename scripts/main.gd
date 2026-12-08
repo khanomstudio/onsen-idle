@@ -3,7 +3,9 @@ extends Node2D
 ## 宿の部分だけクリックでき、それ以外の透明な部分はクリックが後ろのアプリに抜ける。
 
 const Settings := preload("res://scripts/settings.gd")
-const MENU_FONT := preload("res://fonts/YujiSyuku-Regular.ttf")   # 筆文字ふうの文字。ボタン・看板・画面の文字すべて（OFL、fonts/YujiSyuku-OFL.txt）
+const MENU_FONT := preload("res://fonts/YujiSyuku-Regular.ttf")   # 筆文字ふうの文字。見出し・ボタン・看板（OFL、fonts/YujiSyuku-OFL.txt）
+const BODY_FONT := preload("res://fonts/ZenMaruGothic-Medium.ttf")   # 小さな文字（15px未満）は筆文字だとつぶれるので、読みやすい丸ゴシック（OFL、fonts/ZenMaruGothic-OFL.txt）
+const SMALL_TEXT := 15
 const BAR_HEIGHT := 310      # 画面下の帯の高さ（px）
 const INN_SIZE := Vector2(740, 196)
 const UI_Z := 50   # 画面・宿場・お知らせの z_index。景色の中の物（最大でも 20）より必ず手前
@@ -240,6 +242,24 @@ var _event_picture: TextureRect
 var _welcome_button: Button
 var _chase_button: Button
 var _feed_button: Button
+
+
+## 文字の大きさで書体を分ける：15px未満の文字は丸ゴシック、それより大きい見出し・ボタンは筆文字。
+## あとから作られる文字（一覧の行など）もあるので、ノードが増えるたびに見る（子の景色より先に見はじめる）
+func _enter_tree() -> void:
+	get_tree().node_added.connect(func(n: Node):
+		if n is Label or n is Button or n is RichTextLabel or n is LineEdit:
+			_fit_font.call_deferred(n))
+
+
+func _fit_font(n: Control) -> void:
+	if not is_instance_valid(n):
+		return
+	if n is RichTextLabel:
+		if n.get_theme_font_size("normal_font_size") < SMALL_TEXT and not n.has_theme_font_override("normal_font"):
+			n.add_theme_font_override("normal_font", BODY_FONT)
+	elif n.get_theme_font_size("font_size") < SMALL_TEXT and not n.has_theme_font_override("font"):
+		n.add_theme_font_override("font", BODY_FONT)
 
 
 func _ready() -> void:
