@@ -10,6 +10,27 @@ const VISIT_MAX := 0.5
 const FAMOUS_MAX := 1.0          # 知名度100で名物客の来る確率 ×2
 const COOLDOWN := 180.0
 
+# 宣伝Lv：宣伝を打つたびに宣伝の腕（点）がたまり、Lvが上がる。下がらず、代を越えて残る。
+# Lv1つごとに、知名度の上がる量 +LV_FAME、下がりにくさ（半分になるまでの時間）+LV_HALF
+const POINTS := [1, 2, 4]          # 安い宣伝・ふつう・高い宣伝で、たまる点
+const LEVEL_AT := [0, 3, 8, 15, 25, 40, 60, 85, 115, 150]   # この点でLv1, 2, … 10
+const LV_FAME := 0.1
+const LV_HALF := 0.15
+
+
+static func level(points: int) -> int:
+	var lv := 1
+	for i in LEVEL_AT.size():
+		if points >= int(LEVEL_AT[i]):
+			lv = i + 1
+	return lv
+
+
+## 次のLvまでに要る点（最高Lvなら -1）
+static func next_at(points: int) -> int:
+	var lv := level(points)
+	return int(LEVEL_AT[lv]) if lv < LEVEL_AT.size() else -1
+
 # 時代 → [{name, sec（値段）, fame（上がる量）, line（日誌）}] 安い順
 const METHODS := {
 	"戦国": [

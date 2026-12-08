@@ -2943,6 +2943,11 @@ func _do_step(action: String) -> void:
 func _on_scene_clicked(what: String) -> void:
 	if _title_panel.visible or _open_panel.visible:
 		return
+	if what == "empty":   # 景色の何もない所を押したら、真ん中の枠をしまって景色を見せる（もう一度タブを押せば出る）
+		if _desk_open and _tab != "":
+			_tab = ""
+			_open_overlay(null, false)
+		return
 	if not _desk_open:
 		_set_desk(true)   # 帯のときは、まず大きな画面に広げる
 	match what:
@@ -3235,8 +3240,8 @@ func _on_review(rv: Dictionary) -> void:
 
 ## 下のボタンを押した：同じボタンならしまう。宿は宿場のパネル、ほかはそれぞれの画面
 func _on_tab(id: String) -> void:
-	if _tab == id:   # 選んでいるタブをもう一度押したら、宿のタブに戻る
-		_tab = "inn"
+	if _tab == id:   # 選んでいるタブをもう一度押したら、枠をしまって景色だけにする
+		_tab = ""
 		_open_overlay(null, false)
 		return
 	_tab = id
@@ -4001,7 +4006,7 @@ func _build_ad_panel() -> void:
 		row.add_child(b)
 		_ad_buttons.append(b)
 	var hint := Label.new()
-	hint.text = "知名度が高いほど客がよく来て（最大+50%）、名物客も来やすくなります。放っておくと30分で半分に下がり、代を譲ると半分残ります。宣伝のしかたは時代で変わります"
+	hint.text = "知名度が高いほど客がよく来て（最大+50%）、名物客も来やすくなります。放っておくと少しずつ下がり、代を譲ると半分残ります。宣伝を打つと「腕」がたまって宣伝Lvが上がり、知名度が上がりやすく・下がりにくくなります（Lvは下がらず、代を越えて残る）"
 	hint.add_theme_font_size_override("font_size", 11)
 	hint.autowrap_mode = TextServer.AUTOWRAP_ARBITRARY
 	hint.modulate = Color(1, 1, 1, 0.75)
@@ -4009,11 +4014,16 @@ func _build_ad_panel() -> void:
 
 
 func _refresh_ads() -> void:
-	_ad_button.text = "宣伝 %d" % int(GameState.fame)
+	_ad_button.text = "宣伝Lv%d" % GameState.ad_level()
+	_ad_button.tooltip_text = "宣伝：時代に合わせた宣伝で知名度を上げる（いまの知名度 %d）" % int(GameState.fame)
 	_ad_panel.position = _inn.position
 	if not _ad_panel.visible:
 		return
-	_ad_fame.text = "　知名度 %d / %d（客 +%d%%・名物客 ×%.2f）" % [int(GameState.fame), int(GameState.Ads.MAX), int(round(GameState.fame_visit() * 100.0)), GameState.fame_famous()]
+	var lv := GameState.ad_level()
+	var nxt := GameState.Ads.next_at(GameState.ad_points)
+	_ad_fame.text = "　宣伝Lv%d%s　知名度 %d / %d（客 +%d%%・名物客 ×%.2f）" % [lv, "（次まであと%d）" % (nxt - GameState.ad_points) if nxt > 0 else "（最高）", int(GameState.fame), int(GameState.Ads.MAX), int(round(GameState.fame_visit() * 100.0)), GameState.fame_famous()]
+	_ad_fame.tooltip_text = "宣伝Lvは宣伝を打つほど上がり、下がりません（代を越えて残る）。Lv1つごとに、知名度の上がる量 +10%%・下がりにくさ +15%%\nいま：上がる量 +%d%%・半分になるまで %d分" % [int(GameState.Ads.LV_FAME * (lv - 1) * 100), int(GameState.fame_half_life() / 60.0)]
+	_ad_fame.mouse_filter = Control.MOUSE_FILTER_PASS
 	_ad_bar.value = GameState.fame
 	var list := GameState.ad_methods()
 	for i in _ad_buttons.size():
@@ -4024,7 +4034,7 @@ func _refresh_ads() -> void:
 		var def: Dictionary = list[i]
 		var wait := GameState.ad_wait(def)
 		var tail := "あと%d秒" % ceili(wait) if wait > 0.0 else "%s 円" % _format(GameState.ad_cost(def))
-		b.text = "%s\n知名度 +%d\n%s" % [def["name"], int(def["fame"]), tail]
+		b.text = "%s\n知名度 +%d・腕 +%d\n%s" % [def["name"], int(float(def["fame"]) * (1.0 + GameState.Ads.LV_FAME * (GameState.ad_level() - 1))), int(GameState.Ads.POINTS[i]), tail]
 		b.disabled = not GameState.can_advertise(i)
 
 
