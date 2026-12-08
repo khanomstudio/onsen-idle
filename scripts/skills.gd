@@ -27,10 +27,10 @@ const TREE := [
 	{"id": "biz4", "branch": "経営", "name": "旅行雑誌", "desc": "収入 +15%", "cost": 4, "effect": {"income": 0.15}},
 	{"id": "biz5", "branch": "経営", "name": "老舗の風格", "desc": "収入 +25%", "cost": 5, "effect": {"income": 0.25}},
 	# 施設
-	{"id": "fac1", "branch": "施設", "name": "大工の知り合い", "desc": "湯船の値段 −5%", "cost": 1, "effect": {"bath_discount": 0.05}},
-	{"id": "fac2", "branch": "施設", "name": "檜の湯船", "desc": "湯船の値段 −5%", "cost": 2, "effect": {"bath_discount": 0.05}},
+	{"id": "fac1", "branch": "施設", "name": "大工の知り合い", "desc": "湯の質を上げる値段 −5%", "cost": 1, "effect": {"bath_discount": 0.05}},
+	{"id": "fac2", "branch": "施設", "name": "檜の湯船", "desc": "湯の質を上げる値段 −5%", "cost": 2, "effect": {"bath_discount": 0.05}},
 	{"id": "fac3", "branch": "施設", "name": "離れ", "desc": "雇える人数 +1", "cost": 3, "effect": {"staff_slots": 1}},
-	{"id": "fac4", "branch": "施設", "name": "露天風呂", "desc": "湯船の値段 −10%", "cost": 4, "effect": {"bath_discount": 0.10}},
+	{"id": "fac4", "branch": "施設", "name": "露天風呂", "desc": "湯の質を上げる値段 −10%", "cost": 4, "effect": {"bath_discount": 0.10}},
 	{"id": "fac5", "branch": "施設", "name": "大浴場", "desc": "雇える人数 +2", "cost": 5, "effect": {"staff_slots": 2}},
 	# おもてなし
 	{"id": "hos1", "branch": "おもてなし", "name": "笑顔", "desc": "客の報酬 +25%", "cost": 1, "effect": {"guest_reward": 0.25}},

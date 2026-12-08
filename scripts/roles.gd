@@ -43,7 +43,7 @@ const DEFS := {
 	},
 	"湯番": {
 		"art": "bath", "hat": "band", "unlock": 1, "rating": "onsen",
-		"desc": "湯船の番。湯船の収入と温泉の評価が上がる",
+		"desc": "湯船の番。湯の収入と温泉の評価が上がる",
 		"weights": {"体力": 0.5, "器用": 0.3, "胆力": 0.2},
 		"per_lv": {"bath": 0.10, "rating_onsen": 3},
 		"specials": [
@@ -67,7 +67,7 @@ const DEFS := {
 		"weights": {"知恵": 0.6, "愛想": 0.4},
 		"per_lv": {"mult": 0.02, "team_xp": 0.02},
 		"specials": [
-			{"name": "そろばん", "desc": "湯船と改装の値段 −5%", "effect": {"cost_discount": 0.05}},
+			{"name": "そろばん", "desc": "湯の質と改装の値段 −5%", "effect": {"cost_discount": 0.05}},
 			{"name": "人を育てる", "desc": "ほかの従業員の経験値 +10%", "effect": {"team_xp": 0.10}},
 		],
 	},
@@ -88,7 +88,7 @@ const DEFS := {
 		"per_lv": {"produce_veg": 0.02},
 		"specials": [
 			{"name": "畑の残り", "desc": "餌代 −20%", "effect": {"feed_discount": 0.20}},
-			{"name": "自給自足", "desc": "湯船と改装の値段 −3%", "effect": {"cost_discount": 0.03}},
+			{"name": "自給自足", "desc": "湯の質と改装の値段 −3%", "effect": {"cost_discount": 0.03}},
 		],
 	},
 	"漁師": {
@@ -108,7 +108,7 @@ const DEFS := {
 		"per_lv": {"drill_speed": 0.08},
 		"specials": [
 			{"name": "掘り当て名人", "desc": "採掘 +30%", "effect": {"drill_speed": 0.30}},
-			{"name": "安上がり", "desc": "湯船と改装の値段 −3%", "effect": {"cost_discount": 0.03}},
+			{"name": "安上がり", "desc": "湯の質と改装の値段 −3%", "effect": {"cost_discount": 0.03}},
 		],
 	},
 	"猟師": {
@@ -148,7 +148,7 @@ const DEFS := {
 		"per_lv": {"cost_discount": 0.01, "rating_onsen": 2},
 		"specials": [
 			{"name": "掘削機の改造", "desc": "採掘 +20%", "effect": {"drill_speed": 0.20}},
-			{"name": "省エネ", "desc": "湯船と改装の値段 −5%", "effect": {"cost_discount": 0.05}},
+			{"name": "省エネ", "desc": "湯の質と改装の値段 −5%", "effect": {"cost_discount": 0.05}},
 		],
 	},
 	"広報": {
@@ -197,7 +197,7 @@ const DEFS := {
 	"湯守": {
 		"art": "yumori", "hat": "band", "unlock": 1, "rating": "onsen", "advanced": true,
 		"requires": {"career": {"湯番": 3}, "license": "yukagen2"},
-		"desc": "源泉を守る名人。湯船の収入と温泉の評価が大きく上がる",
+		"desc": "源泉を守る名人。湯の収入と温泉の評価が大きく上がる",
 		"weights": {"体力": 0.4, "器用": 0.4, "知恵": 0.2},
 		"per_lv": {"bath": 0.18, "rating_onsen": 5},
 		"specials": [
@@ -212,7 +212,7 @@ const DEFS := {
 		"weights": {"知恵": 0.7, "愛想": 0.3},
 		"per_lv": {"mult": 0.05, "team_xp": 0.03, "cost_discount": 0.005},
 		"specials": [
-			{"name": "経営の才", "desc": "湯船と改装の値段 −8%", "effect": {"cost_discount": 0.08}},
+			{"name": "経営の才", "desc": "湯の質と改装の値段 −8%", "effect": {"cost_discount": 0.08}},
 			{"name": "人事の目", "desc": "ほかの従業員の経験値 +15%", "effect": {"team_xp": 0.15}},
 		],
 	},
@@ -264,7 +264,7 @@ const DEFS := {
 	"湯の神": {
 		"art": "yunokami", "hat": "", "unlock": 1, "rating": "onsen", "advanced": true, "tier": 3,
 		"requires": {"career": {"湯守": 2}, "license": "r_yugami"},
-		"desc": "湯と話せる人。湯船の収入・温泉の評価・採掘がとても上がる",
+		"desc": "湯と話せる人。湯の収入・温泉の評価・採掘がとても上がる",
 		"weights": {"器用": 0.4, "体力": 0.3, "知恵": 0.3},
 		"per_lv": {"bath": 0.30, "rating_onsen": 8, "drill_speed": 0.05},
 		"specials": [
@@ -279,7 +279,7 @@ const DEFS := {
 		"weights": {"知恵": 0.6, "愛想": 0.4},
 		"per_lv": {"mult": 0.09, "cost_discount": 0.01, "team_xp": 0.03},
 		"specials": [
-			{"name": "鶴の一声", "desc": "湯船と改装の値段 −10%", "effect": {"cost_discount": 0.10}},
+			{"name": "鶴の一声", "desc": "湯の質と改装の値段 −10%", "effect": {"cost_discount": 0.10}},
 			{"name": "顔が広い", "desc": "イベントが10%よく起きる", "effect": {"event_gap": 0.10}},
 		],
 	},
@@ -348,12 +348,12 @@ const DEFS := {
 	},
 	"錬金術師": {
 		"art": "alchemist", "hat": "", "unlock": 1, "rating": "onsen", "rare": true,
-		"desc": "温泉の素を作る。湯船の収入が上がり、アイテムが出やすい",
+		"desc": "温泉の素を作る。湯の収入が上がり、アイテムが出やすい",
 		"weights": {"知恵": 0.6, "器用": 0.4},
 		"per_lv": {"bath": 0.12, "item_luck": 0.02},
 		"specials": [
 			{"name": "賢者の湯", "desc": "本人の働き +60%", "effect": {"power": 0.60}},
-			{"name": "黄金錬成", "desc": "湯船と改装の値段 −8%", "effect": {"cost_discount": 0.08}},
+			{"name": "黄金錬成", "desc": "湯の質と改装の値段 −8%", "effect": {"cost_discount": 0.08}},
 		],
 	},
 	"ロボット執事": {

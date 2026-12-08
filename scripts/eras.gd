@@ -63,7 +63,7 @@ const KAKUN := [
 	{"id": "hito_shiro", "name": "人は城", "feat": "hires", "norm": 10.0,
 		"desc": "代の始めから雇用所★+1", "effect": {"start_office": 1}},
 	{"id": "shinise", "name": "老舗の看板", "feat": "baths", "norm": 60.0,
-		"desc": "代の始めから湯船 +10", "effect": {"start_baths": 10}},
+		"desc": "代の始めから湯の質 +10", "effect": {"start_baths": 10}},
 	{"id": "hanjou", "name": "商売繁盛", "feat": "earned", "norm": 1.2,
 		"desc": "収入 +30%", "effect": {"income": 0.30}},
 	{"id": "ryouri", "name": "料理自慢", "feat": "kitchen", "norm": 3.0,

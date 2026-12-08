@@ -20,7 +20,7 @@ const FAMILIES := {
 	"egao": {"name": "笑顔", "stat": "愛想", "price": 1.0, "desc": "客の報酬 +%d%%", "effect": {"guest_reward": 0.04}},
 	"houchou": {"name": "包丁", "stat": "器用", "price": 1.2, "desc": "料理人・板長のとき働き +%d%%", "roles": ["料理人", "板長"], "effect": {"power": 0.08}},
 	"yukagen": {"name": "湯加減", "stat": "器用", "price": 1.2, "desc": "湯番・湯守のとき働き +%d%%", "roles": ["湯番", "湯守"], "effect": {"power": 0.08}},
-	"soroban": {"name": "そろばん", "stat": "知恵", "price": 1.5, "desc": "湯船と改装の値段 −%d%%", "effect": {"cost_discount": 0.01}},
+	"soroban": {"name": "そろばん", "stat": "知恵", "price": 1.5, "desc": "湯の質と改装の値段 −%d%%", "effect": {"cost_discount": 0.01}},
 	"yamaaruki": {"name": "山歩き", "stat": "胆力", "price": 1.3, "desc": "動物のご褒美 +%d%%", "effect": {"chase_reward": 0.08}, "top": {"guard": ["boar"]}, "top_desc": "、イノシシを自動で追い払う"},
 	"funakogi": {"name": "舟こぎ", "stat": "体力", "price": 1.3, "desc": "漁師・マタギのとき働き +%d%%", "roles": ["漁師", "マタギ"], "effect": {"power": 0.10}},
 	"hatake": {"name": "畑仕事", "stat": "知恵", "price": 1.0, "desc": "農家・料理人・板長のとき働き +%d%%", "roles": ["農家", "料理人", "板長"], "effect": {"power": 0.06}},

@@ -88,7 +88,7 @@ const TALENTS := {
 	"doubutsu": {"name": "動物好き", "desc": "餌代 −30%、懐くまでの回数 −1", "effect": {"feed_discount": 0.30, "tame": 1}},
 	"monoshiri": {"name": "物知り", "desc": "珍しい客がよく来る（イベントの間隔 −10%）", "effect": {"event_gap": 0.10}},
 	"sewayaki": {"name": "世話焼き", "desc": "ほかの従業員の経験値 +10%", "effect": {"team_xp": 0.10}},
-	"kenyaku": {"name": "倹約家", "desc": "湯船と改装の値段 −5%", "effect": {"cost_discount": 0.05}},
+	"kenyaku": {"name": "倹約家", "desc": "湯の質と改装の値段 −5%", "effect": {"cost_discount": 0.05}},
 }
 const TWO_TALENTS_CHANCE := 0.3
 
