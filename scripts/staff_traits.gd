@@ -55,12 +55,12 @@ const PERSONALITIES := {
 const GROWTH_BASE := 1
 const GROWTH_EXTRA := 2
 
-## レア度（★1〜★5）。雇うときに決まる。高いほど能力が高く、よく伸びる。雇用所のランクが高いほど、高いレア度が来やすい
-const RARITY_WEIGHTS := [52.0, 30.0, 13.0, 4.0, 1.0]
-const RARITY_STAT := [0, 4, 8, 13, 20]          # 雇うときに全部の能力に足す
-const RARITY_GROWTH := [0, 0, 1, 1, 2]          # レベルが上がったとき、得意な能力にさらに足す
+## レア度（★1〜★6）。雇うときに決まる。高いほど能力が高く、よく伸びる。雇用所のランクが高いほど、高いレア度が来やすい
+const RARITY_WEIGHTS := [52.0, 30.0, 13.0, 4.0, 1.0, 0.25]
+const RARITY_STAT := [0, 4, 8, 13, 20, 28]       # 雇うときに全部の能力に足す
+const RARITY_GROWTH := [0, 0, 1, 1, 2, 3]       # レベルが上がったとき、得意な能力にさらに足す
 const RARITY_LUCK_PER_OFFICE := 0.25            # 雇用所のランク1つごとに、★2以上の来やすさが（1+これ）^(★-1) 倍
-const RARITY_NAMES := ["並", "良", "上", "特上", "伝説"]
+const RARITY_NAMES := ["並", "良", "上", "特上", "伝説", "幻"]
 
 ## 役割の働きの計算に使う能力の重みは roles.gd の weights
 const Roles := preload("res://scripts/roles.gd")
@@ -161,7 +161,7 @@ static func apply_birth(member: Dictionary) -> void:
 ## レア度（★の数）。レア度がない古いセーブの人は、能力の平均から決める
 static func rarity(member: Dictionary) -> int:
 	if member.has("rarity"):
-		return clampi(int(member["rarity"]), 1, 5)
+		return clampi(int(member["rarity"]), 1, RARITY_NAMES.size())
 	var avg := 0.0
 	for s in STATS:
 		avg += stat(member, s)

@@ -1153,7 +1153,7 @@ func _refresh_office() -> void:
 		var n: Dictionary = GameState.OFFICE[lv]
 		hint += "　→ 次：%d人・+%d・%d%%" % [n["slots"], n["stat_bonus"], int(n["two_talents"] * 100)]
 	if GameState.staff.size() >= GameState.max_staff():
-		hint = "満員です（湯船を増やすと雇える）　" + hint
+		hint = ("全員そろいました（同じ人は来ません）　" if GameState.staff_all_here() else "満員です（湯船を増やすと雇える）　") + hint
 	_office_hint.text = hint
 
 	# 候補が変わったときだけカードを作り直す
