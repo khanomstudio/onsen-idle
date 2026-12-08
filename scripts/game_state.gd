@@ -613,6 +613,8 @@ func annex_effect(kind: String) -> float:
 		v += float(eff.get(kind, 0.0))
 		if kind == "pay_bath" and Rhythm.totonoi_left > 0.0:   # 砂むし場など：ととのい中だけ上乗せ
 			v += float(eff.get("totonoi_bath", 0.0))
+		if kind == "visit" and str(weather().get("id", "")) == "hare":   # 東屋・展望台：晴れの日だけ上乗せ
+			v += float(eff.get("hare_visit", 0.0))
 		if kind == "pay_shop" and str(daily().get("name", "")) == "市の日":   # 市の屋台：市の日だけ上乗せ
 			v += float(eff.get("ichi_shop", 0.0))
 	return v
@@ -627,6 +629,8 @@ func annex_lock(id: String) -> String:
 	var d := Annexes.get_def(id)
 	if d.is_empty() or annexes.has(id):
 		return "建てた"
+	if generation - 1 < int(d.get("era", 0)):
+		return "%sの時代から" % Eras.ERAS[int(d["era"])]["name"]
 	if stars() < int(d.get("stars", 0)):
 		return "★%dから" % int(d["stars"])
 	var need := str(d.get("need", ""))
@@ -666,7 +670,7 @@ func ad_level() -> int:
 
 ## 知名度が半分になるまでの秒数（宣伝Lvが高いほど長い）
 func fame_half_life() -> float:
-	return Ads.HALF_LIFE * (1.0 + Ads.LV_HALF * (ad_level() - 1))
+	return Ads.HALF_LIFE * (1.0 + Ads.LV_HALF * (ad_level() - 1) + annex_effect("fame_keep"))
 
 
 # ---------------------------------------------------------------- 宿の図鑑
@@ -1111,7 +1115,7 @@ func season_effect(kind: String) -> float:
 	for pair in season_event().get("effects", []):
 		if pair[0] == kind:
 			v += float(pair[1])
-	return v
+	return v * (1.0 + annex_effect("season_boost"))   # 桜並木・紅葉の小道
 
 
 func _roll_birthday() -> String:
@@ -1501,7 +1505,7 @@ func famous_now() -> Array:
 
 
 func fame_famous() -> float:
-	return (1.0 + Ads.FAMOUS_MAX * fame / Ads.MAX) * (1.0 + pet_effect("famous"))
+	return (1.0 + Ads.FAMOUS_MAX * fame / Ads.MAX) * (1.0 + pet_effect("famous") + annex_effect("famous"))
 
 
 func ad_methods() -> Array:
@@ -1560,7 +1564,7 @@ func _tick_bustle(delta: float) -> void:
 		return
 	if _bustle_wait <= 0.0:
 		_bustle_wait = _rng.randf_range(BUSTLE_GAP[0], BUSTLE_GAP[1])
-	_bustle_wait -= delta
+	_bustle_wait -= delta * (1.0 + annex_effect("bustle"))   # 芝居小屋があると早く来る
 	if _bustle_wait <= 0.0 and opening == "" and not staff.is_empty():
 		start_bustle()
 
@@ -4609,7 +4613,7 @@ func _idle_bonus(raw_away: float) -> void:
 	var d := IdleBonus.pick(raw_away, _rng)
 	if d.is_empty():
 		return
-	var reward := rate() * float(d["sec"])
+	var reward := rate() * float(d["sec"]) * (1.0 + annex_effect("idle_bonus"))
 	earn(reward)
 	fame = minf(Ads.MAX, fame + float(d["fame"]))
 	var item := ""

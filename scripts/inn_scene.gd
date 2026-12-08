@@ -156,7 +156,13 @@ void fragment() {
 	for d in GameState.Annexes.LIST:   # 普請の施設（建てると出る）
 		var asp := Sprite2D.new()
 		asp.centered = false
-		_set_tex(asp, "annex_" + d["id"], 72.0, "annex_" + d["id"])
+		var back := int(d.get("row", 0)) == 1
+		var wc_name: String = "annex_" + str(d["id"]) if not d.has("wc") else str(d["wc"])
+		_set_tex(asp, wc_name, 72.0 * (GameState.Annexes.BACK_SCALE if back else 1.0), "annex_" + d["id"])
+		if back:
+			if not _is_wc(asp):
+				asp.scale *= GameState.Annexes.BACK_SCALE
+			asp.z_index = -1   # 奥の段は手前の施設より後ろに
 		asp.visible = false
 		add_child(asp)
 		_annex_sprites[d["id"]] = asp
@@ -208,7 +214,9 @@ func place(bottom_right: Vector2) -> void:
 	_drill.position = Vector2(_left + WIDTH - _size(_drill).x + 6, _ground - _size(_drill).y - 6)
 	for id in _annex_sprites:
 		var asp: Sprite2D = _annex_sprites[id]
-		asp.position = Vector2(_left + float(GameState.Annexes.get_def(id)["slot"]), _ground - _size(asp).y)
+		var ad: Dictionary = GameState.Annexes.get_def(id)
+		var lift: float = GameState.Annexes.BACK_LIFT if int(ad.get("row", 0)) == 1 else 0.0
+		asp.position = Vector2(_left + float(ad["slot"]), _ground - _size(asp).y - lift)
 	_place_noren()
 	for i in _steams.size():
 		if _is_wc(_pool):

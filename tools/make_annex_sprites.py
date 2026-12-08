@@ -27,6 +27,16 @@ SPECS = {
     "tsuribori": ((70, 60, 52), (74, 156, 196), (244, 239, 230), "pond"),
     "sakagura": ((40, 40, 44), (244, 239, 230), (107, 70, 48), "house"),
     "kaji": ((70, 62, 58), (150, 140, 128), (240, 120, 40), "house"),
+    "kobo": ((140, 90, 60), (216, 185, 138), (200, 70, 60), "house"),
+    "takkyu": ((79, 127, 184), (46, 92, 60), (244, 239, 230), "open"),
+    "shateki": ((200, 70, 60), (244, 239, 230), (232, 195, 90), "open"),
+    "shibai": ((150, 40, 40), (216, 185, 138), (232, 195, 90), "house"),
+    "hanare": ((46, 62, 102), (236, 226, 200), (232, 195, 90), "house"),
+    "jinja": ((200, 70, 60), (244, 239, 230), (200, 70, 60), "torii"),
+    "azumaya": ((107, 70, 48), (216, 185, 138), (91, 138, 74), "open"),
+    "shoro": ((70, 60, 52), (216, 185, 138), (180, 150, 80), "tower"),
+    "namiki": ((232, 154, 160), (107, 70, 48), (220, 110, 60), "trees"),
+    "tenbodai": ((107, 70, 48), (160, 100, 60), (124, 196, 224), "tower"),
 }
 
 
@@ -40,6 +50,19 @@ def building(roof, wall, mark, shape):
         d.rectangle([11, 8, 14, 11], fill=mark)
         return im
     base_top = 10
+    if shape == "torii":   # 鳥居と小さな社
+        d.rectangle([4, 6, 5, 21], fill=roof)
+        d.rectangle([20, 6, 21, 21], fill=roof)
+        d.rectangle([1, 3, 24, 5], fill=roof, outline=INK)
+        d.rectangle([3, 8, 22, 9], fill=roof)
+        d.rectangle([9, 14, 16, 21], fill=wall, outline=INK)
+        d.polygon([(8, 14), (12, 10), (17, 14)], fill=(107, 70, 48), outline=INK)
+        return im
+    if shape == "trees":   # 並んだ木
+        for x, c in ((1, roof), (9, mark), (17, roof)):
+            d.rectangle([x + 3, 13, x + 4, 21], fill=wall)
+            d.ellipse([x, 3, x + 8, 14], fill=c, outline=INK)
+        return im
     if shape == "field":   # 畝の並ぶ畑と、かかし
         for i, y in enumerate(range(13, 22, 3)):
             d.rectangle([1, y, 24, y + 1], fill=wall)
