@@ -18,6 +18,7 @@ signal bout_ended(won: bool, rank_up: bool)       # 湯比べが終わった
 signal shard_found(def: Dictionary)               # 幻の湯のかけらを見つけた
 signal maboroshi_revived                           # 幻の湯がよみがえった（7つそろった）
 signal title_earned(def: Dictionary)                # 宿に称号が付いた
+signal review_posted(review: Dictionary)           # 口コミが1つ流れてきた {text, stars, who}
 signal festival_started(def: Dictionary)          # 湯の勢いが戻って復活祭が始まった
 signal reputation_up(total: int)
 signal item_found(item: Dictionary)
@@ -55,6 +56,7 @@ const Regulars := preload("res://scripts/regulars.gd")
 const GuestTypes := preload("res://scripts/guest_types.gd")
 const IdleBonus := preload("res://scripts/idle_bonus.gd")
 const Titles := preload("res://scripts/titles.gd")
+const Reviews := preload("res://scripts/reviews.gd")
 const Combos := preload("res://scripts/combos.gd")
 
 const SAVE_PATH := "user://save.json"
@@ -131,6 +133,8 @@ var shards: Dictionary = {}         # 幻の湯のかけら（代を越えて残
 var maboroshi: bool = false         # 幻の湯がよみがえったか（代を越えて残る）
 var titles: Dictionary = {}         # 宿の称号（代を越えて残る）：id → 付いた代
 var title_now: String = ""          # 看板に出す称号（いちばん新しく付いたもの）
+var _review_wait := 20.0            # 次の口コミまで（セーブしない）
+var _last_visit: Dictionary = {}    # いちばん新しく来た客 {type, uses}（口コミのもと）
 var banzuke_rank: int = 0           # 湯の番付（Banzuke.RANKS の番号、代を越えて残る）
 var bout_wins: int = 0              # 湯比べに勝った回数（ずっと）
 var bout_left: float = Banzuke.BOUT_SEC   # いまの湯比べの残り（遊んでいる秒）
@@ -232,6 +236,7 @@ func _process(delta: float) -> void:
 	_tick_raid(delta)
 	_tick_fame(delta)
 	_tick_bout(delta)
+	_tick_review(delta)
 	_tick_pets(delta)
 	_tick_book(delta)
 	_tick_requests(delta)
@@ -371,6 +376,7 @@ func _new_visit(spend: float) -> void:
 		_payments.append({"left": float(FACILITIES[f]["at"]), "facility": f, "amount": amount})
 	tally_add("visits")
 	tally_add("gt_" + gtype)
+	_last_visit = {"type": gtype, "uses": uses}
 	var pr: Array = GuestTypes.get_def(gtype)["party"]
 	guest_visit.emit({"uses": uses, "type": gtype, "party": _rng.randi_range(int(pr[0]), int(pr[1]))})
 
@@ -814,6 +820,27 @@ func _tick_titles() -> void:
 			title_now = d["id"]
 			jot("宿に「%s」の称号が付いた" % d["name"], true)
 			title_earned.emit(d)
+
+
+## 口コミ：ときどき、さっき来た客の感想が流れてくる（見るだけ）
+func _tick_review(delta: float) -> void:
+	if opening != "" or _last_visit.is_empty():
+		return
+	_review_wait -= delta
+	if _review_wait > 0.0:
+		return
+	_review_wait = _rng.randf_range(Reviews.GAP[0], Reviews.GAP[1])
+	var names := staff.filter(func(m): return not is_away(m)).map(func(m): return m["name"])
+	var uses: Array = _last_visit["uses"]
+	var r := 0.0
+	for f in uses:
+		r = maxf(r, {"bath": param_onsen(), "food": param_food(), "stay": param_inn(), "shop": param_inn()}.get(f, 0))
+	var ctx := {"type": _last_visit["type"], "uses": uses, "spring": best_spring_name(), "dish": str(Policies.dish_def(dish).get("name", "")),
+		"staff": names[_rng.randi_range(0, names.size() - 1)] if not names.is_empty() else "", "season": Seasons.season_id(int(today()["month"])),
+		"weather": weather()["id"], "event": str(season_event().get("name", "")), "rating": r}
+	var rv := Reviews.make(ctx, _rng)
+	rv["board"] = Reviews.board_name(era()["name"])
+	review_posted.emit(rv)
 
 
 ## 看板に出す称号の名前（なければ空）
