@@ -2513,6 +2513,7 @@ func _update_click_area() -> void:
 		return
 	_scene.scale = Vector2.ONE
 	_scene.position = Vector2.ZERO
+	_scene._deck.visible = false   # 帯の画面には山がないので、見張り台は出さない
 	_big_bg.visible = false
 	_big_ui.visible = false
 	_scene.place(Vector2(_inn.position.x - 16, get_window().size.y - 8))
@@ -3317,11 +3318,13 @@ func _layout_big() -> void:
 	ground.visible = not sky.has_meta("wc")   # 水彩の背景には地面が描いてある
 	sky.clip_contents = true
 	# 景色：帯のときの座標のまま、拡大して真ん中に置く（上は看板のぶん空ける）
-	var s := minf((scene_rect.size.x - 20) / _scene.WIDTH, (scene_rect.size.y - 110) / (175.0 if sky.has_meta("wc") else 130.0))
+	var span: float = _scene.WIDTH
+	var s := minf((scene_rect.size.x - 20) / span, (scene_rect.size.y - 110) / (175.0 if sky.has_meta("wc") else 130.0))
 	_scene.scale = Vector2(s, s)
 	var left: float = _scene._left
+	_scene._deck.visible = sky.has_meta("wc")   # 見張り台は、水彩の背景の山にだけ
 	var ground_y: float = _scene._ground
-	var target := Vector2(scene_rect.position.x + (scene_rect.size.x - _scene.WIDTH * s) / 2.0, scene_rect.end.y - 12)
+	var target := Vector2(scene_rect.position.x + (scene_rect.size.x - span * s) / 2.0, scene_rect.end.y - 12)
 	_scene.position = target - Vector2(left, ground_y) * s
 	var sign: Panel = _big_ui.get_node("Sign")
 	sign.position = scene_rect.position + Vector2(10, 10)
