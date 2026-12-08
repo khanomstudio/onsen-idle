@@ -5,7 +5,7 @@
     python3 tools/prepare_portraits.py 元の絵.png gen bath --top 0.04
 
 - 名前は scripts/game_state.gd の NAME_ART（yuzu, gen, kohaku …）。
-- 服は desk（受付）/ bath（湯番）/ cook（料理人）/ work（作業着）。ほかの役割は近い服を使う（main.gd の OUTFIT）。
+- 服は desk（受付）/ bath（湯番）/ cook（料理人）/ work（作業着）。客の顔は guest01 face のように face。ほかの役割は近い服を使う（main.gd の OUTFIT）。
 - 縦横比が 4:5 でなければ 4:5 に切る（横は真ん中、縦は --top の割合だけ上をあけて上から）。
 - 480x600 に縮めて PNG で保存し、縮小がきれいになるよう Godot の読み込み設定（ミップマップ）も書く。
 - 元の大きな絵（960x1200 など）はリポジトリに入れず、手元に保管しておく。
@@ -17,7 +17,7 @@ from PIL import Image
 
 OUT = Path(__file__).resolve().parent.parent / "art" / "portraits_wc"
 SIZE = (480, 600)
-OUTFITS = ("desk", "bath", "cook", "work")
+OUTFITS = ("desk", "bath", "cook", "work", "face")   # face … 客の顔（肩から上）
 IMPORT = """[remap]
 
 importer="texture"
