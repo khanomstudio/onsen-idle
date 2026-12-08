@@ -32,7 +32,32 @@ const LIST := [
 		"desc": "地酒を仕込む。料理の評価 +10・お食事 +5%", "effect": {"rating_food": 10.0, "pay_food": 0.05}},
 	{"id": "kaji", "group": "食と商い", "name": "鍛冶屋", "cost": 30000, "stars": 3, "need": "", "slot": -466.0,
 		"desc": "道具を打ち直す。装備の強化が25%安く、遠征の採掘・討伐 +5%", "effect": {"enhance_discount": 0.25, "quest_power": 0.05}},
+	# もてなしと遊び（奥の段・右）
+	{"id": "kobo", "group": "もてなしと遊び", "name": "土産物の工房", "cost": 15000, "stars": 3, "need": "shop", "slot": 620.0, "row": 1,
+		"desc": "こけしや焼き物を作る。お土産 +10%", "effect": {"pay_shop": 0.10}},
+	{"id": "takkyu", "group": "もてなしと遊び", "name": "卓球台", "cost": 9000, "stars": 2, "need": "", "era": 3, "slot": 700.0, "row": 1,
+		"desc": "湯上がりのひと勝負。従業員の経験 +8%", "effect": {"xp": 0.08}},
+	{"id": "shateki", "group": "もてなしと遊び", "name": "射的・遊技場", "cost": 14000, "stars": 3, "need": "", "era": 2, "slot": 780.0, "row": 1,
+		"desc": "家族連れのにぎわい。客 +4%", "effect": {"visit": 0.04}},
+	{"id": "shibai", "group": "もてなしと遊び", "name": "舞台・芝居小屋", "cost": 40000, "stars": 4, "need": "", "slot": 860.0, "row": 1,
+		"desc": "旅芸人の一座がかかる。大繁盛が起きやすい（間隔 −20%）", "effect": {"bustle": 0.25}},
+	{"id": "hanare", "group": "もてなしと遊び", "name": "離れ（特別室）", "cost": 50000, "stars": 4, "need": "", "slot": 940.0, "row": 1,
+		"desc": "庭の奥の一軒。宿泊 +12%・名物客が来やすい（+15%）", "effect": {"pay_stay": 0.12, "famous": 0.15}},
+	# 景色と縁起（奥の段・左）
+	{"id": "jinja", "group": "景色と縁起", "name": "神社・お稲荷さん", "cost": 7000, "stars": 2, "need": "", "slot": -90.0, "row": 1,
+		"desc": "白い狐が祀られる。留守中の客のお礼 +25%・名物客 +5%", "effect": {"idle_bonus": 0.25, "famous": 0.05}},
+	{"id": "azumaya", "group": "景色と縁起", "name": "東屋", "cost": 6000, "stars": 2, "need": "", "slot": -170.0, "row": 1,
+		"desc": "景色を眺めてひと休み。客 +3%（晴れの日は +6%）", "effect": {"visit": 0.03, "hare_visit": 0.03}},
+	{"id": "shoro", "group": "景色と縁起", "name": "鐘楼・時の鐘", "cost": 16000, "stars": 3, "need": "", "slot": -250.0, "row": 1,
+		"desc": "鐘の音が遠くまで届く。知名度が下がりにくい（+20%）・経験 +4%", "effect": {"fame_keep": 0.2, "xp": 0.04}},
+	{"id": "namiki", "group": "景色と縁起", "name": "桜並木・紅葉の小道", "cost": 20000, "stars": 3, "need": "", "slot": -330.0, "row": 1,
+		"desc": "季節が濃くなる。季節・天気・年中行事の効き目 ×1.5", "effect": {"season_boost": 0.5}},
+	{"id": "tenbodai", "group": "景色と縁起", "name": "展望台", "cost": 25000, "stars": 3, "need": "", "slot": -410.0, "row": 1, "wc": "deck",
+		"desc": "山と湯けむりを見渡す。客 +3%（晴れの日は +6%）", "effect": {"visit": 0.03, "hare_visit": 0.03}},
 ]
+
+const BACK_SCALE := 0.72   # 奥の段は小さく、少し上に（景色の奥行き）
+const BACK_LIFT := 28.0
 
 # 畑・釣り堀：食材が毎秒これだけとれる（その役割の人がいると ×(1 + grow_*)）
 const GROW_PER_SEC := 0.02
