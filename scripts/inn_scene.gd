@@ -360,7 +360,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			g.set_meta("greeted", true)
 			var amount := GameState.greet()
 			_say(g, GREET_LINES[_rng.randi_range(0, GREET_LINES.size() - 1)])
-			_float_text("+%s円" % _short(amount), g.position + Vector2(0, -40), Color(1.0, 0.8, 0.25), 14)
+			if amount >= 1.0:   # 1円に満たないときは出さない（小数点は出さない）
+				_float_text("+%s円" % _short(amount), g.position + Vector2(0, -40), Color(1.0, 0.8, 0.25), 14)
 			get_viewport().set_input_as_handled()
 			return
 	# ペットをなでる（なでられないときは名前を呼ぶだけ）
@@ -774,12 +775,12 @@ func _tag_guest(gtype: String) -> void:
 ## 客が施設を使って払った：その建物の上に「+○円 入浴料」
 func _on_facility_paid(facility: String, amount: float) -> void:
 	_paid_sum[facility] = float(_paid_sum.get(facility, 0.0)) + amount
-	if float(_paid_wait.get(facility, 0.0)) > 0.0:
-		return
+	if float(_paid_wait.get(facility, 0.0)) > 0.0 or float(_paid_sum[facility]) < 1.0:
+		return   # 1円にならないうちは出さずにためておく（小数点は出さない）
 	_paid_wait[facility] = PAID_EVERY * (0.4 if GameState.bustle_left > 0.0 else 1.0)
 	Sfx.play("coin", -4.0 if GameState.bustle_left > 0.0 else -8.0)
-	var total: float = _paid_sum[facility]
-	_paid_sum[facility] = 0.0
+	var total: float = floorf(_paid_sum[facility])
+	_paid_sum[facility] = float(_paid_sum[facility]) - total   # 端数は次にまわす
 	var at := _inn.position + Vector2(_rng.randf_range(20, 110), -16)
 	match facility:
 		"bath":
@@ -1065,6 +1066,8 @@ func _pop_in(sp: Node2D) -> void:
 
 
 func _on_rewarded(amount: float) -> void:
+	if amount < 1.0:
+		return
 	_float_text("+%s円" % _short(amount), Vector2(_area_x(0.45), _ground - 80), Color(1.0, 0.8, 0.25), 20)
 
 
@@ -1082,14 +1085,16 @@ func _on_staff_leveled(member: Dictionary) -> void:
 
 
 ## 大きな数を短く（12,345 → 1.2万）
+## 浮かぶお金の表示：小数点は出さない（1億からは「○億」、それより下は 12,345 のように）
 func _short(v: float) -> String:
 	if v >= 100000000.0:
-		return "%.1f億" % (v / 100000000.0)
-	if v >= 10000.0:
-		return "%.1f万" % (v / 10000.0)
-	if v >= 10.0:
-		return str(int(v))
-	return "%.1f" % v
+		return "%d億" % int(v / 100000000.0)
+	var s := str(int(v))
+	var out := ""
+	while s.length() > 3:
+		out = "," + s.substr(s.length() - 3) + out
+		s = s.substr(0, s.length() - 3)
+	return s + out
 
 
 # ---------------------------------------------------------------- 道具
