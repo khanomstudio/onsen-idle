@@ -21,7 +21,7 @@ const FROM := {
 const LIST := [
 	{"id": "visits", "from": "okami", "key": "visits", "need": [15, 40], "reward": 90.0,
 		"text": "お客さんを%d組お迎えして", "line": "今日はたくさんお迎えしたいね"},
-	{"id": "shop", "from": "mura", "key": "shop_yen", "need": [60, 150], "scale": "rate", "reward": 80.0,
+	{"id": "shop", "from": "mura", "key": "shop_yen", "need": [60, 150], "scale": "rate", "reward": 80.0, "needs": "shop",
 		"text": "お土産屋で%s円売って", "line": "村の品をもっと売ってほしい"},
 	{"id": "greet", "from": "joren", "key": "greet", "need": [3, 8], "reward": 60.0, "fame": 3.0,
 		"text": "景色のお客さんに%d回あいさつして", "line": "声をかけてもらうとうれしいもんだ"},
@@ -29,7 +29,7 @@ const LIST := [
 		"text": "畑を荒らす動物を%d回追い払って", "line": "また畑がやられたんだ"},
 	{"id": "levels", "from": "okami", "key": "levels", "need": [3, 8], "reward": 120.0,
 		"text": "従業員のレベルを合わせて%d上げて", "line": "みんなの成長が楽しみだよ"},
-	{"id": "bath", "from": "tabi", "key": "baths", "need": [1, 3], "reward": 90.0,
+	{"id": "bath", "from": "tabi", "key": "baths", "need": [1, 3], "reward": 90.0, "needs": "pool",
 		"text": "湯船を%d個増やして", "line": "混んでいて入れなかったんだ"},
 	{"id": "ads", "from": "okami", "key": "ads", "need": [1, 2], "reward": 70.0, "fame": 5.0, "needs": "ads",
 		"text": "宿を%d回宣伝して", "line": "もっと宿の名前を広めたいね"},

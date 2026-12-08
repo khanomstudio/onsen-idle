@@ -123,6 +123,16 @@ var skills: Array = []              # 覚えたスキルの id
 var total_earned: float = 0.0       # これまでに稼いだ合計（評判ポイントのもと）
 var items: Dictionary = {}          # 持っているアイテム（装備していないもの）: キー（"id|ランク|強化"）→ 個数
 var inn_level: int = 0              # 宿の改装の段階
+## 建てた施設。新しく始めると宿場だけで、温泉（露天風呂）・雇用所・お土産屋はお金をためて建てる。
+## 古いセーブ（この項目がない）は全部建っていることにする。代を譲っても建物は残る
+var built: Array = ["inn", "pool", "office", "shop"]
+const BUILDINGS := {
+	"pool": {"name": "温泉（露天風呂）", "cost": 100, "desc": "湯船ができて、客が入浴料を払うようになります。最初の源泉も湧きます"},
+	"office": {"name": "雇用所", "cost": 300, "desc": "人を雇えるようになります"},
+	"shop": {"name": "お土産屋", "cost": 1500, "desc": "客がお土産を買い、装備を仕入れられるようになります"},
+}
+const BUILD_ORDER := ["pool", "office", "shop"]
+const PRE_POOL_MULT := 0.6   # 温泉ができる前（宿場の宿泊だけ）の稼ぎの割合
 var kitchen_level: int = 0          # 台所の拡張の段階
 var ingredients: Dictionary = {}    # 食材の id → 倉庫にある量
 var _last_rep := 0
@@ -245,6 +255,7 @@ func _ready() -> void:
 	load_game()
 	if not has_save():
 		opening = "name"   # はじめて遊ぶときは開業から
+		built = ["inn"]    # 宿場だけから
 
 
 func _process(delta: float) -> void:
@@ -301,6 +312,8 @@ func rate() -> float:
 	for member in staff:
 		item_income += Items.effect(member.get("item", ""), "income")
 	var base := (baths * 1.0 * (1.0 + role_sum("bath")) + role_sum("flat")) * (1.0 + role_sum("mult"))
+	if not built.has("pool"):
+		base *= PRE_POOL_MULT
 	return base * (1.0 + skill_sum("income") + item_income + kakun_sum("income")) * onsen_multiplier() * star_multiplier() * spring_multiplier() * Events.income_multiplier() * totonoi_multiplier() * (1.0 + blend_effect("income")) * festival_multiplier("matsuri", 1.5) * book_multiplier() * combo_multiplier() * maboroshi_multiplier()
 
 
@@ -344,12 +357,15 @@ func visit_gap() -> float:
 
 ## いま客が使える施設（湯といつでもあるお土産屋のほか、台所や改装があれば食事・宿泊）
 func open_facilities() -> Array:
-	var out := ["bath"]
+	var out := []
+	if built.has("pool"):
+		out.append("bath")
 	if kitchen_level > 0 or role_sum("cook") > 0.0:
 		out.append("food")
-	if inn_level > 0:
+	if inn_level > 0 or not built.has("pool"):   # 温泉ができるまでは、宿場の宿泊だけ
 		out.append("stay")
-	out.append("shop")
+	if built.has("shop"):
+		out.append("shop")
 	return out
 
 
@@ -1119,6 +1135,8 @@ func tally_add(key: String, n: float = 1.0) -> void:
 ## その頼みを、いま出してよいか（まだできないことは頼まれない）
 func request_allowed(def: Dictionary) -> bool:
 	match str(def.get("needs", "")):
+		"shop", "pool":
+			return built.has(str(def["needs"]))   # まだ建てていない施設の頼みは来ない
 		"ads":
 			return staff.size() >= 3
 		"pets":
@@ -1496,7 +1514,7 @@ func bath_cost() -> int:
 
 func buy_bath() -> bool:
 	var cost := bath_cost()
-	if coins < cost:
+	if coins < cost or not built.has("pool"):
 		return false
 	coins -= cost
 	baths += 1
@@ -1523,7 +1541,7 @@ func hire_cost() -> int:
 
 
 func can_hire(index: int = 0) -> bool:
-	return staff.size() < max_staff() and coins >= hire_cost() and index >= 0 and index < candidates.size()
+	return built.has("office") and staff.size() < max_staff() and coins >= hire_cost() and index >= 0 and index < candidates.size()
 
 
 ## 雇用所の候補から1人雇う
@@ -1911,7 +1929,7 @@ func drill_upgrade_cost() -> int:
 
 
 func can_upgrade_drill() -> bool:
-	return drill_level < DRILL_LV.size() and coins >= drill_upgrade_cost()
+	return built.has("pool") and drill_level < DRILL_LV.size() and coins >= drill_upgrade_cost()
 
 
 func upgrade_drill() -> bool:
@@ -1942,7 +1960,7 @@ func spring_cost(sp: Dictionary) -> int:
 
 func can_start_drill() -> bool:
 	var target := next_spring()
-	return not drilling and not target.is_empty() and coins >= spring_cost(target)
+	return built.has("pool") and not drilling and not target.is_empty() and coins >= spring_cost(target)
 
 
 func start_drill() -> bool:
@@ -2278,7 +2296,7 @@ func shop_restock_price() -> int:
 ## 待たずに仕入れ直す（お金がかかる）
 func restock_shop_now() -> bool:
 	var cost := shop_restock_price()
-	if coins < cost:
+	if coins < cost or not built.has("shop"):
 		return false
 	coins -= cost
 	_restock_shop()
@@ -2292,7 +2310,7 @@ func buy_shop(i: int) -> bool:
 	if i < 0 or i >= shop_stock.size():
 		return false
 	var s: Dictionary = shop_stock[i]
-	if s["sold"] or coins < int(s["price"]):
+	if s["sold"] or coins < int(s["price"]) or not built.has("shop"):
 		return false
 	coins -= int(s["price"])
 	s["sold"] = true
@@ -3380,13 +3398,34 @@ func opening_set_name(name_: String, noren: String) -> void:
 	inn_name = n if n != "" else random_inn_name()
 	if Skins.has_skin("noren", noren):
 		skins["noren"] = noren
-	opening = "spring"
+	if built.has("pool"):
+		opening = "spring"
+	elif generation == 1 and legends.is_empty():
+		_hire_first_staff()   # 宿場だけで開業：温泉は100円たまってから作る
+	else:
+		opening = "staff"
+		_make_opening_choices()
 	save_game()
 	changed.emit()
 
 
 ## 開業2：最初の泉を掘る。見つけた源泉を返す
 func opening_dig() -> Dictionary:
+	var sp := _first_spring()
+	if not built.has("pool"):
+		built.append("pool")
+	if generation == 1 and legends.is_empty():
+		_hire_first_staff()   # 初代のはじめは、決まった★1の1人が来る（選ばない）
+	else:
+		opening = "staff"
+		_make_opening_choices()
+	save_game()
+	changed.emit()
+	return sp
+
+
+## 最初の源泉（開業か、温泉を作ったとき）：FIRST_SPRING の割合で1つ湧く
+func _first_spring() -> Dictionary:
 	var r := _rng.randf()
 	var id := "simple"
 	for pair in FIRST_SPRING:
@@ -3402,14 +3441,49 @@ func opening_dig() -> Dictionary:
 		springs.append(id)
 	spring_book[id] = int(spring_book.get(id, 0)) + 1
 	spring_found.emit(sp)
-	if generation == 1 and legends.is_empty():
-		_hire_first_staff()   # 初代のはじめは、決まった★1の1人が来る（選ばない）
-	else:
-		opening = "staff"
-		_make_opening_choices()
+	return sp
+
+
+# ---------------------------------------------------------------- 施設を建てる
+
+func has_built(id: String) -> bool:
+	return built.has(id)
+
+
+func build_cost(id: String) -> int:
+	return int(float(BUILDINGS[id]["cost"]) * (1.0 - bonus("cost_discount")))
+
+
+## 建てられるか：まだ建っていなくて、お金が足りて、温泉の次から（雇用所・お土産屋は温泉のあと）
+func can_build(id: String) -> bool:
+	if built.has(id) or not BUILDINGS.has(id):
+		return false
+	if id != "pool" and not built.has("pool"):
+		return false
+	return coins >= build_cost(id)
+
+
+## 次に建てる施設（なければ ""）
+func next_building() -> String:
+	for id in BUILD_ORDER:
+		if not built.has(id):
+			return id
+	return ""
+
+
+func build(id: String) -> bool:
+	if not can_build(id):
+		return false
+	coins -= build_cost(id)
+	built.append(id)
+	if id == "pool" and springs.is_empty():
+		_first_spring()   # 温泉を作ると、最初の源泉が湧く
+	if id == "shop":
+		_restock_shop()
+	jot("%sを建てた" % BUILDINGS[id]["name"])
 	save_game()
 	changed.emit()
-	return sp
+	return true
 
 
 ## 初代の最初の従業員：いつも同じ人、★1（FIRST_STAFF）
@@ -3532,6 +3606,14 @@ func next_step() -> Dictionary:
 		return {"text": "%sが来ます！" % raid["enemy"]["name"], "sub": "防衛に人を回しましょう（相手の強さ %d・こちら %d）" % [int(raid_strength(0)), int(defense_power())], "action": "posts", "button": "配置へ"}
 	if era_goal_met():
 		return {"text": "この代の目標を達成しました", "sub": "代を譲って、次の時代へ進めます", "action": "era", "button": "代々を見る"}
+	# 施設を建てる：温泉はまっ先に。雇用所・お土産屋は、お金がたまったら勧める
+	if not built.has("pool"):
+		return {"text": "温泉を作りましょう", "sub": "いまは宿場だけ。%d円たまったら露天風呂を作れて、入浴料が入るようになります" % build_cost("pool"),
+			"action": "build_pool", "button": "作る %d円" % build_cost("pool")}
+	for id in ["office", "shop"]:
+		if not built.has(id) and coins >= build_cost(id) and (id == "office" or built.has("office")):
+			return {"text": "%sを建てましょう" % BUILDINGS[id]["name"], "sub": BUILDINGS[id]["desc"],
+				"action": "build_" + id, "button": "建てる %d円" % build_cost(id)}
 	var target := next_spring()
 	if springs.is_empty() and not drilling and not target.is_empty():
 		return {"text": "温泉を掘ってみましょう", "sub": "%sまで%dm・収入×%.2f" % [target["name"], int(target["depth"]), target["mult"]],
@@ -3540,7 +3622,10 @@ func next_step() -> Dictionary:
 	if target.is_empty() and not drilling and not deeper.is_empty() and float(deeper["depth"]) <= era_depth() and can_upgrade_drill():
 		return {"text": "採掘機を強化しましょう", "sub": "いまは%dmまで。Lv%dにすると%dmまで掘れて、%sに届きます" % [int(depth_cap()), drill_level + 1, int(DRILL_LV[drill_level]["depth"]), deeper["name"]],
 			"action": "drill_up", "button": "強化 %d円" % drill_upgrade_cost()}
-	if staff.is_empty() or (staff.size() < max_staff() and coins >= hire_cost() and not candidates.is_empty()):
+	if not built.has("office"):
+		if staff.size() < max_staff() and coins >= hire_cost():
+			return {"text": "雇用所を建てると人を雇えます", "sub": "%d円たまったら建てられます（いま%d円）" % [build_cost("office"), int(coins)], "action": "", "button": ""}
+	elif staff.is_empty() or (staff.size() < max_staff() and coins >= hire_cost() and not candidates.is_empty()):
 		return {"text": "雇用所に人が来ています", "sub": "雇うと宿の仕事を手伝ってくれます", "action": "office", "button": "雇用所へ"}
 	if not resting and vigor < 0.8:
 		return {"text": "湯の勢いが落ちてきました", "sub": "入浴料 ×%.2f。休ませて全快すると、復活祭が起きます" % vigor, "action": "rest", "button": "湯を休ませる"}
@@ -3551,7 +3636,7 @@ func next_step() -> Dictionary:
 		var more := 3 - baths % 3
 		var why := "全員そろいました。湯船を増やすと客が増えます" if staff_all_here() else "あと%dつで、雇える人が1人増えます" % more
 		return {"text": "湯船を増やしましょう", "sub": why, "action": "bath", "button": "増やす %d円" % bath_cost()}
-	if staff.size() < max_staff() and candidates.is_empty():
+	if built.has("office") and staff.size() < max_staff() and candidates.is_empty():
 		return {"text": "雇える枠が空いています（%d/%d）" % [staff.size(), max_staff()], "sub": "雇用所に次の人が来るまで あと%d分" % maxi(1, int(ceil(office_refresh_left / 60.0))),
 			"action": "office", "button": "雇用所へ"}
 	if not drilling and not target.is_empty() and coins >= spring_cost(target):
@@ -3837,6 +3922,7 @@ func _on_event_ended(def: Dictionary, result: String) -> void:
 
 const AUTO_KINDS := {
 	"events": {"name": "客のおもてなし・動物の追い払い", "desc": "報酬は9割", "default": true},
+	"build": {"name": "施設を建てる", "desc": "温泉・雇用所・お土産屋を、お金がたまったら", "default": true},
 	"bath": {"name": "湯船を増やす", "desc": "", "default": true},
 	"hire": {"name": "雇用所で雇う", "desc": "空きがあれば一番向いている人", "default": true},
 	"drill": {"name": "温泉を掘る", "desc": "", "default": true},
@@ -3867,6 +3953,8 @@ func set_auto(kind: String, on: bool) -> void:
 func _run_auto() -> void:
 	if not auto_mode:
 		return
+	if auto_on("build") and next_building() != "" and can_build(next_building()):
+		build(next_building())
 	if auto_on("hire") and staff.size() < max_staff() and not candidates.is_empty() and coins >= hire_cost():
 		var best := 0
 		var best_v := -1.0
@@ -4146,6 +4234,7 @@ func save_game() -> void:
 		"skills": skills,
 		"items": items,
 		"inn_level": inn_level,
+		"built": built,
 		"kitchen_level": kitchen_level,
 		"ingredients": ingredients,
 		"total_earned": total_earned,
@@ -4252,6 +4341,7 @@ func new_game() -> void:
 	inn_name = ""
 	opening = "name"
 	opening_choices = []
+	built = ["inn"]   # はじめは宿場だけ
 	spring_book = {}
 	blend_book = {}
 	journal = []
@@ -4345,6 +4435,10 @@ func load_game() -> void:
 			skills.append(str(id))
 	total_earned = float(data.get("total_earned", coins))
 	inn_level = int(data.get("inn_level", 0))
+	built = ["inn"]
+	for b in data.get("built", ["pool", "office", "shop"]):
+		if BUILDINGS.has(str(b)) and not built.has(str(b)):
+			built.append(str(b))
 	kitchen_level = int(data.get("kitchen_level", 0))
 	ingredients = {}
 	var ing = data.get("ingredients", {})

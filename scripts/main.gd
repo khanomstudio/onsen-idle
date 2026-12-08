@@ -6,24 +6,24 @@ const Settings := preload("res://scripts/settings.gd")
 const MENU_FONT := preload("res://fonts/YujiSyuku-Regular.ttf")   # 筆文字ふうの文字。ボタン・看板・画面の文字すべて（OFL、fonts/YujiSyuku-OFL.txt）
 const BAR_HEIGHT := 310      # 画面下の帯の高さ（px）
 const INN_SIZE := Vector2(740, 196)
-const UI_Z := 50   # 画面・帳場・お知らせの z_index。景色の中の物（最大でも 20）より必ず手前
+const UI_Z := 50   # 画面・宿場・お知らせの z_index。景色の中の物（最大でも 20）より必ず手前
 const INN_MARGIN := 24       # 画面右端からの余白
 const LEFT_WIDTH := 300      # 宿パネル左側（お金・湯船）の幅
 const EVENT_HEIGHT := 64     # 宿の上に出るイベント帯の高さ（左にイベントの絵）
 const EVENT_GAP := 8
 const BAR_SIZE := Vector2(660, 76)
-const BIG_SIZE := Vector2i(1200, 720)   # のれんを押したときの大きな画面（帳場）
+const BIG_SIZE := Vector2i(1200, 720)   # のれんを押したときの大きな画面（宿場）
 const MENU_H := 92                      # 大きな画面のいちばん下の、大きなボタンの段の高さ
 const TABS := [
-	{"id": "inn", "icon": "⌂", "name": "宿", "seal": Color(0.22, 0.3, 0.5), "desc": "帳場：お金・湯船・方針・宣伝・頼みごと・図鑑・日記など"},
+	{"id": "inn", "icon": "⌂", "name": "宿", "seal": Color(0.22, 0.3, 0.5), "desc": "宿場：お金・湯船・方針・宣伝・頼みごと・図鑑・日記など"},
 	{"id": "onsen", "icon": "♨", "name": "温泉", "seal": Color(0.72, 0.24, 0.16), "desc": "湯の帳面：源泉を掘る・湯を混ぜる"},
 	{"id": "staff", "icon": "☺", "name": "従業員", "seal": Color(0.25, 0.45, 0.3), "desc": "従業員の顔ぶれ・雇用所・配置・遠征"},
 	{"id": "shop", "icon": "✿", "name": "お店", "seal": Color(0.6, 0.25, 0.45), "desc": "お土産屋：装備の仕入れと、客のお土産"},
 	{"id": "settings", "icon": "⚙", "name": "設定", "seal": Color(0.4, 0.37, 0.33), "desc": "セーブ・設定・TOPへ"},
 ]
-const STEP_HEIGHT := 44                 # 大きな画面の下の「次にやること」の行   # 景色のときの小さな帳場（お金と、女将の「次にやること」）
+const STEP_HEIGHT := 44                 # 大きな画面の下の「次にやること」の行   # 景色のときの小さな宿場（お金と、女将の「次にやること」）
 
-var _inn: Panel                     # 帳場（宿パネル）。景色のときはしまって、小さな帳場 _bar を出す
+var _inn: Panel                     # 宿場（宿パネル）。景色のときはしまって、小さな宿場 _bar を出す
 var _bar: Panel
 var _bar_coins: Label
 var _bar_info: Label
@@ -31,7 +31,7 @@ var _bar_step: Label
 var _bar_sub: Label
 var _bar_action: Button
 var _bar_step_action := ""
-var _desk_open := false              # 帳場（大きな画面）を開いているか。閉じていると画面下の帯
+var _desk_open := false              # 宿場（大きな画面）を開いているか。閉じていると画面下の帯
 var _big_bg: Control                 # 大きな画面の背景（空・山・地面）
 var _big_ui: Control                 # 大きな画面の見出し・従業員カード・次にやること
 var _big_title: Label
@@ -45,7 +45,7 @@ var _review_tween: Tween
 var _garden_label: Label
 var _staff_hub   # 従業員名簿（Panel、scripts/staff_roster.gd）
 var _big_step: Label
-var _big_step_button: Button              # 帳場を開いているか（閉じていると景色が主役）
+var _big_step_button: Button              # 宿場を開いているか（閉じていると景色が主役）
 var _open_panel: Panel              # 開業（宿の名前とのれん → 最初の泉 → 最初の従業員）
 var _open_box: VBoxContainer
 var _open_shown := ""
@@ -58,6 +58,8 @@ var _shop_sales: Label
 var _shop_genre_buttons: Dictionary = {}
 var _shop_rows: Array = []
 var _shop_restock: Button
+var _shop_build: Button           # お土産屋がまだないとき：建てるボタン（棚の代わりに出す）
+var _shop_body: Array = []        # 棚・仕入れ・下の行（お土産屋がまだないときは隠す）
 var _skin_buttons: Dictionary = {}   # "slot|id" → Button
 var _policy_panel: Panel            # 宿の方針と名物料理
 var _policy_note: Label
@@ -222,6 +224,8 @@ var _title_main: VBoxContainer       # TOP画面のボタン（設定を開く�
 var _title_settings: PanelContainer
 var _title_save_label: Label         # 「はじめる」の下：いまのデータ（何代目・時代・★）
 var _title_fresh: Button
+var _title_book: PanelContainer      # TOP画面のお客帳
+var _title_book_list: VBoxContainer
 var _continue_button: Button
 var _setting_checks: Array = []      # 設定のチェック（TOP画面とシステム画面の両方）
 var _journal_text: RichTextLabel
@@ -398,14 +402,14 @@ func _build_ui() -> void:
 	left.add_child(_baths_row)
 
 	_upgrade_button = Button.new()
-	_upgrade_button.pressed.connect(func(): GameState.buy_bath())
+	_upgrade_button.pressed.connect(func(): GameState.buy_bath() if GameState.has_built("pool") else GameState.build("pool"))
 	left.add_child(_upgrade_button)
 
 	var hire_row := HBoxContainer.new()
 	left.add_child(hire_row)
 	_hire_button = Button.new()
 	_hire_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_hire_button.pressed.connect(func(): _open_overlay(_office_panel, true))
+	_hire_button.pressed.connect(func(): _open_overlay(_office_panel, true) if GameState.has_built("office") else GameState.build("office"))
 	hire_row.add_child(_hire_button)
 	_quest_button = Button.new()
 	_quest_button.custom_minimum_size = Vector2(80, 0)
@@ -476,7 +480,7 @@ func _build_ui() -> void:
 
 	var close_button := Button.new()
 	close_button.text = "▼"
-	close_button.tooltip_text = "帳場を閉じて、景色だけにする"
+	close_button.tooltip_text = "宿場を閉じて、景色だけにする"
 	close_button.pressed.connect(_set_desk.bind(false))
 	header.add_child(close_button)
 
@@ -1157,7 +1161,9 @@ func _refresh_office() -> void:
 	if lv < GameState.OFFICE_MAX:
 		var n: Dictionary = GameState.OFFICE[lv]
 		hint += "　→ 次：%d人・+%d・%d%%" % [n["slots"], n["stat_bonus"], int(n["two_talents"] * 100)]
-	if GameState.staff.size() >= GameState.max_staff():
+	if not GameState.has_built("office"):
+		hint = "雇用所はまだ建っていません（%s円で建てられます）　" % _format(GameState.build_cost("office")) + hint
+	elif GameState.staff.size() >= GameState.max_staff():
 		hint = ("全員そろいました（同じ人は来ません）　" if GameState.staff_all_here() else "満員です（湯船を増やすと雇える）　") + hint
 	_office_hint.text = hint
 
@@ -1546,14 +1552,14 @@ func _open_overlay(panel: Panel, open: bool) -> void:
 		elif hub != null:   # 従業員・お店などから開いた画面を閉じたら、その画面へ戻る
 			_open_overlay(hub, true)
 			return
-	# 画面を閉じたら、大きな画面なら「宿」を選んでいるときだけ帳場のパネルを、景色だったなら小さな帳場を出す
+	# 画面を閉じたら、大きな画面なら「宿」を選んでいるときだけ宿場のパネルを、景色だったなら小さな宿場を出す
 	_inn.visible = not open and _desk_open and _tab == "inn"
 	_bar.visible = not open and not _desk_open
 	_update_click_area()
 	_refresh()
 
 
-## 帳場を開く／閉じる（閉じると景色が主役で、下に小さな帳場だけ）
+## 宿場を開く／閉じる（閉じると景色が主役で、下に小さな宿場だけ）
 func _set_desk(open: bool) -> void:
 	_tab = ""
 	if _desk_open != open:
@@ -2548,7 +2554,7 @@ func _update_click_area() -> void:
 
 func _refresh() -> void:
 	_coin_label.text = "%s 円" % _format(GameState.coins)
-	_rate_label.text = "1分で約 %s 円　・　湯船 %d" % [_format(GameState.rate() * 60.0), GameState.baths]
+	_rate_label.text = "1分で約 %s 円　・　%s" % [_format(GameState.rate() * 60.0), "湯船 %d" % GameState.baths if GameState.has_built("pool") else "宿場だけ（温泉はまだ）"]
 	var best := GameState.best_spring_name()
 	if best != "":
 		_rate_label.text += "　・　%s" % best
@@ -2557,8 +2563,14 @@ func _refresh() -> void:
 	var cost := GameState.bath_cost()
 	_upgrade_button.text = "湯船を増やす（%s 円）" % _format(cost)
 	_upgrade_button.disabled = GameState.coins < cost
+	if not GameState.has_built("pool"):   # はじめは宿場だけ：まず温泉を作る
+		_upgrade_button.text = "温泉を作る（%s 円）" % _format(GameState.build_cost("pool"))
+		_upgrade_button.disabled = not GameState.can_build("pool")
 
-	if GameState.staff.size() >= GameState.max_staff():
+	if not GameState.has_built("office"):
+		_hire_button.text = "雇用所を建てる（%s 円）" % _format(GameState.build_cost("office"))
+		_hire_button.disabled = not GameState.can_build("office")
+	elif GameState.staff.size() >= GameState.max_staff():
 		_hire_button.text = "雇用所（満員）"
 		_hire_button.disabled = false
 	else:
@@ -2596,6 +2608,10 @@ func _refresh() -> void:
 
 func _refresh_drill() -> void:
 	var target := GameState.next_spring()
+	if not GameState.has_built("pool"):
+		_drill_button.visible = false
+		_drill_label.text = "採掘：温泉を作ると掘れるようになります"
+		return
 	if target.is_empty():
 		var deeper := GameState.next_spring_any()
 		_drill_button.visible = false
@@ -2804,7 +2820,7 @@ func _on_quit_pressed() -> void:
 	get_tree().quit()
 
 
-# ---------------------------------------------------------------- 景色と小さな帳場
+# ---------------------------------------------------------------- 景色と小さな宿場
 
 func _build_bar() -> void:
 	_bar = Panel.new()
@@ -2866,8 +2882,8 @@ func _build_bar() -> void:
 	_bar_action.pressed.connect(func(): _do_step(_bar_step_action))
 	row.add_child(_bar_action)
 	var desk := Button.new()
-	desk.text = "帳場 ▲"
-	desk.tooltip_text = "帳場を開く（宿の建物をクリックしても開きます）"
+	desk.text = "宿場 ▲"
+	desk.tooltip_text = "宿場を開く（宿の建物をクリックしても開きます）"
 	desk.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	desk.pressed.connect(_set_desk.bind(true))
 	row.add_child(desk)
@@ -2890,7 +2906,8 @@ func _refresh_bar() -> void:
 	_bar_step_action = st["action"]
 	_bar_action.visible = st["button"] != ""
 	_bar_action.text = st["button"]
-	_bar_action.disabled = st["action"] == "drill" and not GameState.can_start_drill() or st["action"] == "bath" and GameState.coins < GameState.bath_cost()
+	_bar_action.disabled = st["action"] == "drill" and not GameState.can_start_drill() or st["action"] == "bath" and GameState.coins < GameState.bath_cost() \
+		or str(st["action"]).begins_with("build_") and not GameState.can_build(str(st["action"]).trim_prefix("build_"))
 
 
 ## 女将の「次にやること」のボタン
@@ -2900,6 +2917,8 @@ func _do_step(action: String) -> void:
 			GameState.start_drill()
 		"drill_up":
 			GameState.upgrade_drill()
+		"build_pool", "build_office", "build_shop":
+			GameState.build(action.trim_prefix("build_"))
 		"bath":
 			GameState.buy_bath()
 		"office":
@@ -2940,7 +2959,7 @@ func _on_scene_clicked(what: String) -> void:
 	match what:
 		"inn":
 			_set_desk(true)
-			_on_tab("inn")   # のれんを押したら帳場（宿）を開く
+			_on_tab("inn")   # のれんを押したら宿場（宿）を開く
 		"office":
 			_open_overlay(_office_panel, true)
 		"shop":
@@ -2951,9 +2970,9 @@ func _on_scene_clicked(what: String) -> void:
 			_open_overlay(_spring_panel, true)
 
 
-# ---------------------------------------------------------------- 大きな画面（帳場）
-# 帯の「帳場 ▲」か、景色の宿（のれん）を押すと、窓が右下に広がる。
-# 上に景色を拡大して出し、下に従業員カード・帳場のパネル・女将の「次にやること」を並べる。
+# ---------------------------------------------------------------- 大きな画面（宿場）
+# 帯の「宿場 ▲」か、景色の宿（のれん）を押すと、窓が右下に広がる。
+# 上に景色を拡大して出し、下に従業員カード・宿場のパネル・女将の「次にやること」を並べる。
 
 const WC_BACKGROUND := "res://art/scene_wc/background.png"
 
@@ -3000,7 +3019,7 @@ func _build_big_ui() -> void:
 	_big_ui.visible = false
 	_big_ui.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_big_ui)
-	move_child(_big_ui, _inn.get_index())   # 帳場のパネルより下に描く
+	move_child(_big_ui, _inn.get_index())   # 宿場のパネルより下に描く
 
 	# 左上：宿の名前の看板（木の板）
 	var sign := Panel.new()
@@ -3214,7 +3233,7 @@ func _on_review(rv: Dictionary) -> void:
 	_review_tween.tween_property(review, "modulate:a", 0.0, 1.2)
 
 
-## 下のボタンを押した：同じボタンならしまう。宿は帳場のパネル、ほかはそれぞれの画面
+## 下のボタンを押した：同じボタンならしまう。宿は宿場のパネル、ほかはそれぞれの画面
 func _on_tab(id: String) -> void:
 	if _tab == id:
 		_tab = ""
@@ -3223,7 +3242,7 @@ func _on_tab(id: String) -> void:
 	_tab = id
 	var panel := _tab_panel(id)
 	if panel == null:
-		_open_overlay(null, false)   # 宿：帳場のパネルを出す
+		_open_overlay(null, false)   # 宿：宿場のパネルを出す
 	else:
 		_open_overlay(panel, true)
 
@@ -3314,7 +3333,7 @@ func _plank_style(state: String, small: bool) -> StyleBoxTexture:
 	st.texture_margin_right = m
 	st.texture_margin_top = 11.0 if small else 26.0
 	st.texture_margin_bottom = 11.0 if small else 26.0
-	# 小さなボタンは左右の余白を前の和紙のボタン（8px）とそろえ、帳場などの決まった幅に収まるようにする
+	# 小さなボタンは左右の余白を前の和紙のボタン（8px）とそろえ、宿場などの決まった幅に収まるようにする
 	st.content_margin_left = 8.0 if small else 24.0
 	st.content_margin_right = 8.0 if small else 24.0
 	st.content_margin_top = 1.0 if small else 3.0
@@ -3457,7 +3476,8 @@ func _refresh_big() -> void:
 	_big_step.text = st["text"] + ("　" + st["sub"] if st["sub"] != "" else "")
 	_big_step_button.visible = st["button"] != ""
 	_big_step_button.text = st["button"]
-	_big_step_button.disabled = st["action"] == "drill" and not GameState.can_start_drill() or st["action"] == "bath" and GameState.coins < GameState.bath_cost()
+	_big_step_button.disabled = st["action"] == "drill" and not GameState.can_start_drill() or st["action"] == "bath" and GameState.coins < GameState.bath_cost() \
+		or str(st["action"]).begins_with("build_") and not GameState.can_build(str(st["action"]).trim_prefix("build_"))
 	# パネルが開いているあいだは、女将のひと言はしまう（重なるので）
 	var panel_open := _inn.visible
 	for id in _tab_buttons:
@@ -3566,7 +3586,11 @@ func _opening_name_page() -> void:
 	var go := Button.new()
 	go.text = "この名前で開業する"
 	go.size_flags_horizontal = Control.SIZE_SHRINK_END
-	go.pressed.connect(func(): GameState.opening_set_name(_open_name.text, _open_noren); _show_opening())
+	go.pressed.connect(func():
+		GameState.opening_set_name(_open_name.text, _open_noren)
+		_show_opening()
+		if GameState.opening == "" and not GameState.has_built("pool"):
+			_show_notice("開業しました！ いまは宿場だけ。%d円たまったら温泉を作りましょう" % GameState.build_cost("pool")))
 	_open_box.add_child(go)
 
 
@@ -3775,11 +3799,28 @@ func _build_shop_panel() -> void:
 	_shop_restock.tooltip_text = "待たずに、選んだジャンルで棚を並べ直す"
 	_shop_restock.pressed.connect(func(): GameState.restock_shop_now())
 	foot.add_child(_shop_restock)
+	_shop_body = [genres, card, foot]
+	_shop_build = Button.new()
+	_shop_build.add_theme_font_size_override("font_size", 16)
+	_shop_build.custom_minimum_size = Vector2(320, 40)
+	_shop_build.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_shop_build.size_flags_vertical = Control.SIZE_SHRINK_CENTER | Control.SIZE_EXPAND
+	_shop_build.pressed.connect(func(): GameState.build("shop"))
+	box.add_child(_shop_build)
 
 
 func _refresh_shop() -> void:
 	_shop_panel.position = _inn.position
 	if not _shop_panel.visible:
+		return
+	var has_shop := GameState.has_built("shop")
+	for c in _shop_body:
+		c.visible = has_shop
+	_shop_build.visible = not has_shop
+	if not has_shop:
+		_shop_sales.text = "　まだお土産屋はありません。" + GameState.BUILDINGS["shop"]["desc"]
+		_shop_build.text = "お土産屋を建てる（%s 円）" % _format(GameState.build_cost("shop"))
+		_shop_build.disabled = not GameState.can_build("shop")
 		return
 	var sellers := []
 	for m in GameState.staff:
@@ -5052,7 +5093,7 @@ func _on_new_game() -> void:
 	GameState.new_game()
 	_enter_game()
 	_open_overlay(_system_panel, false)
-	_show_notice("最初から始めました。まずは湯船を増やしてみましょう")
+	_show_notice("最初から始めました。まずは宿の名前を決めて、宿場から開業しましょう")
 
 
 ## TOP画面（A案）：窓いっぱいの和紙の絵に、題字の札と、暗い木の看板のボタン5つ
@@ -5110,7 +5151,7 @@ func _build_title_panel() -> void:
 	_title_main = VBoxContainer.new()
 	_title_main.add_theme_constant_override("separation", 8)
 	col.add_child(_title_main)
-	_continue_button = _title_plank("はじめる", _on_title_start)
+	_continue_button = _title_plank("続きから", _on_title_start)
 	_title_main.add_child(_continue_button)
 	_title_save_label = Label.new()
 	_title_save_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -5118,22 +5159,15 @@ func _build_title_panel() -> void:
 	_title_save_label.add_theme_color_override("font_color", Color(0.3, 0.2, 0.12))
 	_title_save_label.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0))
 	_title_main.add_child(_title_save_label)
-	_title_main.add_child(_title_plank("宿を管理", _title_go.bind("inn"), "帳場を大きな画面で開く"))
-	_title_main.add_child(_title_plank("温泉を整備", _title_go.bind("onsen"), "源泉を掘る・湯を混ぜる"))
-	_title_main.add_child(_title_plank("お客帳", _title_go.bind("book"), "来てくれたお客さんの図鑑"))
-	_title_main.add_child(_title_plank("設定", _toggle_title_settings))
+	var fresh := _title_plank("はじめから", func(): pass, "セーブがあるときは、いまのデータ（家訓・伝説・宿帳も）が消えます")
+	fresh.pressed.connect(_on_title_new_game.bind(fresh))
+	_title_main.add_child(fresh)
+	_title_fresh = fresh
+	_title_main.add_child(_title_plank("お客帳", _show_title_page.bind("book"), "これまでに来てくれた名物客と常連客"))
+	_title_main.add_child(_title_plank("設定", _show_title_page.bind("settings")))
 	var small := HBoxContainer.new()
 	small.alignment = BoxContainer.ALIGNMENT_CENTER
-	small.add_theme_constant_override("separation", 12)
 	_title_main.add_child(small)
-	var fresh := Button.new()
-	fresh.text = "はじめから"
-	fresh.tooltip_text = "いまのデータ（家訓・伝説・宿帳も）は消えます"
-	fresh.add_theme_font_size_override("font_size", 18)
-	fresh.custom_minimum_size = Vector2(140, 38)
-	fresh.pressed.connect(_on_title_new_game.bind(fresh))
-	small.add_child(fresh)
-	_title_fresh = fresh
 	var quit := Button.new()
 	quit.text = "終了"
 	quit.add_theme_font_size_override("font_size", 18)
@@ -5164,8 +5198,41 @@ func _build_title_panel() -> void:
 	back.add_theme_font_size_override("font_size", 16)
 	back.custom_minimum_size = Vector2(140, 36)
 	back.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	back.pressed.connect(_toggle_title_settings)
+	back.pressed.connect(_show_title_page.bind("main"))
 	sbox.add_child(back)
+
+	# お客帳：名物客（宿帳）と常連客。代を越えて残る記録を、木の板に並べる
+	_title_book = PanelContainer.new()
+	var bboard: StyleBox = _panel_style(Color(0.22, 0.18, 0.15, 0.97))
+	bboard.content_margin_left = 22
+	bboard.content_margin_right = 22
+	bboard.content_margin_top = 14
+	bboard.content_margin_bottom = 14
+	_title_book.add_theme_stylebox_override("panel", bboard)
+	_title_book.visible = false
+	col.add_child(_title_book)
+	var bbox := VBoxContainer.new()
+	bbox.add_theme_constant_override("separation", 6)
+	_title_book.add_child(bbox)
+	var bt := Label.new()
+	bt.text = "お客帳"
+	bt.add_theme_font_size_override("font_size", 24)
+	bbox.add_child(bt)
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size = Vector2(640, 400)
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	bbox.add_child(scroll)
+	_title_book_list = VBoxContainer.new()
+	_title_book_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_title_book_list.add_theme_constant_override("separation", 2)
+	scroll.add_child(_title_book_list)
+	var bback := Button.new()
+	bback.text = "戻る"
+	bback.add_theme_font_size_override("font_size", 16)
+	bback.custom_minimum_size = Vector2(140, 36)
+	bback.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	bback.pressed.connect(_show_title_page.bind("main"))
+	bbox.add_child(bback)
 
 
 ## TOP画面の大きなボタン：暗い木の看板（art/ui/plank_dark.png）に、生成りの筆文字
@@ -5202,7 +5269,7 @@ func _title_plank(text: String, action: Callable, tip := "") -> Button:
 	return b
 
 
-## 「はじめる」：データがあれば続きから、なければ最初から。帯（画面の下）で遊ぶ
+## 「続きから」：セーブの続きを、帯（画面の下）で遊ぶ
 func _on_title_start() -> void:
 	if GameState.has_save():
 		_enter_game()
@@ -5212,25 +5279,53 @@ func _on_title_start() -> void:
 		_set_desk(false)
 
 
-## TOP画面から大きな画面の各ページへ
-func _title_go(where: String) -> void:
-	if GameState.has_save():
-		_enter_game()
-	else:
-		_on_new_game()
-	if GameState.opening != "":
-		return   # 開業がまだなら、先に開業
-	_set_desk(true)
-	match where:
-		"inn", "onsen":
-			_on_tab(where)
-		"book":
-			_open_overlay(_book_panel, true)
+## TOP画面の中のページ："main"（ボタン）/ "settings" / "book"（お客帳）
+func _show_title_page(page: String) -> void:
+	_title_main.visible = page == "main"
+	_title_settings.visible = page == "settings"
+	_title_book.visible = page == "book"
+	if page == "book":
+		_fill_title_book()
 
 
-func _toggle_title_settings() -> void:
-	_title_settings.visible = not _title_settings.visible
-	_title_main.visible = not _title_settings.visible
+## お客帳の中身：名物客は会えた人だけ名前と台詞、まだの人は「？？？」と来る時代・条件。常連客は親しさ
+func _fill_title_book() -> void:
+	for c in _title_book_list.get_children():
+		c.queue_free()
+	var met := 0
+	for g in GameState.Famous.GUESTS:
+		if GameState.guestbook.has(g["id"]):
+			met += 1
+	_title_book_row("名物客　%d / %d人" % [met, GameState.Famous.GUESTS.size()], 19, Color(1.0, 0.84, 0.45))
+	var era := ""
+	for g in GameState.Famous.GUESTS:
+		if str(g["era"]) != era:
+			era = str(g["era"])
+			_title_book_row("― %s ―" % era, 15, Color(0.85, 0.78, 0.66))
+		var n := int(GameState.guestbook.get(g["id"], 0))
+		if n > 0:
+			_title_book_row("%s　（もてなした %d回）\n　「%s」" % [g["name"], n, g["line"]], 15, Color(0.99, 0.96, 0.9))
+		else:
+			var need := GameState.Famous.need_text(g)
+			_title_book_row("？？？　（%sで来る）" % (need if need != "" else "いつか"), 15, Color(0.99, 0.96, 0.9, 0.55))
+	_title_book_row("", 8, Color.WHITE)
+	_title_book_row("常連客", 19, Color(1.0, 0.84, 0.45))
+	for d in GameState.Regulars.LIST:
+		var r: Dictionary = GameState.regulars.get(d["id"], {})
+		var friend := float(r.get("friend", 0.0))
+		if r.is_empty():
+			_title_book_row("？？？　（まだ来ていない）", 15, Color(0.99, 0.96, 0.9, 0.55))
+		else:
+			_title_book_row("%s　%s（親しさ %d）　%s +%d%%" % [d["name"], GameState.Regulars.word(friend), int(friend), d["text"], int(round(float(d["value"]) * friend / GameState.Regulars.MAX * 100.0))], 15, Color(0.99, 0.96, 0.9))
+
+
+func _title_book_row(text: String, size: int, color: Color) -> void:
+	var l := Label.new()
+	l.text = text
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.add_theme_font_size_override("font_size", size)
+	l.add_theme_color_override("font_color", color)
+	_title_book_list.add_child(l)
 
 
 func _on_title_new_game(button: Button) -> void:
@@ -5242,29 +5337,27 @@ func _on_title_new_game(button: Button) -> void:
 
 func _refresh_title() -> void:
 	var has := GameState.has_save()
-	_continue_button.text = "続きから" if has else "はじめる"
+	_continue_button.visible = has   # 続きからは、セーブがあるときだけ
 	_title_save_label.visible = has
-	_title_fresh.visible = has
 	if has:
 		_title_save_label.text = "%s・%s　★%d" % [_gen_name(GameState.generation), GameState.era()["name"], GameState.stars()]
 
 
-## TOP画面を出す／しまう。出ているあいだはイベントを止める（宿のお金と時間は進む）
+## TOP画面を出す／しまう。出ているあいだはゲーム全体が止まっている
 func _show_title(on: bool) -> void:
 	if on and not _desk_open:
 		_set_desk(true)   # TOP画面は大きな画面いっぱいに出す
 	_open_overlay(_title_panel, on)
 	# TOP画面のあいだは宿を止める（はじめる・宿を管理などを押してから動き出す）。
 	# 遠征・講習など、終わる時刻が決まっているものは時計どおりに進む
-	var mode := Node.PROCESS_MODE_DISABLED if on else Node.PROCESS_MODE_INHERIT
-	GameState.process_mode = mode
-	_scene.process_mode = mode
+	# 出ているあいだはゲーム全体を止める（TOP画面だけ動く）。続きから・はじめからを押すと動き出す
+	get_tree().paused = on
+	_title_panel.process_mode = Node.PROCESS_MODE_ALWAYS
 	_title_panel.move_to_front()   # いちばん手前（下のボタンより前）で押せるように
 	_refresh_system()
 	Events.process_mode = Node.PROCESS_MODE_DISABLED if on else Node.PROCESS_MODE_INHERIT
 	if on:
-		_title_settings.visible = false
-		_title_main.visible = true
+		_show_title_page("main")
 	_update_click_area()
 
 
