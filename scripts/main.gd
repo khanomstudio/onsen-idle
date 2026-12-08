@@ -34,6 +34,7 @@ var _bar_step: Label
 var _bar_sub: Label
 var _bar_action: Button
 var _bar_step_action := ""
+var _big_step_action := ""   # 大きな画面の女将の帯のボタンが押されたときにすること（帯が隠れていると _bar_step_action は古いままなので別に持つ）
 var _desk_open := false              # 宿場（大きな画面）を開いているか。閉じていると画面下の帯
 var _big_bg: Control                 # 大きな画面の背景（空・山・地面）
 var _big_ui: Control                 # 大きな画面の見出し・従業員カード・次にやること
@@ -3218,7 +3219,7 @@ func _build_big_ui() -> void:
 	_big_step.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	row.add_child(_big_step)
 	_big_step_button = Button.new()
-	_big_step_button.pressed.connect(func(): _do_step(_bar_step_action))
+	_big_step_button.pressed.connect(func(): _do_step(_big_step_action))
 	row.add_child(_big_step_button)
 
 	# いちばん下：大きなボタン5つ（宿・温泉・従業員・お店・設定）
@@ -3525,6 +3526,7 @@ func _refresh_big() -> void:
 		r["action"] = g["action"]
 	var st := GameState.next_step()
 	_big_step.text = st["text"] + ("　" + st["sub"] if st["sub"] != "" else "")
+	_big_step_action = st["action"]
 	_big_step_button.visible = st["button"] != ""
 	_big_step_button.text = st["button"]
 	_big_step_button.disabled = st["action"] == "drill" and not GameState.can_start_drill() or st["action"] == "bath" and GameState.coins < GameState.bath_cost() \
