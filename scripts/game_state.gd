@@ -115,6 +115,7 @@ var baths: int = 1
 var staff: Array = []               # [{name, role, trait, level, xp, item, skills, stats, talents}, ...]
 var candidates: Array = []          # 雇用所に来ている人（雇う前に能力と特技が見える）
 var office_level: int = 1           # 雇用所のランク（1〜OFFICE_MAX）
+var fac_levels: Dictionary = {}     # 持ち場のLv（湯殿・板場・客間・売り場・詰所）。ここで働く人のLvの上限。代が替わると最初から
 var office_refresh_left: float = 0.0   # 候補が入れ替わるまでの秒数
 var depth: float = 0.0              # いま掘れている深さ（m）
 var drill_level: int = 1            # 採掘機の Lv（1〜5。代を越えて残る）
@@ -487,6 +488,89 @@ func recommended_posts(m: Dictionary) -> Array:
 			out.append([p, StaffTraits.stat(m, stat)])
 	out.sort_custom(func(a, b): return a[1] > b[1])
 	return out
+
+
+# ---------------------------------------------------------------- 持ち場のLv
+# 持ち場ごとにLvがあり、そこで働く人のLvは持ち場のLvまでしか上がらない。
+# 見張りと防衛は「詰所」を一緒に使う。裏方はいちばん高い持ち場まで。
+
+const FACS := {
+	"bath": {"name": "湯殿", "posts": ["bath"]},
+	"food": {"name": "板場", "posts": ["food"]},
+	"stay": {"name": "客間", "posts": ["stay"]},
+	"shop": {"name": "売り場", "posts": ["shop"]},
+	"guard": {"name": "詰所", "posts": ["guard", "defense"]},
+}
+const FAC_START := 5      # はじめのLv
+const FAC_MAX := 99
+const FAC_BASE := 150.0   # Lv6に上げる値段
+const FAC_GROWTH := 1.45
+
+
+func fac_level(id: String) -> int:
+	return int(fac_levels.get(id, FAC_START))
+
+
+## その配置先の持ち場（裏方は ""）
+func fac_of_post(post: String) -> String:
+	for id in FACS:
+		if post in FACS[id]["posts"]:
+			return id
+	return ""
+
+
+## その人のLvの上限（いまの配置先の持ち場のLv）
+func level_cap(m: Dictionary) -> int:
+	var id := fac_of_post(str(m.get("post", "")))
+	if id != "":
+		return fac_level(id)
+	var best := FAC_START
+	for k in FACS:
+		best = maxi(best, fac_level(k))
+	return best
+
+
+func fac_cost(id: String) -> int:
+	return int(FAC_BASE * pow(FAC_GROWTH, fac_level(id) - FAC_START) * (1.0 - bonus("cost_discount")))
+
+
+## その持ち場で、Lvが上限で止まっている人の数
+func fac_capped(id: String) -> int:
+	var n := 0
+	for m in staff:
+		if fac_of_post(str(m.get("post", ""))) == id and int(m["level"]) >= fac_level(id):
+			n += 1
+	return n
+
+
+func can_upgrade_fac(id: String) -> bool:
+	return FACS.has(id) and fac_level(id) < FAC_MAX and coins >= fac_cost(id)
+
+
+func upgrade_fac(id: String) -> bool:
+	if not can_upgrade_fac(id):
+		return false
+	coins -= fac_cost(id)
+	fac_levels[id] = fac_level(id) + 1
+	save_game()
+	changed.emit()
+	return true
+
+
+## オート：湯の人の体力が足りなくて湯の質が上げられないとき、湯の外でいちばん体力のある人を湯に回す
+## 湯に回すのは従業員の半分まで（ほかの持ち場を空にしない）
+func _auto_bath_helper() -> void:
+	if staff.filter(func(m): return m.get("post", "") == "bath").size() * 2 >= staff.size():
+		return
+	var best := -1
+	for i in staff.size():
+		var m: Dictionary = staff[i]
+		if m.get("post", "") == "bath" or is_away(m):
+			continue
+		if best < 0 or StaffTraits.stat(m, "体力") > StaffTraits.stat(staff[best], "体力"):
+			best = i
+	if best >= 0:
+		set_post(best, "bath")
 
 
 func set_post(index: int, post: String) -> void:
@@ -1584,9 +1668,35 @@ func bath_cost() -> int:
 	return int(BATH_BASE * pow(BATH_GROWTH, baths - 1) * (1.0 - skill_sum("bath_discount")) * (1.0 - bonus("cost_discount")))
 
 
+## 湯の質を次のLvに上げるのに要る「湯で働く人の体力の合計」。Lv BATH_NEED_FROM までは要らない
+const BATH_NEED_FROM := 10
+const BATH_NEED_BASE := 40.0
+const BATH_NEED_STEP := 3.0
+
+
+func bath_need() -> int:
+	if baths < BATH_NEED_FROM:
+		return 0
+	return int(BATH_NEED_BASE + BATH_NEED_STEP * (baths - BATH_NEED_FROM))
+
+
+## 湯に配置している人（遠征に出ていない人）の体力の合計
+func bath_power() -> int:
+	var v := 0
+	for m in staff:
+		if m.get("post", "") == "bath" and not is_away(m):
+			v += StaffTraits.stat(m, "体力")
+	return v
+
+
+## 湯の質を上げられるか：温泉があって、お金が足りて、湯で働く人の体力の合計が足りている
+func can_buy_bath() -> bool:
+	return built.has("pool") and coins >= bath_cost() and bath_power() >= bath_need()
+
+
 func buy_bath() -> bool:
 	var cost := bath_cost()
-	if coins < cost or not built.has("pool"):
+	if not can_buy_bath():
 		return false
 	coins -= cost
 	baths += 1
@@ -1909,7 +2019,11 @@ func _gain_xp(member: Dictionary, seconds: float) -> int:
 	team += kakun_sum("team_xp")
 	member["xp"] += seconds * float(StaffTraits.personality(member)["xp"]) * StaffTraits.xp_multiplier(member) * (1.0 + Items.effect(member.get("item", ""), "xp") + member_bonus(member, "xp") + team + blend_effect("xp") + inn_effect("xp") + (Seasons.BIRTHDAY_XP if is_birthday(member) else 0.0)) * festival_multiplier("kagura", 2.0)
 	var ups := 0
+	var cap := level_cap(member)
 	while member["xp"] >= xp_to_next(member["level"]):
+		if int(member["level"]) >= cap:   # 持ち場のLvまで。経験は次のLvの手前でとめておく（上限が上がればすぐ上がる）
+			member["xp"] = xp_to_next(member["level"])
+			break
 		member["xp"] -= xp_to_next(member["level"])
 		member["level"] += 1
 		StaffTraits.grow(member, _rng)
@@ -2894,6 +3008,7 @@ func _reset_generation() -> void:
 	_last_rep = 0
 	baths = 1 + int(kakun_sum("start_baths"))
 	staff = []
+	fac_levels = {}
 	office_level = clampi(1 + int(kakun_sum("start_office")), 1, OFFICE_MAX)
 	depth = 0.0
 	drilling = false
@@ -3717,6 +3832,9 @@ func next_step() -> Dictionary:
 	if journal_has_rare():
 		return {"text": "日誌に珍しい出来事が書かれています", "sub": "名物客や源泉の話かも", "action": "journal", "button": "日誌を読む"}
 	# 湯の質を勧めるのは、雇える枠が埋まっているときだけ（枠が空いているのに勧め続けないように）
+	if staff.size() >= max_staff() and coins >= bath_cost() and bath_power() < bath_need():
+		return {"text": "湯の人の体力が足りません（%d / %d）" % [bath_power(), bath_need()],
+			"sub": "湯の質を上げるには、湯に体力のある人を置くか、湯殿のLvを上げて育てましょう", "action": "posts", "button": "配置を見る"}
 	if staff.size() >= max_staff() and coins >= bath_cost():
 		var more := 3 - baths % 3
 		var why := "全員そろいました。湯の質を上げると客が増えます" if staff_all_here() else "あと%d上げると、雇える人が1人増えます" % more
@@ -4013,6 +4131,7 @@ const AUTO_KINDS := {
 	"events": {"name": "客のおもてなし・動物の追い払い", "desc": "報酬は9割", "default": true},
 	"build": {"name": "施設を建てる", "desc": "温泉・雇用所・お土産屋を、お金がたまったら", "default": true},
 	"bath": {"name": "湯の質を上げる", "desc": "", "default": true},
+	"facility": {"name": "持ち場のLvを上げる", "desc": "Lvが上限で止まっている人がいたら", "default": true},
 	"hire": {"name": "雇用所で雇う", "desc": "空きがあれば一番向いている人", "default": true},
 	"drill": {"name": "温泉を掘る", "desc": "", "default": true},
 	"ads": {"name": "宣伝する", "desc": "知名度が30より下がったら、安い宣伝を", "default": false},
@@ -4090,7 +4209,16 @@ func _run_auto() -> void:
 	if auto_on("quests"):
 		_auto_quests()
 	if auto_on("bath") and bath_cost() <= coins * AUTO_BATH_SHARE:
+		if built.has("pool") and bath_power() < bath_need():
+			_auto_bath_helper()
 		buy_bath()
+	if auto_on("facility"):   # Lvが上限で止まっている人がいる持ち場を、安いほうから
+		var cheap := ""
+		for id in FACS:
+			if fac_capped(id) > 0 and fac_level(id) < FAC_MAX and (cheap == "" or fac_cost(id) < fac_cost(cheap)):
+				cheap = id
+		if cheap != "" and fac_cost(cheap) <= coins * AUTO_BATH_SHARE:
+			upgrade_fac(cheap)
 
 
 ## 行ける遠征のうち、まだ誰も行っていない所に、成功しそうな顔ぶれ（最大3人）を送る。
@@ -4316,6 +4444,7 @@ func save_game() -> void:
 	var data := {
 		"coins": coins,
 		"baths": baths,
+		"fac_levels": fac_levels,
 		"staff": staff,
 		"candidates": candidates,
 		"office_level": office_level,
@@ -4501,6 +4630,12 @@ func load_game() -> void:
 		return
 	coins = float(data.get("coins", 0.0))
 	baths = int(data.get("baths", 1))
+	fac_levels = {}
+	var fl = data.get("fac_levels", {})
+	if typeof(fl) == TYPE_DICTIONARY:
+		for k in FACS:
+			if fl.has(k):
+				fac_levels[k] = clampi(int(fl[k]), FAC_START, FAC_MAX)
 	staff = []
 	for m in data.get("staff", []):
 		if typeof(m) != TYPE_DICTIONARY:

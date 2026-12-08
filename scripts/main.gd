@@ -222,6 +222,8 @@ var _post_summary: Label
 var _post_tabs: Dictionary = {}     # 施設 → 上の段のボタン
 var _post_sel := "bath"             # 選んでいる施設
 var _post_info: Label
+var _post_fac_label: Label          # 配置の画面：持ち場のLv（ここで働く人のLvの上限）
+var _post_fac_button: Button
 var _post_here: VBoxContainer       # その施設で働く人
 var _post_others: VBoxContainer     # ここに置ける人
 var _post_shown := ""
@@ -2548,7 +2550,10 @@ func _refresh() -> void:
 
 	var cost := GameState.bath_cost()
 	_upgrade_button.text = "湯の質を上げる（%s 円）" % _format(cost)
-	_upgrade_button.disabled = GameState.coins < cost
+	_upgrade_button.disabled = not GameState.can_buy_bath()
+	_upgrade_button.tooltip_text = "湯で働く人の体力の合計 %d / %d が要ります" % [GameState.bath_power(), GameState.bath_need()]
+	if GameState.bath_power() < GameState.bath_need():
+		_upgrade_button.text = "湯の質：湯の人の体力 %d / %d" % [GameState.bath_power(), GameState.bath_need()]
 	if not GameState.has_built("pool"):   # はじめは宿場だけ：まず温泉を作る
 		_upgrade_button.text = "温泉を作る（%s 円）" % _format(GameState.build_cost("pool"))
 		_upgrade_button.disabled = not GameState.can_build("pool")
@@ -2906,7 +2911,7 @@ func _refresh_bar() -> void:
 	_bar_step_action = st["action"]
 	_bar_action.visible = st["button"] != ""
 	_bar_action.text = st["button"]
-	_bar_action.disabled = st["action"] == "drill" and not GameState.can_start_drill() or st["action"] == "bath" and GameState.coins < GameState.bath_cost() \
+	_bar_action.disabled = st["action"] == "drill" and not GameState.can_start_drill() or st["action"] == "bath" and not GameState.can_buy_bath() \
 		or str(st["action"]).begins_with("build_") and not GameState.can_build(str(st["action"]).trim_prefix("build_"))
 
 
@@ -3527,7 +3532,7 @@ func _refresh_big() -> void:
 	_big_step.text = st["text"] + ("　" + st["sub"] if st["sub"] != "" else "")
 	_big_step_button.visible = st["button"] != ""
 	_big_step_button.text = st["button"]
-	_big_step_button.disabled = st["action"] == "drill" and not GameState.can_start_drill() or st["action"] == "bath" and GameState.coins < GameState.bath_cost() \
+	_big_step_button.disabled = st["action"] == "drill" and not GameState.can_start_drill() or st["action"] == "bath" and not GameState.can_buy_bath() \
 		or str(st["action"]).begins_with("build_") and not GameState.can_build(str(st["action"]).trim_prefix("build_"))
 	# パネルが開いているあいだは、女将のひと言はしまう（重なるので）
 	var panel_open := false
@@ -4580,6 +4585,21 @@ func _build_post_panel() -> void:
 	_post_info.modulate = Color(1, 1, 1, 0.75)
 	_post_info.clip_text = true
 	box.add_child(_post_info)
+	var fac_row := HBoxContainer.new()
+	fac_row.add_theme_constant_override("separation", 8)
+	box.add_child(fac_row)
+	_post_fac_label = Label.new()
+	_post_fac_label.add_theme_font_override("font", BODY_FONT)
+	_post_fac_label.add_theme_font_size_override("font_size", 13)
+	_post_fac_label.add_theme_color_override("font_color", Color(1.0, 0.86, 0.55))
+	_post_fac_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_post_fac_label.clip_text = true
+	fac_row.add_child(_post_fac_label)
+	_post_fac_button = Button.new()
+	_post_fac_button.focus_mode = Control.FOCUS_NONE
+	_post_fac_button.add_theme_font_size_override("font_size", 12)
+	_post_fac_button.pressed.connect(func(): GameState.upgrade_fac(GameState.fac_of_post(_post_sel)))
+	fac_row.add_child(_post_fac_button)
 	var cols := HBoxContainer.new()
 	cols.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	cols.add_theme_constant_override("separation", 8)
@@ -4647,6 +4667,16 @@ func _refresh_posts() -> void:
 	_post_summary.text = "　" + "・".join(parts) + "・防衛の力 %d" % int(GameState.defense_power())
 	if not GameState.raid.is_empty():
 		_post_summary.text = "　襲撃：%s（%d波目・強さ%d）こちら%d" % [GameState.raid["enemy"]["name"], int(GameState.raid["wave"]) + 1, int(GameState.raid_strength(int(GameState.raid["wave"]))), int(GameState.defense_power())]
+	# 持ち場のLv：ここで働く人は、このLvまでしか上がらない
+	var fac := GameState.fac_of_post(_post_sel)
+	_post_fac_button.visible = fac != ""
+	if fac == "":
+		_post_fac_label.text = "裏方の人のLvは、いちばん高い持ち場のLv（%d）まで上がります" % GameState.level_cap({"post": "back"})
+	else:
+		var capped := GameState.fac_capped(fac)
+		_post_fac_label.text = "%s Lv%d：ここで働く人はLv%dまで%s" % [GameState.FACS[fac]["name"], GameState.fac_level(fac), GameState.fac_level(fac), ("（%d人が上限で止まっています）" % capped) if capped > 0 else ""]
+		_post_fac_button.text = "%sのLvを上げる（%s 円）" % [GameState.FACS[fac]["name"], _format(GameState.fac_cost(fac))]
+		_post_fac_button.disabled = not GameState.can_upgrade_fac(fac)
 	var key := _post_sel + str(GameState.staff.map(func(m): return [m["name"], m["role"], m["level"], m.get("post", ""), GameState.is_away(m)]))
 	if key == _post_shown:
 		return
