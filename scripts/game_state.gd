@@ -510,7 +510,7 @@ func defense_power() -> float:
 		if m.get("post", "") == "defense" and not is_away(m):
 			var cb := combat(m)
 			v += (float(cb["attack"]) + float(cb["defense"])) / 2.0
-	return v * (1.0 + pet_effect("defense") + regular_effect("defense"))
+	return v * (1.0 + pet_effect("defense") + regular_effect("defense") + annex_effect("defense"))
 
 
 ## 見張りの力（知恵とレベル）。相手の勢いを削る割合
@@ -615,6 +615,8 @@ func annex_effect(kind: String) -> float:
 			v += float(eff.get("totonoi_bath", 0.0))
 		if kind == "visit" and str(weather().get("id", "")) == "hare":   # 東屋・展望台：晴れの日だけ上乗せ
 			v += float(eff.get("hare_visit", 0.0))
+		if kind == "visit" and (_hour >= 18 or _hour < 5):   # 発電小屋：夜だけ上乗せ
+			v += float(eff.get("night_visit", 0.0))
 		if kind == "pay_shop" and str(daily().get("name", "")) == "市の日":   # 市の屋台：市の日だけ上乗せ
 			v += float(eff.get("ichi_shop", 0.0))
 	return v
@@ -1464,6 +1466,7 @@ func feed_pet(i: int) -> bool:
 
 
 func _add_pet_bond(p: Dictionary, gain: float) -> void:
+	gain *= 1.0 + annex_effect("pet_bond")   # 犬小屋・猫の寝床
 	var before := Pets.bond_word(float(p["bond"]))
 	p["bond"] = minf(Pets.BOND_MAX, float(p["bond"]) + gain)
 	var after := Pets.bond_word(float(p["bond"]))
@@ -1604,12 +1607,12 @@ func buy_bath() -> bool:
 
 ## 雇える人数の上限：湯船3つごとに1人増える
 func max_staff() -> int:
-	return mini(1 + int(baths / 3.0) + int(skill_sum("staff_slots")), NAMES.size())
+	return mini(1 + int(baths / 3.0) + int(skill_sum("staff_slots")) + int(annex_effect("staff_slots")), NAMES.size())
 
 
 ## 雇える人数が、登場する人の数で止まっているか（全員そろうところまで来た）
 func staff_all_here() -> bool:
-	return 1 + int(baths / 3.0) + int(skill_sum("staff_slots")) >= NAMES.size()
+	return 1 + int(baths / 3.0) + int(skill_sum("staff_slots")) + int(annex_effect("staff_slots")) >= NAMES.size()
 
 
 func hire_cost() -> int:
@@ -1814,7 +1817,7 @@ func _work_time(member: Dictionary, seconds: float) -> void:
 	# 勉強
 	var study: Dictionary = member["study"]
 	if not study.is_empty():
-		study["left"] = float(study["left"]) - seconds
+		study["left"] = float(study["left"]) - seconds * (1.0 + annex_effect("study"))   # 寺子屋
 		if study["left"] <= 0.0:   # 試験
 			var id: String = study["id"]
 			member["study"] = {}
@@ -4178,7 +4181,7 @@ func quest_estimate(id: String, members: Array) -> Dictionary:
 	var cut := minf(Quests.SPEED_CUT_MAX, sum["speed"] / n / 300.0)
 	return {
 		"chance": clampf(r * r * 0.8, 0.05, 0.97) if not members.is_empty() else 0.0,
-		"sec": float(def.get("min", 10)) * 60.0 * (1.0 - cut),
+		"sec": float(def.get("min", 10)) * 60.0 * (1.0 - cut) * (1.0 - annex_effect("quest_fast")),   # 馬小屋・駕籠屋
 		"attack": sum["attack"], "defense": sum["defense"], "dig": sum["dig"], "eye": sum["eye"],
 	}
 

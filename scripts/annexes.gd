@@ -54,6 +54,24 @@ const LIST := [
 		"desc": "季節が濃くなる。季節・天気・年中行事の効き目 ×1.5", "effect": {"season_boost": 0.5}},
 	{"id": "tenbodai", "group": "景色と縁起", "name": "展望台", "cost": 25000, "stars": 3, "need": "", "slot": -410.0, "row": 1, "wc": "deck",
 		"desc": "山と湯けむりを見渡す。客 +3%（晴れの日は +6%）", "effect": {"visit": 0.03, "hare_visit": 0.03}},
+	# 人と仕事（いちばん外側。右は手前・奥、左は手前・奥）
+	{"id": "nagaya", "group": "人と仕事", "name": "従業員の長屋", "cost": 18000, "stars": 3, "need": "office", "slot": 1070.0,
+		"desc": "住み込みの部屋。雇える人数 +1", "effect": {"staff_slots": 1.0}},
+	{"id": "dojo", "group": "人と仕事", "name": "道場", "cost": 22000, "stars": 3, "need": "", "slot": 1150.0,
+		"desc": "腕を磨く。遠征の採掘・討伐 +8%・防衛 +15%", "effect": {"quest_power": 0.08, "defense": 0.15}},
+	{"id": "terakoya", "group": "人と仕事", "name": "寺子屋・研修所", "cost": 12000, "stars": 2, "need": "", "slot": 1020.0, "row": 1,
+		"desc": "読み書きを教わる。資格の勉強が30%早い", "effect": {"study": 0.3}},
+	{"id": "umaya", "group": "人と仕事", "name": "馬小屋・駕籠屋", "cost": 16000, "stars": 3, "need": "", "era": 1, "slot": 1100.0, "row": 1,
+		"desc": "足が速くなる。遠征にかかる時間 −20%", "effect": {"quest_fast": 0.2}},
+	{"id": "inugoya", "group": "人と仕事", "name": "犬小屋・猫の寝床", "cost": 5000, "stars": 2, "need": "", "slot": -546.0,
+		"desc": "動物たちの居場所。ペットのなつき方 +50%", "effect": {"pet_bond": 0.5}},
+	# 時代で変わる施設
+	{"id": "kanban", "group": "時代で変わる施設", "name": "宿場の看板", "cost": 8000, "stars": 2, "need": "", "slot": -626.0,
+		"desc": "街道から目につく大看板。客 +2%・宿泊 +4%", "effect": {"visit": 0.02, "pay_stay": 0.04}},
+	{"id": "yagura", "group": "時代で変わる施設", "name": "掘削やぐら", "cost": 10000, "stars": 2, "need": "pool", "slot": -490.0, "row": 1,
+		"desc": "掘るための大きなやぐら。採掘の速さ +20%", "effect": {"drill_speed": 0.2}},
+	{"id": "hatsuden", "group": "時代で変わる施設", "name": "温泉熱の発電小屋", "cost": 60000, "stars": 4, "need": "", "era": 3, "slot": -570.0, "row": 1,
+		"desc": "湯の熱で明かりをともす。夜（18時〜5時）の客 +10%", "effect": {"night_visit": 0.10}},
 ]
 
 const BACK_SCALE := 0.72   # 奥の段は小さく、少し上に（景色の奥行き）
