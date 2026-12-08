@@ -283,10 +283,13 @@ func _fill_detail(i: int) -> void:
 	var pers := StaffTraits.personality(m)
 	var trait_l := _label("性格：%s" % m.get("trait", "ふつう"), 16)
 	info.add_child(trait_l)
+	var more := GameState.shows("stats")   # 初代の★3までは、体力と愛想とLvだけ見せる
+	trait_l.visible = more
 	var desc := _label(str(pers["desc"]), 14, Color(0.32, 0.22, 0.13))
 	desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	desc.custom_minimum_size = Vector2(250, 0)
 	info.add_child(desc)
+	desc.visible = more
 	var total_row := HBoxContainer.new()
 	info.add_child(total_row)
 	total_row.add_child(_label("総合", 16, Color(0.4, 0.26, 0.14)))
@@ -318,6 +321,8 @@ func _fill_detail(i: int) -> void:
 	grid.add_theme_constant_override("v_separation", 6)
 	_detail.add_child(grid)
 	for s in StaffTraits.STATS:
+		if not more and not s in ["体力", "愛想"]:
+			continue
 		var v := StaffTraits.stat(m, s)
 		var mark := ""
 		if int(mods.get(s, 0)) > 0:
@@ -340,6 +345,8 @@ func _fill_detail(i: int) -> void:
 		bar.custom_minimum_size = Vector2(300, 14)
 		grid.add_child(bar)
 
+	if not more:
+		_detail.add_child(_label("★3になると、ほかの能力・性格・特技も見えるようになります", 14, Color(0.45, 0.32, 0.2)))
 	# 特技と技
 	var skills := PanelContainer.new()
 	var ss := StyleBoxFlat.new()
@@ -359,13 +366,14 @@ func _fill_detail(i: int) -> void:
 	var t := _label("特技：" + ("、".join(tals) if not tals.is_empty() else "なし"), 15)
 	t.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	sk.add_child(t)
+	t.visible = more
 	var learned := []
 	for id in m.get("skills", []):
 		var def: Dictionary = GameState.StaffSkills.get_def(id)
 		if not def.is_empty():
 			learned.append(def["name"])
 	var place: String = "遠征中" if GameState.is_away(m) else "%sで仕事中" % GameState.POSTS.get(m.get("post", ""), {"name": "宿"})["name"]
-	var k := _label("技：%s　　%s" % ["、".join(learned) if not learned.is_empty() else "まだ覚えていない", place], 15)
+	var k := _label(("技：%s　　%s" % ["、".join(learned) if not learned.is_empty() else "まだ覚えていない", place]) if GameState.shows("deep") else place, 15)
 	k.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	sk.add_child(k)
 	# おすすめの配置先：効く能力がいちばん高い施設と、その次。いまと違えば、押してそこへ置ける
@@ -390,7 +398,8 @@ func _fill_detail(i: int) -> void:
 		rec_row.add_child(put)
 	else:
 		rec_row.add_child(_label("いまここ", 14, Color(0.2, 0.45, 0.2)))
-	var more := Button.new()
-	more.text = "役割・装備・技を見る"
-	more.pressed.connect(func(): main._open_profile(i))
-	_detail.add_child(more)
+	var prof := Button.new()
+	prof.text = "役割・装備・技を見る"
+	prof.pressed.connect(func(): main._open_profile(i))
+	prof.visible = GameState.shows("deep")   # 装備と技は2代目から
+	_detail.add_child(prof)

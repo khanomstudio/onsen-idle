@@ -289,6 +289,7 @@ func _ready() -> void:
 		if not ev.is_empty():
 			t = "いまは%s！　" % ev["name"] + t
 		_show_notice(t))
+	GameState.era_preview.connect(func(t): _show_notice("予告：" + t))
 	GameState.title_earned.connect(func(def): _show_notice("宿に「%s」の称号が付いた！ 看板に出ます" % def["name"]))
 	GameState.combo_found.connect(func(def): _show_notice("組み合わせ「%s」を見つけた！ そろっている間、収入 +%d%%" % [def["name"], int(round(float(def["value"]) * 100.0))]))
 	GameState.story_page.connect(func(c, _p): _show_notice("女将の日記に新しいページ（第%d章「%s」）" % [c + 1, GameState.Story.CHAPTERS[c]["title"]]))
@@ -2559,6 +2560,7 @@ func _refresh() -> void:
 		_upgrade_button.text = "温泉を作る（%s 円）" % _format(GameState.build_cost("pool"))
 		_upgrade_button.disabled = not GameState.can_build("pool")
 
+	_skill_button.visible = GameState.shows("deep")   # 宿スキルは2代目から
 	var nb := GameState.next_building()
 	_build_button.disabled = false
 	if nb == "":   # 宿場・温泉・雇用所・お土産屋がそろったら、景色の空き地に建てる施設（普請）へ
@@ -2769,7 +2771,9 @@ func _refresh_staff() -> void:
 		var skill: Button = _staff_list.get_child(i).get_child(2)
 		var pts := GameState.StaffSkills.points_free(m)
 		skill.text = "技（%d）" % pts if pts > 0 else "技"
+		skill.visible = GameState.shows("deep")   # 技と装備は2代目から見せる
 		var gear: Button = _staff_list.get_child(i).get_child(3)
+		gear.visible = GameState.shows("deep")
 		var it: String = m.get("item", "")
 		gear.text = GameState.Items.display_name(it) if it != "" else "装備"
 		gear.tooltip_text = GameState.Items.describe(it) if it != "" else "アイテムを装備する"
@@ -4300,13 +4304,17 @@ func _refresh_book() -> void:
 		return
 	var next := (c.x / GameState.BOOK_STEP + 1) * GameState.BOOK_STEP
 	_book_summary.text = "　%d / %d 件・収入 +%d%%（あと%d件で +%d%%）" % [c.x, c.y, int(round((GameState.book_multiplier() - 1.0) * 100.0)), maxi(0, next - c.x), int(round(GameState.BOOK_BONUS * 100.0))]
-	var sig := "%d|%s" % [c.x, ",".join(GameState.combos_on)]
+	var sig := "%d|%s|%d" % [c.x, ",".join(GameState.combos_on), GameState.generation]
 	if _book_box.get_meta("sig", "") == sig:
 		return
 	_book_box.set_meta("sig", sig)
 	for ch in _book_box.get_children():
 		ch.queue_free()
+	var later := []
 	for sec in GameState.book_sections():
+		if not GameState.shows("book") and sec["name"] in BOOK_LATER:
+			later.append(sec["name"])
+			continue
 		var got := 0
 		var names := []
 		for en in sec["entries"]:
@@ -4324,9 +4332,18 @@ func _refresh_book() -> void:
 		if got == sec["entries"].size():
 			l.modulate = Color(1.0, 0.9, 0.6)
 		_book_box.add_child(l)
+	if not later.is_empty():
+		var lt := Label.new()
+		lt.add_theme_font_size_override("font_size", 12)
+		lt.modulate = Color(1, 1, 1, 0.6)
+		lt.text = "3代目から開く頁：%s" % "・".join(later)
+		_book_box.add_child(lt)
 
 
 # ---------------------------------------------------------------- 頼みごと
+
+const BOOK_LATER := ["湯のブレンド", "組み合わせ", "復活祭"]   # 3代目から見せる図鑑の頁
+
 
 func _build_req_panel() -> void:
 	_req_panel = Panel.new()
