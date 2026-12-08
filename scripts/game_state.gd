@@ -17,6 +17,7 @@ signal bustle_changed(on: bool)                   # 大繁盛が始まった／�
 signal bout_ended(won: bool, rank_up: bool)       # 湯比べが終わった
 signal shard_found(def: Dictionary)               # 幻の湯のかけらを見つけた
 signal maboroshi_revived                           # 幻の湯がよみがえった（7つそろった）
+signal title_earned(def: Dictionary)                # 宿に称号が付いた
 signal festival_started(def: Dictionary)          # 湯の勢いが戻って復活祭が始まった
 signal reputation_up(total: int)
 signal item_found(item: Dictionary)
@@ -53,6 +54,7 @@ const Seasons := preload("res://scripts/seasons.gd")
 const Regulars := preload("res://scripts/regulars.gd")
 const GuestTypes := preload("res://scripts/guest_types.gd")
 const IdleBonus := preload("res://scripts/idle_bonus.gd")
+const Titles := preload("res://scripts/titles.gd")
 const Combos := preload("res://scripts/combos.gd")
 
 const SAVE_PATH := "user://save.json"
@@ -127,6 +129,8 @@ var era_book: Dictionary = {}       # 図鑑：営んだことのある時代の
 var combo_book: Dictionary = {}     # 見つけた組み合わせ（代を越えて残る）：id → 1
 var shards: Dictionary = {}         # 幻の湯のかけら（代を越えて残る）：id → 見つけた代
 var maboroshi: bool = false         # 幻の湯がよみがえったか（代を越えて残る）
+var titles: Dictionary = {}         # 宿の称号（代を越えて残る）：id → 付いた代
+var title_now: String = ""          # 看板に出す称号（いちばん新しく付いたもの）
 var banzuke_rank: int = 0           # 湯の番付（Banzuke.RANKS の番号、代を越えて残る）
 var bout_wins: int = 0              # 湯比べに勝った回数（ずっと）
 var bout_left: float = Banzuke.BOUT_SEC   # いまの湯比べの残り（遊んでいる秒）
@@ -619,6 +623,10 @@ func book_sections() -> Array:
 		e.append({"name": d["name"], "got": shards.has(d["id"]), "hint": "%s・%s" % [d["era"], Famous.need_text(d)]})
 	e.append({"name": "幻の湯", "got": maboroshi, "hint": "かけらが7つそろう"})
 	out.append({"name": "幻の湯", "entries": e})
+	e = []
+	for d in Titles.LIST:
+		e.append({"name": "〈%s〉" % d["name"], "got": titles.has(d["id"]), "hint": d["hint"]})
+	out.append({"name": "称号", "entries": e})
 	return out
 
 
@@ -638,6 +646,7 @@ func _tick_book(delta: float) -> void:
 	if _book_tick > 0.0:
 		return
 	_book_tick = 2.0
+	_tick_titles()
 	if opening == "" and not era_book.has(era()["name"]):
 		era_book[era()["name"]] = 1
 	for p in pets:
@@ -767,6 +776,49 @@ func _tick_shards() -> void:
 		if shards.size() >= Maboroshi.SHARDS.size():
 			_revive_maboroshi()
 		changed.emit()
+
+
+# ---------------------------------------------------------------- 宿の称号（決まりは titles.gd）
+
+func _title_met(id: String) -> bool:
+	match id:
+		"meito": return param_onsen() >= 80
+		"meiten": return param_food() >= 80
+		"kutsurogi": return param_inn() >= 80
+		"gosei": return stars() >= 5
+		"senkyaku": return float(tally.get("visits", 0.0)) >= 3000.0
+		"family": return float(tally.get("gt_family", 0.0)) >= 300.0
+		"couple": return float(tally.get("gt_couple", 0.0)) >= 200.0
+		"toji": return float(tally.get("gt_toji", 0.0)) >= 300.0
+		"kokusai": return float(tally.get("gt_foreign", 0.0)) >= 100.0
+		"yokozuna": return banzuke_rank >= Banzuke.RANKS.size() - 1
+		"jojuku": return guestbook.size() >= 8
+		"ninjo":
+			for k in regulars:
+				if float(regulars[k]["friend"]) >= Regulars.MAX:
+					return true
+			return false
+		"ohjotai": return staff.size() >= 10
+		"shinise": return generation >= 3
+		"hyakunen": return generation >= 5
+		"maboroshi": return maboroshi
+	return false
+
+
+func _tick_titles() -> void:
+	if opening != "":
+		return
+	for d in Titles.LIST:
+		if not titles.has(d["id"]) and _title_met(d["id"]):
+			titles[d["id"]] = generation
+			title_now = d["id"]
+			jot("宿に「%s」の称号が付いた" % d["name"], true)
+			title_earned.emit(d)
+
+
+## 看板に出す称号の名前（なければ空）
+func title_name() -> String:
+	return str(Titles.get_def(title_now).get("name", ""))
 
 
 func _revive_maboroshi() -> void:
@@ -2879,6 +2931,10 @@ func _load_generations(data: Dictionary) -> void:
 	bout_target = float(data.get("bout_target", 0.0))
 	shards = _load_counts(data.get("shards", {}))
 	maboroshi = bool(data.get("maboroshi", false))
+	titles = _load_counts(data.get("titles", {}))
+	title_now = str(data.get("title_now", ""))
+	if not titles.has(title_now):
+		title_now = ""
 	regulars = {}
 	var rg = data.get("regulars", {})
 	if typeof(rg) == TYPE_DICTIONARY:
@@ -3758,6 +3814,8 @@ func save_game() -> void:
 		"bout_target": bout_target,
 		"shards": shards,
 		"maboroshi": maboroshi,
+		"titles": titles,
+		"title_now": title_now,
 		"story_unread": story_unread,
 		"requests": requests,
 		"shop_genre": shop_genre,
@@ -3843,6 +3901,8 @@ func new_game() -> void:
 	bout_target = 0.0
 	shards = {}
 	maboroshi = false
+	titles = {}
+	title_now = ""
 	combos_on = []
 	tally = {}
 	requests = []
