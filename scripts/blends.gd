@@ -25,6 +25,8 @@ const RECIPES := {
 	"sulfur+nigori+kinsen": {"name": "秘湯・三彩", "effect": "income", "value": 0.18, "line": "三つの名湯の色が重なる、幻の湯"},
 }
 # レシピに当たらなかったとき
+## 混ぜられる泉（RECIPES に出てくるもの）
+const BASE := ["simple", "soda", "sulfur", "nigori", "kinsen"]
 const NAMELESS := {"name": "名もなき湯", "effect": "income", "value": 0.02, "line": "とくに名前はないが、悪くない"}
 const EFFECT_TEXT := {
 	"income": "収入 +%d%%", "visit": "客がよく来る +%d%%", "rating_onsen": "温泉の評価 +%d",

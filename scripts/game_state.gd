@@ -3454,6 +3454,10 @@ func next_step() -> Dictionary:
 	if springs.is_empty() and not drilling and not target.is_empty():
 		return {"text": "温泉を掘ってみましょう", "sub": "%sまで%dm・収入×%.2f" % [target["name"], int(target["depth"]), target["mult"]],
 			"action": "drill", "button": "掘る %d円" % spring_cost(target)}
+	var deeper := next_spring_any()
+	if target.is_empty() and not drilling and not deeper.is_empty() and float(deeper["depth"]) <= era_depth() and can_upgrade_drill():
+		return {"text": "採掘機を強化しましょう", "sub": "いまは%dmまで。Lv%dにすると%dmまで掘れて、%sに届きます" % [int(depth_cap()), drill_level + 1, int(DRILL_LV[drill_level]["depth"]), deeper["name"]],
+			"action": "drill_up", "button": "強化 %d円" % drill_upgrade_cost()}
 	if staff.is_empty() or (staff.size() < max_staff() and coins >= hire_cost() and not candidates.is_empty()):
 		return {"text": "雇用所に人が来ています", "sub": "雇うと宿の仕事を手伝ってくれます", "action": "office", "button": "雇用所へ"}
 	if not resting and vigor < 0.8:
