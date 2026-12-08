@@ -73,6 +73,14 @@ const DECOS := [
 	{"id": "torii", "x": 70.0, "need": ["generation", 2], "name": "小さな鳥居"},
 	{"id": "kaki", "x": 540.0, "need": ["generation", 3], "name": "竹垣"},
 	{"id": "tanuki", "x": 228.0, "need": ["book", 3], "name": "狸の置物"},
+	# 庭（庭師が手入れすると育つ。代を越えて残る）と、足湯・内湯（つくると出る）
+	{"id": "hana", "x": 14.0, "need": ["garden", 1], "name": "花壇"},
+	{"id": "ishi", "x": 196.0, "need": ["garden", 2], "name": "石庭"},
+	{"id": "ike", "x": 150.0, "need": ["garden", 3], "name": "池"},
+	{"id": "matsu", "x": 44.0, "need": ["garden", 4], "name": "松"},
+	{"id": "momiji", "x": 548.0, "need": ["garden", 5], "name": "紅葉の木"},
+	{"id": "ashiyu", "x": 330.0, "need": ["ashiyu", 1], "name": "足湯"},
+	{"id": "uchiyu", "x": 578.0, "need": ["uchiyu", 1], "name": "内湯"},
 ]
 var _pets: Dictionary = {}    # 飼っている子の species → Sprite2D（宿の前をうろうろする）
 var _stray: Sprite2D          # 軒下で待っている迷い子
@@ -657,6 +665,12 @@ func _sync_decos() -> void:
 				have = GameState.generation
 			"book":
 				have = GameState.book_level
+			"garden":
+				have = GameState.garden_stage()
+			"ashiyu":
+				have = 1 if GameState.ashiyu else 0
+			"uchiyu":
+				have = 1 if GameState.uchiyu else 0
 		var on := have >= int(need[1])
 		sp.position = Vector2(_left + float(d["x"]), _ground - _size(sp).y)
 		if on and not sp.visible and _ground > 0.0 and sp.get_meta("shown", false) == false and is_inside_tree():
