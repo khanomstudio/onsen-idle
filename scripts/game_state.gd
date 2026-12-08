@@ -861,12 +861,29 @@ func daily() -> Dictionary:
 	return Seasons.daily_for(int(d["year"]), int(d["month"]), int(d["day"]))
 
 
-## 季節と今日の出来事の効き目
+## いまの年中行事（なければ空）
+func season_event() -> Dictionary:
+	return Seasons.event_for(Seasons.md_key(today()), mini(generation, Eras.ERAS.size()) - 1)
+
+
+## いまの天気（6時間ごとに変わる）
+func weather() -> Dictionary:
+	var d := today()
+	var id := Seasons.weather_for(int(d["year"]), int(d["month"]), int(d["day"]), int(_hour / 6))
+	var w: Dictionary = Seasons.WEATHERS[id].duplicate()
+	w["id"] = id
+	return w
+
+
+## 季節・今日の出来事・年中行事・天気の効き目
 func season_effect(kind: String) -> float:
 	var v := 0.0
-	for def in [season(), daily()]:
+	for def in [season(), daily(), weather()]:
 		if def.get("effect", "") == kind:
 			v += float(def["value"])
+	for pair in season_event().get("effects", []):
+		if pair[0] == kind:
+			v += float(pair[1])
 	return v
 
 
@@ -898,6 +915,9 @@ func _tick_day() -> void:
 	last_day = key
 	var dl := daily()
 	jot("%s。今日は「%s」：%s" % [season()["line"], dl["name"], dl["line"]])
+	var ev := season_event()
+	if not ev.is_empty():
+		jot("いまは%s：%s" % [ev["name"], ev["line"]])
 	var names := []
 	for m in staff:
 		if is_birthday(m):

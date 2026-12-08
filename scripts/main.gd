@@ -245,6 +245,9 @@ func _ready() -> void:
 		var t := "今日は「%s」：%s" % [dl["name"], dl["line"]]
 		if not names.is_empty():
 			t = "今日は%sの誕生日！　" % "と".join(names) + t
+		var ev := GameState.season_event()
+		if not ev.is_empty():
+			t = "いまは%s！　" % ev["name"] + t
 		_show_notice(t))
 	GameState.combo_found.connect(func(def): _show_notice("組み合わせ「%s」を見つけた！ そろっている間、収入 +%d%%" % [def["name"], int(round(float(def["value"]) * 100.0))]))
 	GameState.story_page.connect(func(c, _p): _show_notice("女将の日記に新しいページ（第%d章「%s」）" % [c + 1, GameState.Story.CHAPTERS[c]["title"]]))
@@ -3268,7 +3271,11 @@ func _refresh_big() -> void:
 	if not _desk_open:
 		return
 	_big_title.text = "♨ %s" % GameState.display_inn_name()
-	_big_sub.text = "%s・%s　★%d　　%s・今日は「%s」" % [_gen_name(GameState.generation), GameState.era()["name"], GameState.stars(), GameState.season()["name"], GameState.daily()["name"]]
+	var w := GameState.weather()
+	var ev := GameState.season_event()
+	_big_sub.text = "%s・%s　★%d　　%s・%s%s%s・今日は「%s」" % [_gen_name(GameState.generation), GameState.era()["name"], GameState.stars(), GameState.season()["name"], w["icon"], w["name"], ("・" + str(ev["name"])) if not ev.is_empty() else "", GameState.daily()["name"]]
+	_big_sub.tooltip_text = "%s\n%s%s" % [GameState.season()["desc"], w["line"], ("\n%s：%s" % [ev["name"], ev["line"]]) if not ev.is_empty() else ""]
+	_big_sub.mouse_filter = Control.MOUSE_FILTER_PASS
 	_big_coins.text = "%s 円" % _format(GameState.coins)
 	_big_stats.text = "1分で約 %s 円　・　従業員 %d/%d" % [_format(GameState.rate() * 60.0), GameState.staff.size(), GameState.max_staff()]
 	var goals := GameState.goals()

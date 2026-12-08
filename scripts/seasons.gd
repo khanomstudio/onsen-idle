@@ -1,5 +1,5 @@
 extends RefCounted
-## 季節（パソコンの日付の季節）と「今日の小さな出来事」と、従業員の誕生日。
+## 季節（パソコンの日付の季節）と「今日の小さな出来事」と、年中行事と天気と、従業員の誕生日。
 ## どれも、その日に遊べばちょっといいことがあるだけ。続けて遊ぶ必要はなく、逃して損をするものもない。
 
 const SEASONS := {
@@ -12,7 +12,7 @@ const SEASONS := {
 ## 今日の小さな出来事（日付で1つ決まる）。効き目はその日だけ
 const DAILY := [
 	{"name": "市の日", "effect": "pay_shop", "value": 0.10, "line": "近くの村で市が立った。お土産がよく売れる"},
-	{"name": "小雨", "effect": "pay_bath", "value": 0.08, "line": "しとしと雨。雨宿りついでの湯の客が多い"},
+	{"name": "湯けむり日和", "effect": "pay_bath", "value": 0.08, "line": "ひんやりした朝。湯けむりがよく立って、湯の客が多い"},
 	{"name": "晴れ間", "effect": "visit", "value": 0.06, "line": "からりと晴れた。出歩く人が多い"},
 	{"name": "旬の山菜", "effect": "pay_food", "value": 0.10, "line": "裏山で山菜がたくさん採れた"},
 	{"name": "大安", "effect": "pay_stay", "value": 0.10, "line": "日柄がいい。泊まりの客が多い"},
@@ -26,6 +26,63 @@ const DAILY := [
 ]
 
 const BIRTHDAY_XP := 1.0   # 誕生日の人は、その日の経験 +100%
+
+## 年中行事：日付（月-日、両端を含む。年をまたいでもよい）の間、自動で起きる。押さなくても効く。
+##   effects … [[効き目, 値], ...]（季節料金も、ここで「その時期は宿泊料が高め」として入る）
+##   min_era … この時代（0＝戦国）より前には起きない
+##   fx … 景色に降らせるもの（petals / leaves / lanterns / ""）
+const EVENTS := [
+	{"id": "shogatsu", "name": "正月", "from": "12-31", "to": "01-07", "min_era": 0, "effects": [["visit", 0.15], ["pay_stay", 0.10]], "fx": "", "line": "初湯の客で宿がにぎわう。年末年始は宿泊料も少し高め"},
+	{"id": "yukimatsuri", "name": "雪祭り", "from": "02-01", "to": "02-14", "min_era": 0, "effects": [["pay_bath", 0.10], ["visit", 0.05]], "fx": "", "line": "雪像を見に来た客が、冷えた体を湯で温めていく"},
+	{"id": "hanami", "name": "花見", "from": "03-25", "to": "04-15", "min_era": 0, "effects": [["visit", 0.12], ["pay_shop", 0.05]], "fx": "petals", "line": "桜が満開。花見の客がお団子を片手にやってくる"},
+	{"id": "natsumatsuri", "name": "夏祭り", "from": "07-20", "to": "08-12", "min_era": 0, "effects": [["pay_shop", 0.12], ["visit", 0.08]], "fx": "lanterns", "line": "提灯が灯って、浴衣の客が夜店のついでに寄っていく"},
+	{"id": "obon", "name": "お盆", "from": "08-13", "to": "08-16", "min_era": 0, "effects": [["pay_stay", 0.15], ["visit", 0.10]], "fx": "lanterns", "line": "里帰りの客で部屋が埋まる。お盆は宿泊料も少し高め"},
+	{"id": "tsukimi", "name": "お月見", "from": "09-15", "to": "09-30", "min_era": 0, "effects": [["pay_stay", 0.08], ["pay_food", 0.05]], "fx": "", "line": "縁側にすすきと月見団子。月を見に泊まる客が来る"},
+	{"id": "momiji", "name": "紅葉狩り", "from": "10-25", "to": "11-25", "min_era": 0, "effects": [["visit", 0.10], ["pay_food", 0.05]], "fx": "leaves", "line": "山が赤く染まった。紅葉狩りの客が湯で一息つく"},
+	{"id": "christmas", "name": "クリスマス", "from": "12-20", "to": "12-25", "min_era": 2, "effects": [["pay_shop", 0.10], ["pay_stay", 0.08]], "fx": "", "line": "ハイカラな飾りつけ。贈り物を探す客がお土産屋に寄っていく"},
+]
+
+## 天気：日付と時刻（6時間ごと）で決まる。季節で出やすさが違う。雪は冬だけ
+const WEATHERS := {
+	"hare": {"name": "晴れ", "icon": "☀", "effect": "pay_bath", "value": 0.05, "fx": "", "line": "晴れ。露天風呂が人気"},
+	"kumori": {"name": "くもり", "icon": "☁", "effect": "", "value": 0.0, "fx": "", "line": "くもり。のんびりした空"},
+	"ame": {"name": "雨", "icon": "☂", "effect": "pay_food", "value": 0.08, "fx": "rain", "line": "雨。客が屋根の下に集まって、食事処が混む"},
+	"yuki": {"name": "雪", "icon": "❄", "effect": "pay_bath", "value": 0.12, "fx": "snow", "line": "雪。雪見風呂を目当ての客が来る"},
+}
+const WEATHER_ODDS := {
+	"spring": {"hare": 45, "kumori": 30, "ame": 25},
+	"summer": {"hare": 50, "kumori": 20, "ame": 30},
+	"autumn": {"hare": 50, "kumori": 30, "ame": 20},
+	"winter": {"hare": 35, "kumori": 25, "ame": 10, "yuki": 30},
+}
+
+
+## いまの年中行事（なければ空）。md は "月-日"
+static func event_for(md: String, era_index: int) -> Dictionary:
+	for e in EVENTS:
+		if era_index < int(e["min_era"]):
+			continue
+		var from: String = e["from"]
+		var to: String = e["to"]
+		var inside := (md >= from and md <= to) if from <= to else (md >= from or md <= to)
+		if inside:
+			return e
+	return {}
+
+
+## 日付と時刻の区切り（0〜3）で決まる天気（だれが遊んでも同じ時なら同じ）
+static func weather_for(year: int, month: int, day: int, block: int) -> String:
+	var odds: Dictionary = WEATHER_ODDS[season_id(month)]
+	var total := 0
+	for k in odds:
+		total += int(odds[k])
+	var h := ((year * 372 + month * 31 + day) * 4 + block) * 2246822519 + 7
+	var x := posmod(h >> 9, total)
+	for k in odds:
+		x -= int(odds[k])
+		if x < 0:
+			return k
+	return "hare"
 
 
 static func season_id(month: int) -> String:

@@ -42,6 +42,10 @@ const GUEST_LINES := ["いい湯〜", "ふぅ〜", "極楽", "♪", "♨", "ま�
 const NUDGE_LINES := ["そろそろ一息どうですか", "お茶でもいかがですか", "肩、こってませんか", "少し休みましょう"]
 const STAFF_LINES := ["いらっしゃいませ", "お湯加減どうですか", "♪", "よいしょ", "ごゆっくり"]
 
+var _sky_fx: CPUParticles2D   # 空から降るもの（雨・雪・花びら・紅葉・祭りの灯り）
+var _sky_kind := "-"
+var _sky_vp := Vector2.ZERO
+var _sky_timer := 0.0
 var _ground := 0.0            # 地面の y
 var _left := 0.0              # 景色の左端の x
 var _inn: Sprite2D
@@ -129,6 +133,11 @@ func _ready() -> void:
 	GameState.staff_leveled.connect(_on_staff_leveled)
 	Rhythm.nudged.connect(func(_m): _staff_say(NUDGE_LINES[_rng.randi_range(0, NUDGE_LINES.size() - 1)]))
 	Rhythm.break_ended.connect(_on_break_ended)
+	_sky_fx = CPUParticles2D.new()
+	_sky_fx.z_index = 30   # 人や建物より手前、画面（UI_Z）より奥
+	_sky_fx.top_level = true   # 景色の拡大（大きな画面）にかかわらず、ウィンドウの座標で降らせる
+	_sky_fx.emitting = false
+	add_child(_sky_fx)
 
 
 ## 景色の右下の角（ウィンドウ内の座標）を受け取って並べ直す
@@ -152,6 +161,10 @@ func place(bottom_right: Vector2) -> void:
 
 func _process(delta: float) -> void:
 	_update_hover()
+	_sky_timer -= delta
+	if _sky_timer <= 0.0:
+		_sky_timer = 10.0
+		_sync_sky()
 	# 湯気をゆらす
 	_steam_timer += delta
 	if _steam_timer >= 0.35:
@@ -171,6 +184,114 @@ func _process(delta: float) -> void:
 
 	if _event_animal:
 		_event_animal.offset.y = -absf(sin(Time.get_ticks_msec() / 150.0)) * 2.0
+
+
+## 空から降るもの：天気（雨・雪）を先に、なければ年中行事（花びら・紅葉・祭りの灯り）。見た目だけ
+func _sync_sky() -> void:
+	var kind: String = GameState.weather().get("fx", "")
+	if kind == "":
+		kind = str(GameState.season_event().get("fx", ""))
+	_apply_sky(kind)
+
+
+func _apply_sky(kind: String) -> void:
+	var vp := get_viewport_rect().size
+	if kind == _sky_kind and vp == _sky_vp:
+		return
+	_sky_kind = kind
+	_sky_vp = vp
+	var p := _sky_fx
+	p.emitting = kind != ""
+	if kind == "":
+		return
+	p.position = Vector2(vp.x / 2.0, -20.0)
+	p.emission_shape = CPUParticles2D.EMISSION_SHAPE_RECTANGLE
+	p.emission_rect_extents = Vector2(vp.x / 2.0 + 40.0, 4.0)
+	p.texture = _sky_tex(kind)
+	p.local_coords = false
+	p.color_ramp = null
+	match kind:
+		"rain":
+			p.amount = 160
+			p.lifetime = vp.y / 520.0 + 0.2
+			p.direction = Vector2(-0.25, 1.0)
+			p.spread = 2.0
+			p.gravity = Vector2.ZERO
+			p.initial_velocity_min = 520.0
+			p.initial_velocity_max = 600.0
+			p.rotation = 0.0
+			p.angle_min = -14.0
+			p.angle_max = -14.0
+			p.scale_amount_min = 0.8
+			p.scale_amount_max = 1.2
+			p.color = Color(0.85, 0.9, 1.0, 0.6)
+		"snow":
+			p.amount = 120
+			p.lifetime = vp.y / 45.0
+			p.direction = Vector2(0.1, 1.0)
+			p.spread = 20.0
+			p.gravity = Vector2.ZERO
+			p.initial_velocity_min = 35.0
+			p.initial_velocity_max = 60.0
+			p.angle_min = 0.0
+			p.angle_max = 0.0
+			p.scale_amount_min = 0.5
+			p.scale_amount_max = 1.2
+			p.color = Color(1, 1, 1, 0.85)
+		"petals", "leaves":
+			p.amount = 40
+			p.lifetime = vp.y / 50.0
+			p.direction = Vector2(0.5, 1.0)
+			p.spread = 30.0
+			p.gravity = Vector2.ZERO
+			p.initial_velocity_min = 40.0
+			p.initial_velocity_max = 70.0
+			p.angular_velocity_min = -90.0
+			p.angular_velocity_max = 90.0
+			p.angle_min = 0.0
+			p.angle_max = 360.0
+			p.scale_amount_min = 0.7
+			p.scale_amount_max = 1.3
+			p.color = Color(1.0, 0.75, 0.85, 0.9) if kind == "petals" else Color(0.95, 0.45, 0.15, 0.9)
+		"lanterns":   # 祭りの灯り：下から、ゆっくり上る温かい光
+			p.position = Vector2(vp.x / 2.0, vp.y + 10.0)
+			p.amount = 40
+			p.lifetime = vp.y / 30.0
+			p.direction = Vector2(0.0, -1.0)
+			p.spread = 15.0
+			p.gravity = Vector2.ZERO
+			p.initial_velocity_min = 22.0
+			p.initial_velocity_max = 38.0
+			p.angle_min = 0.0
+			p.angle_max = 0.0
+			p.scale_amount_min = 1.0
+			p.scale_amount_max = 1.6
+			p.color = Color(1.0, 0.75, 0.4, 0.9)
+	p.preprocess = p.lifetime   # 切り替えたときから、空いっぱいに降っている
+	p.restart()
+
+
+## 降るものの小さな絵（その場で作る）
+func _sky_tex(kind: String) -> Texture2D:
+	var img: Image
+	match kind:
+		"rain":
+			img = Image.create(2, 18, false, Image.FORMAT_RGBA8)
+			img.fill(Color(1, 1, 1, 1))
+		"snow", "lanterns":
+			var r := 3 if kind == "snow" else 5
+			img = Image.create(r * 2 + 1, r * 2 + 1, false, Image.FORMAT_RGBA8)
+			for y in r * 2 + 1:
+				for x in r * 2 + 1:
+					var d := Vector2(x - r, y - r).length() / float(r)
+					img.set_pixel(x, y, Color(1, 1, 1, clampf(1.2 - d, 0.0, 1.0)))
+		_:   # 花びら・葉：小さなだ円
+			img = Image.create(9, 6, false, Image.FORMAT_RGBA8)
+			for y in 6:
+				for x in 9:
+					var d := Vector2((x - 4) / 4.5, (y - 2.5) / 3.0).length()
+					img.set_pixel(x, y, Color(1, 1, 1, 1.0 if d < 1.0 else 0.0))
+	return ImageTexture.create_from_image(img)
 
 
 ## 景色が描かれる範囲の外形（左下から時計回りに、景色の右端まで）。
