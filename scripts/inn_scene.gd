@@ -580,6 +580,15 @@ func _update_hover() -> void:
 				text = "%s（なでる）" % pet["name"] if float(pet["pet_wait"]) <= 0.0 else str(pet["name"])
 				at = sp.position + Vector2(-10, -20)
 				break
+	if text == "":   # 従業員：名前と配置先（足もとの色と同じ色の名前）
+		for k in _staff_sprites.size():
+			var ssp := _staff_sprites[k]
+			if k < GameState.staff.size() and ssp.visible and _rect(ssp).has_point(p):
+				var m: Dictionary = GameState.staff[k]
+				var post := str(m.get("post", "back"))
+				text = "%s（%s・%s）" % [m["name"], m["role"], GameState.POSTS.get(post, {}).get("name", "")]
+				at = ssp.position + Vector2(-10, -20)
+				break
 	if text == "" and _stray and _stray.visible and _rect(_stray).has_point(p):
 		text = "迷い子（迎える？）"
 		at = _stray.position + Vector2(-10, -20)
@@ -816,11 +825,43 @@ func _sync_staff() -> void:
 		_wander(sp)
 
 
-## 装備が変わった従業員の絵を付け替える（遠征に出ている人は見えなくする）
+## 足もとの色の丸（配置先の色。game_state.gd の POSTS の color）
+var _mark_tex: Texture2D
+
+
+func _post_mark(sp: Sprite2D, post: String) -> void:
+	var mark: Sprite2D = sp.get_node_or_null("PostMark")
+	if mark == null:
+		if _mark_tex == null:
+			var w := 48
+			var h := 14
+			var img := Image.create(w, h, false, Image.FORMAT_RGBA8)
+			for y in h:
+				for x in w:
+					var d := Vector2((x - w / 2.0) / (w / 2.0), (y - h / 2.0) / (h / 2.0)).length()
+					img.set_pixel(x, y, Color(1, 1, 1, clampf((1.0 - d) * 2.0, 0.0, 1.0)))
+			_mark_tex = ImageTexture.create_from_image(img)
+		mark = Sprite2D.new()
+		mark.name = "PostMark"
+		mark.texture = _mark_tex
+		mark.show_behind_parent = true
+		sp.add_child(mark)
+	var tex_w := float(sp.get_meta("base_w", sp.texture.get_width() / maxi(1, sp.hframes)))
+	var tex_h := float(sp.texture.get_height() / maxi(1, sp.vframes))
+	var s := maxf(0.001, absf(sp.scale.x))
+	mark.scale = Vector2.ONE * (CHIBI_H * 0.55 / 48.0) / s
+	mark.position = Vector2(tex_w / 2.0, tex_h - 2.0 / s)
+	mark.modulate = GameState.POSTS.get(post, {}).get("color", Color(0.7, 0.7, 0.7))
+	mark.modulate.a = 0.7
+	mark.set_meta("post", post)
+
+
+## 装備が変わった従業員の絵を付け替える（遠征に出ている人は見えなくする）。足もとの色も配置に合わせる
 func _sync_equipment() -> void:
 	for i in _staff_sprites.size():
 		var sp := _staff_sprites[i]
 		sp.visible = not GameState.is_away(GameState.staff[i])
+		_post_mark(sp, str(GameState.staff[i].get("post", "back")))
 		var item: String = GameState.staff[i].get("item", "")
 		if sp.get_meta("item", "") == item:
 			continue

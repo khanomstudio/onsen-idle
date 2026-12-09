@@ -4209,6 +4209,17 @@ func _refresh_skins() -> void:
 
 # ---------------------------------------------------------------- 宣伝と知名度
 
+## 小さな色の丸（配置先の色の印）
+func _dot_icon(c: Color) -> Texture2D:
+	var n := 10
+	var img := Image.create(n, n, false, Image.FORMAT_RGBA8)
+	for y in n:
+		for x in n:
+			var d := Vector2(x - n / 2.0 + 0.5, y - n / 2.0 + 0.5).length() / (n / 2.0)
+			img.set_pixel(x, y, Color(c.r, c.g, c.b, clampf((1.0 - d) * 3.0, 0.0, 1.0)))
+	return ImageTexture.create_from_image(img)
+
+
 func _build_ad_panel() -> void:
 	_ad_panel = Panel.new()
 	_ad_panel.size = INN_SIZE
@@ -4811,7 +4822,8 @@ func _build_post_panel() -> void:
 		t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		t.add_theme_font_size_override("font_size", 12)
 		t.add_theme_color_override("font_pressed_color", Color(0.75, 0.3, 0.1))   # 選んでいる施設は文字の色を変える
-		t.tooltip_text = "%s：%s" % [GameState.POSTS[p]["name"], GameState.POSTS[p]["desc"]]
+		t.tooltip_text = "%s：%s（景色では、ここに置いた人の足もとにこの色の丸が出ます）" % [GameState.POSTS[p]["name"], GameState.POSTS[p]["desc"]]
+		t.icon = _dot_icon(GameState.POSTS[p].get("color", Color(0.7, 0.7, 0.7)))   # 景色の足もとの色と同じ
 		var post: String = p
 		t.pressed.connect(func(): _post_sel = post; _post_shown = ""; _refresh_posts())
 		tabs.add_child(t)
