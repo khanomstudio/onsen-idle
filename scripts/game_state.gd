@@ -286,7 +286,7 @@ func _ready() -> void:
 	load_game()
 	if not has_save():
 		opening = "name"   # はじめて遊ぶときは開業から
-		built = ["inn", "pool"]    # 温泉（露天風呂）つきで開業。最初の源泉は開業のときに掘る
+		built = ["inn"]    # 宿場だけで開業。お金をためて温泉（露天風呂）を建てると最初の源泉が湧く
 
 
 func _process(delta: float) -> void:
@@ -4700,7 +4700,7 @@ func new_game() -> void:
 	inn_name = ""
 	opening = "name"
 	opening_choices = []
-	built = ["inn", "pool"]   # はじめから露天風呂がある（開業で最初の源泉を掘る）
+	built = ["inn"]   # はじめは宿場だけ（温泉はお金をためて建てる）
 	revealed_more = false
 	era_previewed = false
 	spring_book = {}
