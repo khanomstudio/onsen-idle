@@ -82,6 +82,8 @@ var _tamed: Dictionary = {}   # 動物id → Sprite2D
 var wide := false   # 大きな画面（景色を左右に広げている）か。帯のときは空き地の施設を出さない
 var _annex_sprites: Dictionary = {}   # 普請の施設 id → Sprite2D（建てると出る。景色の左右の空き地）
 var _decos: Dictionary = {}   # 景色の飾り id → Sprite2D（宿が育つと増える）
+var _glows: Array[Sprite2D] = []   # 夜の灯り（石灯籠・宿の軒の提灯）。夜だけ灯る
+var _night_on := false
 
 ## 景色が育つ：宿の評判や代を重ねると、飾りが少しずつ増える。
 ## x は景色の左端からの位置（拡大後のpx）。need は [種類, 数]：stars（★）/ generation（代）/ book（図鑑の段）
@@ -109,6 +111,7 @@ var _paid_sum: Dictionary = {}      # 施設 → まだ出していない支払�
 const PAID_EVERY := 0.8
 var _steam_timer := 0.0
 var _rng := RandomNumberGenerator.new()
+const Settings := preload("res://scripts/settings.gd")
 var _hover: Label             # マウスを乗せた建物・客の名前
 const HOVER_NAMES := {"office": "雇用所", "inn": "宿場を開く", "shop": "お土産屋（見た目）", "pool": "露天風呂（評価）"}
 
@@ -172,6 +175,11 @@ void fragment() {
 		add_child(dsp)
 		_decos[d["id"]] = dsp
 	_sync_skins()
+	# 夜の灯り：石灯籠の火袋と、宿の提灯・行灯。足し算で光らせ、夜だけふわっと灯す
+	_glows.append(_make_glow(_decos["toro"], 0.5, 0.3, 26.0, Color(1.0, 0.7, 0.35)))
+	_glows.append(_make_glow(_inn, 0.14, 0.64, 22.0, Color(1.0, 0.6, 0.3)))   # 入口の左の提灯
+	_glows.append(_make_glow(_inn, 0.93, 0.66, 22.0, Color(1.0, 0.6, 0.3)))   # 右の提灯
+	_glows.append(_make_glow(_inn, 0.44, 0.30, 18.0, Color(1.0, 0.7, 0.4)))   # 二階の行灯
 	_hover = Label.new()
 	_hover.add_theme_font_size_override("font_size", 13)
 	_hover.add_theme_color_override("font_outline_color", Color(0.2, 0.12, 0.08))
@@ -234,6 +242,14 @@ func _process(delta: float) -> void:
 	if _sky_timer <= 0.0:
 		_sky_timer = 10.0
 		_sync_sky()
+		_sync_night()
+	if _night_on:   # 灯りのゆらぎ
+		var tm := Time.get_ticks_msec() / 1000.0
+		for k in _glows.size():
+			var g := _glows[k]
+			if g.visible:
+				var f := 0.85 + 0.1 * sin(tm * 2.3 + k * 1.7) + 0.05 * sin(tm * 7.1 + k)
+				g.scale = Vector2.ONE * float(g.get_meta("base", 1.0)) * f
 	# 湯気をゆらす
 	_steam_timer += delta
 	if _steam_timer >= 0.35:
@@ -257,12 +273,102 @@ func _process(delta: float) -> void:
 		_event_animal.offset.y = -absf(sin(Time.get_ticks_msec() / 150.0)) * 2.0
 
 
-## 空から降るもの：天気（雨・雪）を先に、なければ年中行事（花びら・紅葉・祭りの灯り）。見た目だけ
+## 空から降るもの：天気（雨・雪）を先に、なければ年中行事（花びら・紅葉・祭りの灯り）、
+## それもなければ季節の小さなもの（春は花びら・夏の夜は蛍・秋は落ち葉・冬は小雪を少しだけ）。見た目だけ
 func _sync_sky() -> void:
 	var kind: String = GameState.weather().get("fx", "")
 	if kind == "":
 		kind = str(GameState.season_event().get("fx", ""))
+	if kind == "":
+		kind = _season_ambient()
 	_apply_sky(kind)
+
+
+## 季節のふだんの粒（少なめ）。夏は夜だけ蛍、昼はなし
+func _season_ambient() -> String:
+	match GameState.Seasons.season_id(int(GameState.today()["month"])):
+		"spring":
+			return "petals_lite"
+		"summer":
+			return "fireflies" if _is_night() else ""
+		"autumn":
+			return "leaves_lite"
+		_:
+			return "snow_lite"
+
+
+func _is_night() -> bool:
+	if not Settings.get_value("day_night"):
+		return false
+	var tm := Time.get_time_dict_from_system()
+	var h := float(tm["hour"]) + float(tm["minute"]) / 60.0
+	return h >= 18.5 or h < 5.0
+
+
+## 夜の灯りをつける・消す（ふわっと）
+func _sync_night() -> void:
+	var on := _is_night()
+	for g in _glows:
+		var parent := g.get_parent() as Sprite2D
+		_place_glow(g, parent)
+		var show := on and parent != null and parent.visible
+		if show and not g.visible:
+			g.visible = true
+			g.modulate.a = 0.0
+			create_tween().tween_property(g, "modulate:a", 1.0, 2.0)
+		elif not show and g.visible:
+			g.visible = false
+	_night_on = on
+
+
+var _glow_sh: Shader
+
+
+func _glow_shader() -> Shader:
+	if _glow_sh == null:
+		_glow_sh = Shader.new()
+		_glow_sh.code = "shader_type canvas_item;\nuniform vec4 glow : source_color;\nvoid fragment() {\n\tCOLOR = vec4(glow.rgb, texture(TEXTURE, UV).a * glow.a * COLOR.a);\n}\n"
+	return _glow_sh
+
+
+## 灯りを親の絵の上の決まった割合の所に置く（絵の差し替え・拡大縮小に合わせて毎回はかり直す）
+func _place_glow(g: Sprite2D, parent: Sprite2D) -> void:
+	if parent == null or parent.texture == null:
+		return
+	var at: Vector3 = g.get_meta("at")
+	var tex_size := parent.texture.get_size()
+	tex_size.x /= maxi(1, parent.hframes)
+	var pos := Vector2(tex_size.x * at.x, tex_size.y * at.y)
+	if parent.centered:
+		pos -= tex_size / 2.0
+	g.position = pos
+	var sc := maxf(0.001, absf(parent.scale.x))
+	var base := at.z * 2.0 / 64.0 / sc
+	g.set_meta("base", base)
+	g.scale = Vector2.ONE * base
+
+
+## 灯りの光（中が明るく、外へ薄れる丸）。景色を暗くする色（夜）がかかっても灯って見えるよう、色は self_modulate に。parent の絵の (fx, fy) 割合の所に、半径 r で置く
+func _make_glow(parent: Sprite2D, fx: float, fy: float, r: float, color: Color) -> Sprite2D:
+	var size := 64
+	var img := Image.create(size, size, false, Image.FORMAT_RGBA8)
+	for y in size:
+		for x in size:
+			var d := Vector2(x - size / 2.0, y - size / 2.0).length() / (size / 2.0)
+			var a := clampf(1.0 - d, 0.0, 1.0)
+			img.set_pixel(x, y, Color(1, 1, 1, a * a))
+	var g := Sprite2D.new()
+	g.texture = ImageTexture.create_from_image(img)
+	# 夜は景色ぜんたいに暗い色がかかる（main.gd）。灯りまで暗くならないよう、かかった色を無視して描く
+	var mat := ShaderMaterial.new()
+	mat.shader = _glow_shader()
+	mat.set_shader_parameter("glow", Color(color.r, color.g, color.b, 0.85))
+	g.material = mat
+	g.set_meta("at", Vector3(fx, fy, r))
+	g.visible = false
+	g.z_index = 1
+	parent.add_child(g)
+	return g
 
 
 func _apply_sky(kind: String) -> void:
@@ -278,6 +384,9 @@ func _apply_sky(kind: String) -> void:
 	p.position = Vector2(vp.x / 2.0, -20.0)
 	p.emission_shape = CPUParticles2D.EMISSION_SHAPE_RECTANGLE
 	p.emission_rect_extents = Vector2(vp.x / 2.0 + 40.0, 4.0)
+	var lite := kind.ends_with("_lite")   # 季節のふだんの粒：少なめに
+	if lite:
+		kind = kind.trim_suffix("_lite")
 	p.texture = _sky_tex(kind)
 	p.local_coords = false
 	p.color_ramp = null
@@ -338,6 +447,27 @@ func _apply_sky(kind: String) -> void:
 			p.scale_amount_min = 1.0
 			p.scale_amount_max = 1.6
 			p.color = Color(1.0, 0.75, 0.4, 0.9)
+		"fireflies":   # 蛍：景色の下のほうを、ふわふわ明滅しながら漂う
+			p.position = Vector2(vp.x / 2.0, vp.y - 40.0)
+			p.emission_rect_extents = Vector2(vp.x / 2.0, 30.0)
+			p.amount = 18
+			p.lifetime = 6.0
+			p.direction = Vector2(0.0, -1.0)
+			p.spread = 180.0
+			p.gravity = Vector2.ZERO
+			p.initial_velocity_min = 4.0
+			p.initial_velocity_max = 12.0
+			p.angle_min = 0.0
+			p.angle_max = 0.0
+			p.scale_amount_min = 0.5
+			p.scale_amount_max = 0.9
+			p.color = Color(0.75, 1.0, 0.45, 1.0)
+			var ramp := Gradient.new()   # ふっと灯って、消える
+			ramp.offsets = PackedFloat32Array([0.0, 0.2, 0.45, 0.6, 0.85, 1.0])
+			ramp.colors = PackedColorArray([Color(1, 1, 1, 0), Color(1, 1, 1, 1), Color(1, 1, 1, 0.2), Color(1, 1, 1, 0.9), Color(1, 1, 1, 0.3), Color(1, 1, 1, 0)])
+			p.color_ramp = ramp
+	if lite:
+		p.amount = maxi(6, p.amount / 4)
 	p.preprocess = p.lifetime   # 切り替えたときから、空いっぱいに降っている
 	p.restart()
 
@@ -349,8 +479,8 @@ func _sky_tex(kind: String) -> Texture2D:
 		"rain":
 			img = Image.create(2, 18, false, Image.FORMAT_RGBA8)
 			img.fill(Color(1, 1, 1, 1))
-		"snow", "lanterns":
-			var r := 3 if kind == "snow" else 5
+		"snow", "lanterns", "fireflies":
+			var r := 3 if kind != "lanterns" else 5
 			img = Image.create(r * 2 + 1, r * 2 + 1, false, Image.FORMAT_RGBA8)
 			for y in r * 2 + 1:
 				for x in r * 2 + 1:
