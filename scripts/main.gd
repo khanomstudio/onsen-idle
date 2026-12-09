@@ -4255,7 +4255,7 @@ func _build_ad_panel() -> void:
 		row.add_child(b)
 		_ad_buttons.append(b)
 	var hint := Label.new()
-	hint.text = "知名度が高いほど客がよく来て（最大+50%）、名物客も来やすくなります。放っておくと少しずつ下がり、代を譲ると半分残ります。宣伝を打つと「腕」がたまって宣伝Lvが上がり、知名度が上がりやすく・下がりにくくなります（Lvは下がらず、代を越えて残る）"
+	hint.text = "知名度が高いほど客がよく来て（最大+50%）、名物客も来やすくなります。知名度は下がりません。宿を開けているだけで（留守の間も）★に応じた所まで少しずつ上がり、宣伝を打つとその先まで上げられます。代を譲ってもそのまま残ります。宣伝を打つと「腕」がたまって宣伝Lvが上がり、宣伝の効き目と自然に上がる速さが増えます（Lvも下がらず、代を越えて残る）"
 	hint.add_theme_font_size_override("font_size", 11)
 	hint.autowrap_mode = TextServer.AUTOWRAP_ARBITRARY
 	hint.modulate = Color(1, 1, 1, 0.75)
@@ -4271,7 +4271,7 @@ func _refresh_ads() -> void:
 	var lv := GameState.ad_level()
 	var nxt := GameState.Ads.next_at(GameState.ad_points)
 	_ad_fame.text = "　宣伝Lv%d%s　知名度 %d / %d（客 +%d%%・名物客 ×%.2f）" % [lv, "（次まであと%d）" % (nxt - GameState.ad_points) if nxt > 0 else "（最高）", int(GameState.fame), int(GameState.Ads.MAX), int(round(GameState.fame_visit() * 100.0)), GameState.fame_famous()]
-	_ad_fame.tooltip_text = "宣伝Lvは宣伝を打つほど上がり、下がりません（代を越えて残る）。Lv1つごとに、知名度の上がる量 +10%%・下がりにくさ +15%%\nいま：上がる量 +%d%%・半分になるまで %d分" % [int(GameState.Ads.LV_FAME * (lv - 1) * 100), int(GameState.fame_half_life() / 60.0)]
+	_ad_fame.tooltip_text = "宣伝Lvは宣伝を打つほど上がり、下がりません（代を越えて残る）。Lv1つごとに、宣伝の効き目 +10%%・自然に上がる速さ +15%%\nいま：宣伝の効き目 +%d%%・自然に %d まで、1分に %.1f ずつ上がる" % [int(GameState.Ads.LV_FAME * (lv - 1) * 100), int(GameState.fame_natural_cap()), GameState.fame_grow_per_min()]
 	_ad_fame.mouse_filter = Control.MOUSE_FILTER_PASS
 	_ad_bar.value = GameState.fame
 	var list := GameState.ad_methods()
@@ -4900,7 +4900,7 @@ func _refresh_posts() -> void:
 		parts.append("%s+%d%%" % [GameState.POSTS[p]["name"], int(round(GameState.post_bonus(p) * 100.0))])
 	_post_summary.text = "　" + "・".join(parts) + "・防衛の力 %d" % int(GameState.defense_power())
 	if not GameState.raid.is_empty():
-		_post_summary.text = "　襲撃：%s（%d波目・強さ%d）こちら%d" % [GameState.raid["enemy"]["name"], int(GameState.raid["wave"]) + 1, int(GameState.raid_strength(int(GameState.raid["wave"]))), int(GameState.defense_power())]
+		_post_summary.text = "　腕試し：%s（%d波目・強さ%d）こちら%d" % [GameState.raid["enemy"]["name"], int(GameState.raid["wave"]) + 1, int(GameState.raid_strength(int(GameState.raid["wave"]))), int(GameState.defense_power())]
 	# 持ち場のLv：ここで働く人は、このLvまでしか上がらない
 	var fac := GameState.fac_of_post(_post_sel)
 	_post_fac_button.visible = fac != ""
@@ -5371,9 +5371,9 @@ func _on_raid_changed(phase: String) -> void:
 		"warn":
 			_show_notice("%sが来ます！ 防衛に人を回しましょう（「配置」から）" % name_)
 		"clear":
-			_show_notice("襲撃を守りきった！ ご褒美が入りました")
+			_show_notice("腕試しで守りきった！ ご褒美が入りました")
 		"lost":
-			_show_notice("襲撃に押し切られた…売上が少し減りました")
+			_show_notice("腕試しは相手の勝ち。何も失わず、防衛の人のいい稽古になりました")
 
 
 func _on_bustle_changed(on: bool) -> void:

@@ -178,7 +178,7 @@ var spouses: Dictionary = {}        # 夫婦（その代だけ）：名前 → �
 var _bond_tick := 0.0
 var annexes: Array = []             # 建てた施設（普請、annexes.gd）。代を越えて残る
 var ad_points: int = 0              # 宣伝の腕（宣伝Lvのもと）。下がらず、代を越えて残る
-var fame: float = 0.0               # 知名度（0〜Ads.MAX）。宣伝で上がり、少しずつ下がる。代を越えて半分残る
+var fame: float = 0.0               # 知名度（0〜Ads.MAX）。自然に少しずつ上がり、宣伝でさらに上がる。下がらず、代を越えて残る
 var pets: Array = []                # 飼っている子 {species, name, bond, pet_wait, feed_wait}。代を越えて残る
 var stray: String = ""              # 軒下で待っている迷い子（species）。迎えるか見送るまで残る
 var stray_done: bool = false        # この代の迷い子はもう来た
@@ -468,8 +468,8 @@ const POSTS := {
 	"food": {"name": "食事", "stat": "器用", "desc": "お食事"},
 	"stay": {"name": "宿泊", "stat": "愛想", "desc": "宿泊"},
 	"shop": {"name": "お土産屋", "stat": "知恵", "desc": "お土産"},
-	"guard": {"name": "見張り", "stat": "知恵", "desc": "襲撃を早く見つけて勢いを削る・動物のご褒美"},
-	"defense": {"name": "防衛", "stat": "胆力", "desc": "襲撃を迎え撃つ（攻撃と守り）"},
+	"guard": {"name": "見張り", "stat": "知恵", "desc": "腕試しの相手を早く見つけて勢いを削る・動物のご褒美"},
+	"defense": {"name": "防衛", "stat": "胆力", "desc": "腕試しで迎え撃つ（攻撃と守り）。負けても何も失わない"},
 	"back": {"name": "裏方", "stat": "", "desc": "役割の仕事だけ"},
 }
 const POST_PER := 0.025      # 能力50・Lv1の人1人ぶんの上乗せ
@@ -725,9 +725,10 @@ func _tick_raid(delta: float) -> void:
 		raid["left"] = Raids.WAVE_SEC
 		raid_changed.emit("wave")
 	else:
-		var loss := minf(coins, rate() * Raids.LOSS_SEC)
-		coins -= loss
-		jot("%sの%d波目に押し切られた。売上が%d円へった" % [name_, wave + 1, int(loss)])
+		for m in staff:   # 負けても何も失わない。防衛の人にはいい稽古になる
+			if m.get("post", "") == "defense" and not is_away(m):
+				_gain_xp(m, Raids.LOSE_XP_SEC)
+		jot("腕試し：%sの%d波目で、今回は相手が一枚上手だった。けが人も損もなし。防衛の人にはいい稽古になった" % [name_, wave + 1])
 		raid = {}
 		raid_changed.emit("lost")
 
@@ -738,16 +739,16 @@ func start_raid() -> void:
 	raid = {"enemy": enemy, "phase": "warn", "wave": 0, "left": Raids.WARN_SEC if watch else Raids.WARN_SEC_NONE}
 	_raid_wait = 0.0
 	if watch:
-		jot("見張りが%sを見つけた！ 防衛に人を回して迎え撃とう" % enemy["name"])
+		jot("腕試し：見張りが%sを見つけた！ 防衛に人を回して迎え撃とう（負けても何も失わない）" % enemy["name"])
 	else:
-		jot("%sが襲ってきた！（見張りがいなかった）" % enemy["name"])
+		jot("腕試し：%sがやってきた！（見張りがいなかった。負けても何も失わない）" % enemy["name"])
 	raid_changed.emit("warn")
 
 
 # ---------------------------------------------------------------- 宣伝と知名度（決まりは ads.gd）
 
 func _tick_fame(delta: float) -> void:
-	fame *= pow(0.5, delta / fame_half_life())
+	_grow_fame(delta)
 	for k in _ad_ready.keys():
 		_ad_ready[k] = float(_ad_ready[k]) - delta
 		if _ad_ready[k] <= 0.0:
@@ -820,9 +821,21 @@ func ad_level() -> int:
 	return Ads.level(ad_points)
 
 
-## 知名度が半分になるまでの秒数（宣伝Lvが高いほど長い）
-func fame_half_life() -> float:
-	return Ads.HALF_LIFE * (1.0 + Ads.LV_HALF * (ad_level() - 1) + annex_effect("fame_keep"))
+## 知名度が自然に上がる上限（★が増えるほど高い）。宣伝ならこれを越えて MAX まで上がる
+func fame_natural_cap() -> float:
+	return minf(Ads.MAX, Ads.NATURAL_BASE + Ads.NATURAL_STAR * stars())
+
+
+## 知名度が自然に上がる量（1分あたり。宣伝Lv・鐘つき堂で速くなる）
+func fame_grow_per_min() -> float:
+	return Ads.GROW * (1.0 + Ads.LV_GROW * (ad_level() - 1) + annex_effect("fame_keep"))
+
+
+## 知名度を自然に上げる（上限まで。上限より上にあるときは何もしない＝下がらない）
+func _grow_fame(seconds: float) -> void:
+	var cap := fame_natural_cap()
+	if fame < cap:
+		fame = minf(cap, fame + fame_grow_per_min() * seconds / 60.0)
 
 
 # ---------------------------------------------------------------- 宿の図鑑
@@ -1693,7 +1706,7 @@ func advertise(i: int) -> bool:
 	var before := ad_level()
 	ad_points += int(Ads.POINTS[mini(i, Ads.POINTS.size() - 1)])
 	if ad_level() > before:
-		jot("宣伝の腕が上がった：宣伝Lv%d（知名度の上がり +%d%%・下がりにくさ +%d%%）" % [ad_level(), int(Ads.LV_FAME * (ad_level() - 1) * 100), int(Ads.LV_HALF * (ad_level() - 1) * 100)], true)
+		jot("宣伝の腕が上がった：宣伝Lv%d（宣伝の効き目 +%d%%・自然に上がる速さ +%d%%）" % [ad_level(), int(Ads.LV_FAME * (ad_level() - 1) * 100), int(Ads.LV_GROW * (ad_level() - 1) * 100)], true)
 	save_game()
 	changed.emit()
 	return true
@@ -3120,7 +3133,7 @@ func _reset_generation() -> void:
 	spouses = {}
 	stray_done = false
 	_stray_wait = -1.0
-	fame *= 0.5   # 新しい代にも、宿の名前は半分くらい覚えられている
+	# 知名度は代を越えてそのまま残る（下がらない）
 	policy = ""
 	policy_changes = 0
 	dish = ""
@@ -4821,7 +4834,7 @@ func load_game() -> void:
 	if not found.is_empty():
 		offline_spring = found["name"]
 	offline_away = away
-	fame *= pow(0.5, away / fame_half_life())
+	_grow_fame(away)   # 留守の間も、評判は少しずつ広がる
 	_tick_requests(away)
 	for p in pets:
 		p["pet_wait"] = maxf(0.0, float(p["pet_wait"]) - away)

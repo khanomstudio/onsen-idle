@@ -1,21 +1,24 @@
 extends RefCounted
 ## 宣伝と知名度の決まりごと。
-## 知名度（0〜MAX）は宣伝で上がり、放っておくと少しずつ下がる（半分になるまで HALF_LIFE 秒）。
+## 知名度（0〜MAX）は下がらない。宿を開けているだけで、自然に上がる上限（NATURAL_BASE + ★×NATURAL_STAR）まで
+## ゆっくり上がり（1分に GROW。留守の間も上がる）、宣伝を打てば上限を越えて MAX まで上げられる。代を越えても残る。
 ## 知名度が高いほど客がよく来て（最大 +VISIT_MAX）、名物客も来やすい。宣伝のしかたは時代ごとに3つ。
 ## 値段は「収入の目安 × sec 秒ぶん」、同じ宣伝は COOLDOWN 秒たたないと打てない。
 
 const MAX := 100.0
-const HALF_LIFE := 1800.0
+const GROW := 1.0                # 1分に自然に上がる量
+const NATURAL_BASE := 25.0       # 自然に上がる上限：これ + ★×NATURAL_STAR
+const NATURAL_STAR := 10.0
 const VISIT_MAX := 0.5
 const FAMOUS_MAX := 1.0          # 知名度100で名物客の来る確率 ×2
 const COOLDOWN := 180.0
 
 # 宣伝Lv：宣伝を打つたびに宣伝の腕（点）がたまり、Lvが上がる。下がらず、代を越えて残る。
-# Lv1つごとに、知名度の上がる量 +LV_FAME、下がりにくさ（半分になるまでの時間）+LV_HALF
+# Lv1つごとに、宣伝で知名度の上がる量 +LV_FAME、自然に上がる速さ +LV_GROW
 const POINTS := [1, 2, 4]          # 安い宣伝・ふつう・高い宣伝で、たまる点
 const LEVEL_AT := [0, 3, 8, 15, 25, 40, 60, 85, 115, 150]   # この点でLv1, 2, … 10
 const LV_FAME := 0.1
-const LV_HALF := 0.15
+const LV_GROW := 0.15
 
 
 static func level(points: int) -> int:
