@@ -4320,11 +4320,12 @@ func _apply_daylight() -> void:
 	Sfx.set_night(hour >= 19.5 or hour < 5.0)
 	if Settings.get_value("day_night"):
 		c = daylight_at(hour)
-	_scene.modulate = c
+	var tint: Color = GameState.era().get("tint", Color(1, 1, 1))   # 時代の空気（eras.gd の tint）
+	_scene.modulate = c * tint
 	_apply_seasonal_bg(hour)
 	if _big_bg:
-		# 季節×時間の背景は絵そのものが夕方・夜なので、色はかけない（紙の縁だけ）
-		_big_bg.modulate = Color(1, 1, 1) if _bg_key != "" else c
+		# 季節×時間の背景は絵そのものが夕方・夜なので、時刻の色はかけない（時代の色だけ）
+		_big_bg.modulate = tint if _bg_key != "" else c * tint
 
 
 # ---------------------------------------------------------------- 女将の日記

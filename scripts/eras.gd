@@ -11,22 +11,23 @@ extends RefCounted
 ## 初代は、オートで遊んでおよそ1時間で目標に届くように合わせてある（Steam の2時間以内に代替わりを見せる）。
 ## 測り方は tools/simulate.tscn（README の「初代の長さを測る」）。
 
+## tint：景色にうすくかける色（時代の空気。戦国は古い紙の色、宇宙は青く暗く）
 const ERAS := [
-	{"name": "戦国", "title": "戦国の湯治場", "goal": {"stars": 4, "springs": 4, "earned": 6000000.0},
+	{"name": "戦国", "tint": Color(1.0, 0.95, 0.86), "title": "戦国の湯治場", "goal": {"stars": 4, "springs": 4, "earned": 6000000.0},
 		"desc": "合戦帰りの武将や足軽が傷を癒しに来る"},
-	{"name": "江戸", "title": "街道の湯宿", "goal": {"stars": 5, "springs": 5, "earned": 3.0e7},
+	{"name": "江戸", "tint": Color(1.0, 0.97, 0.9), "title": "街道の湯宿", "goal": {"stars": 5, "springs": 5, "earned": 3.0e7},
 		"desc": "旅人や飛脚、浮世絵師でにぎわう湯治場ブーム"},
-	{"name": "明治", "title": "ハイカラな温泉旅館", "goal": {"stars": 5, "springs": 5, "earned": 3.0e8},
+	{"name": "明治", "tint": Color(1.0, 0.96, 0.92), "title": "ハイカラな温泉旅館", "goal": {"stars": 5, "springs": 5, "earned": 3.0e8},
 		"desc": "鉄道が通り、文豪やハイカラさんが来る"},
-	{"name": "大正・昭和", "title": "銀幕の湯の町", "goal": {"stars": 5, "springs": 5, "earned": 1.0e9},
+	{"name": "大正・昭和", "tint": Color(0.97, 0.95, 0.9), "title": "銀幕の湯の町", "goal": {"stars": 5, "springs": 5, "earned": 1.0e9},
 		"desc": "ラジオと映画の時代。機械で深く掘れるようになる"},
-	{"name": "現代", "title": "人気の温泉宿", "goal": {"stars": 5, "springs": 5, "earned": 3.0e9},
+	{"name": "現代", "tint": Color(1, 1, 1), "title": "人気の温泉宿", "goal": {"stars": 5, "springs": 5, "earned": 3.0e9},
 		"desc": "家族連れ、会社員、外国人観光客。サウナブーム"},
-	{"name": "近未来", "title": "全自動の湯", "goal": {"stars": 5, "springs": 5, "earned": 3.0e10},
+	{"name": "近未来", "tint": Color(0.92, 0.97, 1.0), "title": "全自動の湯", "goal": {"stars": 5, "springs": 5, "earned": 3.0e10},
 		"desc": "ロボットやアンドロイドが働き、泊まりに来る"},
-	{"name": "宇宙", "title": "軌道上のスパ", "goal": {"stars": 5, "springs": 5, "earned": 3.0e11},
+	{"name": "宇宙", "tint": Color(0.8, 0.84, 1.0), "title": "軌道上のスパ", "goal": {"stars": 5, "springs": 5, "earned": 3.0e11},
 		"desc": "宇宙人や宇宙飛行士が無重力の湯につかる"},
-	{"name": "時空の果て", "title": "最初の源泉", "goal": {"stars": 5, "springs": 5, "earned": 3.0e12},
+	{"name": "時空の果て", "tint": Color(0.95, 0.87, 1.0), "title": "最初の源泉", "goal": {"stars": 5, "springs": 5, "earned": 3.0e12},
 		"desc": "あらゆる時代の人が集まる。最初の源泉はここにある"},
 ]
 

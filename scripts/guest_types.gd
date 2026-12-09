@@ -1,6 +1,6 @@
 extends RefCounted
 ## 客のタイプ。1組の客が来るたびに1つ決まり、好きな施設にお金を多めに使う（1組が使う合計は変わらない）。
-## 宿の方針・年中行事・天気で、来やすいタイプが変わる。押さなくても、宿の様子に合った客が来る。
+## 時代・宿の方針・年中行事・天気で、来やすいタイプが変わる。押さなくても、宿の様子に合った客が来る。
 ##   pref   … 施設ごとの好み（支払いの割り振りに掛ける）
 ##   party  … 何人で来るか [最小, 最大]
 ##   kinds  … 景色を歩く水彩の客の種類（inn_scene.gd の GUEST_WC）
@@ -34,6 +34,17 @@ const BY_EVENT := {
 	"hanami": {"couple": 1.5, "foreign": 1.3}, "momiji": {"solo": 1.5, "couple": 1.3}, "tsukimi": {"couple": 1.5},
 	"christmas": {"couple": 2.0}, "yukimatsuri": {"toji": 1.5, "foreign": 1.4},
 }
+## 時代（eras.gd の順。0＝戦国）。時代が進むと、来る客の顔ぶれが変わる
+const BY_ERA := [
+	{"toji": 2.0, "solo": 1.3, "couple": 0.6},              # 戦国：傷を癒す湯治客
+	{"solo": 1.8, "toji": 1.3},                             # 江戸：街道の旅人
+	{"foreign": 1.6, "couple": 1.2},                        # 明治：ハイカラな客・外国人
+	{"family": 1.6, "couple": 1.5},                         # 大正・昭和：家族旅行・新婚旅行
+	{"family": 1.3, "foreign": 1.5, "solo": 1.2},           # 現代：家族連れ・観光客・サウナ好き
+	{"foreign": 1.8, "toji": 0.7},                          # 近未来：ロボットやアンドロイド
+	{"foreign": 2.5, "family": 0.8},                        # 宇宙：宇宙人や飛行士
+	{"toji": 1.3, "solo": 1.3, "foreign": 1.3, "family": 1.3, "couple": 1.3},   # 時空の果て：あらゆる時代の人
+]
 ## 天気（seasons.gd の WEATHERS の id）
 const BY_WEATHER := {"yuki": {"toji": 1.5}, "ame": {"solo": 1.2}, "hare": {"family": 1.2}}
 
@@ -53,6 +64,7 @@ static func weights(era_index: int, policy: String, event_id: String, weather_id
 		w *= float(BY_POLICY.get(policy, {}).get(id, 1.0))
 		w *= float(BY_EVENT.get(event_id, {}).get(id, 1.0))
 		w *= float(BY_WEATHER.get(weather_id, {}).get(id, 1.0))
+		w *= float(BY_ERA[clampi(era_index, 0, BY_ERA.size() - 1)].get(id, 1.0))
 		out[id] = w
 	return out
 
