@@ -10,6 +10,7 @@ const DEFAULTS := {
 	"day_night": true,         # 時刻で景色の明るさを変える
 	"ambient": true,           # 湯の流れる音・夜の虫の声
 	"bgm": true,               # BGM（art/bgm/main.ogg があるとき）
+	"jackpot": true,           # 珍しい出来事で「大当たり」の演出を出す
 }
 const LABELS := {
 	"always_on_top": "いつも手前に表示する",
@@ -19,6 +20,7 @@ const LABELS := {
 	"day_night": "昼と夜で景色の明るさを変える",
 	"ambient": "環境音（湯の音・夜の虫の声）を流す",
 	"bgm": "BGMを流す（曲のファイルがあるとき）",
+	"jackpot": "珍しい出来事で「大当たり」の演出を出す",
 }
 
 
