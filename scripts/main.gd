@@ -293,6 +293,7 @@ func _ready() -> void:
 		var ev := GameState.season_event()
 		if not ev.is_empty():
 			t = "いまは%s！　" % ev["name"] + t
+		Sfx.play("furin")   # 新しい一日：風鈴
 		_show_notice(t))
 	GameState.era_preview.connect(func(t): _show_notice("予告：" + t))
 	GameState.title_earned.connect(func(def): _show_notice("宿に「%s」の称号が付いた！ 看板に出ます" % def["name"]))

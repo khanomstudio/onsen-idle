@@ -29,6 +29,10 @@ func _ready() -> void:
 	_streams["chime"] = _load_or("chime", func(): return _tones([[1047.0, 0.0, 0.6], [1319.0, 0.09, 0.6], [1568.0, 0.18, 0.7], [2093.0, 0.27, 0.9]], 0.3))
 	_streams["taiko"] = _load_or("taiko", func(): return _drum(0.5))
 	_streams["pop"] = _load_or("pop", func(): return _tones([[880.0, 0.0, 0.08], [1320.0, 0.03, 0.1]], 0.3))
+	_streams["tick"] = _load_or("tick", func(): return _tones([[2400.0, 0.0, 0.012]], 0.25))
+	_streams["jackpot"] = _load_or("jackpot", func(): return _tones([[784.0, 0.0, 0.25], [988.0, 0.08, 0.25], [1175.0, 0.16, 0.25], [1568.0, 0.24, 0.5], [1976.0, 0.24, 0.5], [2349.0, 0.4, 0.9], [3136.0, 0.4, 0.9]], 0.35))
+	_streams["furin"] = _load_or("furin", func(): return _tones([[2637.0, 0.0, 0.9], [3951.0, 0.0, 0.5], [2793.0, 0.35, 0.8]], 0.2))
+	_streams["hyoshigi"] = _load_or("hyoshigi", func(): return _clack([0.0, 0.18], 0.4))
 	for i in 6:
 		var p := AudioStreamPlayer.new()
 		p.volume_db = VOLUME_DB
@@ -41,7 +45,7 @@ func _ready() -> void:
 	refresh_loops()
 
 
-## 名前の音を鳴らす（"coin" / "chime" / "taiko" / "pop"）
+## 名前の音を鳴らす（"coin" / "chime" / "taiko" / "pop" / "tick" / "jackpot" / "furin" / "hyoshigi"）
 func play(name_: String, volume_offset := 0.0) -> void:
 	if not enabled or not _streams.has(name_):
 		return
@@ -86,6 +90,20 @@ func _tones(parts: Array, gain: float) -> AudioStreamWAV:
 			var t := float(i - start) / RATE
 			var env := exp(-t / decay) * minf(1.0, t * 400.0)
 			buf[i] += sin(TAU * f * t) * env + 0.3 * sin(TAU * f * 2.01 * t) * env * exp(-t / (decay * 0.5))
+	return _to_wav(buf, gain)
+
+
+## 拍子木：かたい木を打ち合わせる「カン、カン」。times は打つ時刻（秒）
+func _clack(times: Array, gain: float) -> AudioStreamWAV:
+	var n := int((float(times[-1]) + 0.25) * RATE)
+	var buf := PackedFloat32Array()
+	buf.resize(n)
+	for t0 in times:
+		var s := int(float(t0) * RATE)
+		for j in range(0, mini(int(0.2 * RATE), n - s)):
+			var t := float(j) / RATE
+			var env := exp(-t / 0.025)
+			buf[s + j] += (sin(TAU * 1250.0 * t) + 0.6 * sin(TAU * 2730.0 * t) + 0.4 * (randf() * 2.0 - 1.0) * exp(-t / 0.004)) * env
 	return _to_wav(buf, gain)
 
 
@@ -140,6 +158,8 @@ func set_night(on: bool) -> void:
 		return
 	_night = on
 	refresh_loops()
+	if on:
+		play("hyoshigi", -4.0)   # 夜回りの拍子木（火の用心）
 
 
 ## 設定に合わせて、環境音とBGMを流す・止める
@@ -205,3 +225,4 @@ func _make_mushi() -> AudioStreamWAV:
 				buf[s + j] += sin(TAU * f * t) * sin(PI * t / 0.03)
 		t0 += pulses * 0.05 + randf_range(0.4, 1.2)
 	return _to_wav(buf, 0.35)
+

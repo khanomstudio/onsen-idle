@@ -109,6 +109,7 @@ var _paid_sum: Dictionary = {}      # 施設 → まだ出していない支払�
 const PAID_EVERY := 0.8
 var _steam_timer := 0.0
 var _rng := RandomNumberGenerator.new()
+const Settings := preload("res://scripts/settings.gd")
 var _hover: Label             # マウスを乗せた建物・客の名前
 const HOVER_NAMES := {"office": "雇用所", "inn": "宿場を開く", "shop": "お土産屋（見た目）", "pool": "露天風呂（評価）"}
 
@@ -191,6 +192,7 @@ void fragment() {
 	Events.started.connect(func(_ev): _sync_event(); Sfx.play("pop"))
 	GameState.bustle_changed.connect(_on_bustle_changed)
 	GameState.raid_changed.connect(_on_raid_changed)
+	GameState.journal_added.connect(func(e): if e.get("rare", false): jackpot(str(e["text"])))
 	Events.ended.connect(func(_ev, _r): _sync_event(); _sync_tamed())
 	Events.rewarded.connect(_on_rewarded)
 	GameState.staff_leveled.connect(_on_staff_leveled)
@@ -1056,6 +1058,105 @@ func _pose(sp: Sprite2D, frame: int) -> void:
 
 
 # ---------------------------------------------------------------- 演出
+
+const JACKPOT_SYMBOLS := ["湯", "福", "宝", "桜", "月", "鶴", "富"]
+const JACKPOT_GAP := 45.0           # 続けて出さない間隔（秒）
+var _jackpot_last := -1000.0
+
+
+## 大当たり：珍しい出来事（日誌の ✦）があると、宿の上で3つの札がくるくる回り、
+## 左から順に止まってそろう。そろったら「大当たり！」と出来事を出す。見るだけの演出で、押さなくてよい
+func jackpot(text: String) -> void:
+	if not Settings.get_value("jackpot"):
+		return
+	var now := Time.get_ticks_msec() / 1000.0
+	if now - _jackpot_last < JACKPOT_GAP:
+		return
+	_jackpot_last = now
+	var win: String = JACKPOT_SYMBOLS[_rng.randi_range(0, JACKPOT_SYMBOLS.size() - 1)]
+	var box := Control.new()
+	box.z_index = 20
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box.position = _inn.position + Vector2(_size(_inn).x * 0.5 - 66, -84)
+	add_child(box)
+	var bg := Panel.new()
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.22, 0.1, 0.06, 0.92)
+	sb.border_color = Color(1.0, 0.8, 0.3)
+	sb.set_border_width_all(2)
+	sb.set_corner_radius_all(8)
+	bg.add_theme_stylebox_override("panel", sb)
+	bg.size = Vector2(132, 52)
+	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box.add_child(bg)
+	var reels: Array[Label] = []
+	for k in 3:
+		var l := Label.new()
+		l.text = JACKPOT_SYMBOLS[_rng.randi_range(0, JACKPOT_SYMBOLS.size() - 1)]
+		l.add_theme_font_size_override("font_size", 28)
+		l.add_theme_color_override("font_color", Color(1.0, 0.95, 0.8))
+		l.add_theme_color_override("font_outline_color", Color(0.5, 0.15, 0.05))
+		l.add_theme_constant_override("outline_size", 4)
+		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		l.size = Vector2(40, 44)
+		l.position = Vector2(6 + 41 * k, 2)
+		box.add_child(l)
+		reels.append(l)
+	box.scale = Vector2(0.6, 0.6)
+	box.pivot_offset = Vector2(66, 26)
+	var tw := create_tween()
+	tw.tween_property(box, "scale", Vector2.ONE, 0.25).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	var stops := [0.9, 1.4, 2.1]   # 左から止まる。最後の札は少しためる
+	var t := 0.0
+	while t < stops[2]:
+		var at := t
+		tw.parallel().tween_callback(func():
+			for k in 3:
+				if at < stops[k] and is_instance_valid(reels[k]):
+					reels[k].text = JACKPOT_SYMBOLS[_rng.randi_range(0, JACKPOT_SYMBOLS.size() - 1)]
+			Sfx.play("tick", -10.0)).set_delay(at)
+		t += 0.07 if t < 1.6 else 0.14
+	for k in 3:
+		var kk := k
+		tw.parallel().tween_callback(func():
+			if is_instance_valid(reels[kk]):
+				reels[kk].text = win
+				reels[kk].add_theme_color_override("font_color", Color(1.0, 0.85, 0.3))
+			Sfx.play("pop")).set_delay(stops[k])
+	tw.chain().tween_callback(func():
+		Sfx.play("jackpot")
+		sb.border_color = Color(1.0, 0.4, 0.3)
+		_float_text("大当たり！", box.position + Vector2(18, -26), Color(1.0, 0.85, 0.3), 20, 2.5)
+		_float_text(text if text.length() <= 26 else text.substr(0, 25) + "…", box.position + Vector2(-60, 56), Color(1.0, 0.95, 0.85), 13, 3.5)
+		_confetti(box.position + Vector2(66, 26)))
+	tw.tween_interval(1.6)
+	tw.tween_property(box, "modulate:a", 0.0, 0.6)
+	tw.tween_callback(box.queue_free)
+
+
+## 紙吹雪（大当たりのとき）
+func _confetti(at: Vector2) -> void:
+	var p := CPUParticles2D.new()
+	p.position = at
+	p.z_index = 21
+	p.one_shot = true
+	p.amount = 40
+	p.lifetime = 1.4
+	p.explosiveness = 0.9
+	p.direction = Vector2(0, -1)
+	p.spread = 70.0
+	p.initial_velocity_min = 80.0
+	p.initial_velocity_max = 160.0
+	p.gravity = Vector2(0, 220)
+	p.scale_amount_min = 2.0
+	p.scale_amount_max = 4.0
+	var grad := Gradient.new()
+	grad.offsets = PackedFloat32Array([0.0, 0.33, 0.66, 1.0])
+	grad.colors = PackedColorArray([Color(1, 0.4, 0.4), Color(1, 0.85, 0.3), Color(0.5, 0.85, 1.0), Color(1, 0.6, 0.85)])
+	p.color_initial_ramp = grad
+	add_child(p)
+	p.emitting = true
+	get_tree().create_timer(2.0).timeout.connect(p.queue_free)
 
 ## ふわっと浮かんで消える文字
 func _float_text(text: String, pos: Vector2, color: Color, size: int, life := 1.4) -> void:
