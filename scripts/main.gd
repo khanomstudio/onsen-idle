@@ -1053,7 +1053,14 @@ func _refresh_profile() -> void:
 	_profile_career.visible = not candidate
 	if candidate:
 		var full := GameState.staff.size() >= GameState.max_staff()
-		_profile_hire.text = "満員" if full else "雇う %s円" % _format(GameState.hire_cost())
+		var idx := -_profile_target - 1
+		var missing: Array = GameState.hire_missing(m)
+		if full:
+			_profile_hire.text = "満員"
+		elif not missing.is_empty():
+			_profile_hire.text = "条件：%s" % "・".join(missing)
+		else:
+			_profile_hire.text = "雇う %s円" % _format(GameState.hire_cost(idx))
 		_profile_hire.disabled = not GameState.can_hire(-_profile_target - 1)
 	else:
 		var pts: int = GameState.StaffSkills.points_free(m)
@@ -1114,6 +1121,10 @@ func _build_office_panel() -> void:
 	_office_header.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_office_header.clip_text = true
 	_office_header.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_office_header.add_theme_font_size_override("font_size", 16)
+	_office_header.add_theme_color_override("font_color", Color(1.0, 0.95, 0.82))
+	_office_header.add_theme_color_override("font_outline_color", Color(0.12, 0.07, 0.03))
+	_office_header.add_theme_constant_override("outline_size", 4)
 	header.add_child(_office_header)
 	_office_upgrade = Button.new()
 	_office_upgrade.pressed.connect(func(): GameState.upgrade_office())
@@ -1133,8 +1144,10 @@ func _build_office_panel() -> void:
 	box.add_child(_office_cards)
 
 	_office_hint = Label.new()
-	_office_hint.add_theme_font_size_override("font_size", 12)
-	_office_hint.modulate = Color(1, 1, 1, 0.7)
+	_office_hint.add_theme_font_size_override("font_size", 13)
+	_office_hint.add_theme_color_override("font_color", Color(1.0, 0.95, 0.82))
+	_office_hint.add_theme_color_override("font_outline_color", Color(0.12, 0.07, 0.03))
+	_office_hint.add_theme_constant_override("outline_size", 4)
 	_office_hint.clip_text = true
 	_office_hint.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	box.add_child(_office_hint)
@@ -1168,6 +1181,7 @@ func _refresh_office() -> void:
 
 	# 候補が変わったときだけカードを作り直す
 	var key := ""
+	key += "%d/%d/%d/%d|" % [GameState.stars(), GameState.springs.size(), GameState.hire_base_cost(), GameState.staff.size()]
 	for c in GameState.candidates:
 		key += "%s/%s/%s;" % [c["name"], c["role"], c["talents"]]
 	if key == _office_shown:
@@ -1187,14 +1201,14 @@ func _refresh_office() -> void:
 func _make_candidate_card(m: Dictionary, i: int) -> Button:
 	var traits = GameState.StaffTraits
 	var card := Button.new()
-	card.custom_minimum_size = Vector2(148, 0)
+	card.custom_minimum_size = Vector2(170, 0)
 	card.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	card.tooltip_text = "押すと詳しい能力"
 	card.pressed.connect(func(): _open_profile(-i - 1))
 	var col := VBoxContainer.new()
 	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	col.position = Vector2(6, 4)
-	col.size = Vector2(136, 130)
+	col.position = Vector2(7, 5)
+	col.size = Vector2(156, 132)
 	col.add_theme_constant_override("separation", 0)
 	card.add_child(col)
 	var top := HBoxContainer.new()
@@ -1205,7 +1219,7 @@ func _make_candidate_card(m: Dictionary, i: int) -> Button:
 	face.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	face.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	face.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
-	face.custom_minimum_size = Vector2(44, 44)
+	face.custom_minimum_size = Vector2(46, 46)
 	face.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	top.add_child(face)
 	var who := Label.new()
@@ -1214,8 +1228,7 @@ func _make_candidate_card(m: Dictionary, i: int) -> Button:
 	card.tooltip_text = "★%d・性格：%s（%s）・おすすめ配置：%s。押すと詳しい能力" % [traits.rarity(m), m.get("trait", "ふつう"), traits.personality(m)["desc"], GameState.POSTS[GameState.recommended_posts(m)[0][0]]["name"]]
 	if m.get("lineage", "") != "":
 		card.tooltip_text = "伝説の%s。押すと詳しい能力" % m["lineage"]
-	who.add_theme_font_size_override("font_size", 13)
-	who.add_theme_color_override("font_color", Color(0.62, 0.38, 0.05) if rare else Color(0.25, 0.17, 0.12))
+	_card_ink(who, 15, Color(0.5, 0.26, 0.0) if rare else CARD_INK)
 	top.add_child(who)
 	# 能力は高い順に3つ
 	var order: Array = traits.STATS.duplicate()
@@ -1225,22 +1238,42 @@ func _make_candidate_card(m: Dictionary, i: int) -> Button:
 		line += "%s%s " % [order[k], traits.rank(traits.stat(m, order[k]))]
 	var stats := Label.new()
 	stats.text = line
-	stats.add_theme_font_size_override("font_size", 12)
-	stats.add_theme_color_override("font_color", Color(0.25, 0.17, 0.12))
+	_card_ink(stats, 14, CARD_INK)
 	col.add_child(stats)
 	if m.get("lineage", "") != "":
 		var kin := Label.new()
 		kin.text = "◇" + m["lineage"]
-		kin.add_theme_font_size_override("font_size", 12)
-		kin.add_theme_color_override("font_color", Color(0.55, 0.2, 0.45))
+		_card_ink(kin, 13, Color(0.42, 0.1, 0.34))
 		col.add_child(kin)
 	for name_ in traits.talent_names(m):
 		var t := Label.new()
 		t.text = "特技：" + name_   # ★はレア度に使うので、特技は言葉で
-		t.add_theme_font_size_override("font_size", 12)
-		t.add_theme_color_override("font_color", Color(0.62, 0.3, 0.12))
+		_card_ink(t, 13, Color(0.5, 0.16, 0.04))
 		col.add_child(t)
+	# 雇う値段と雇用条件（レア度が高いほど高く、条件がつく）
+	var price := Label.new()
+	var missing: Array = GameState.hire_missing(m)
+	var need := GameState.hire_need_text(m)
+	if not missing.is_empty():
+		price.text = "条件：%s" % "・".join(missing)
+		_card_ink(price, 13, Color(0.6, 0.08, 0.06))
+	else:
+		price.text = "%s円%s" % [_format(GameState.hire_cost(i)), "（条件：%s 達成）" % need if need != "" else ""]
+		_card_ink(price, 13, Color(0.1, 0.3, 0.12))
+	col.add_child(price)
 	return card
+
+
+## カードの字：濃い墨色に、生成りの縁取りをつけて木目に負けないようにする
+const CARD_INK := Color(0.16, 0.09, 0.04)
+
+
+func _card_ink(l: Label, size: int, c: Color) -> void:
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	l.add_theme_font_size_override("font_size", size)
+	l.add_theme_color_override("font_color", c)
+	l.add_theme_color_override("font_outline_color", Color(1.0, 0.96, 0.86, 0.9))
+	l.add_theme_constant_override("outline_size", 4)
 
 
 ## 役割の選択肢を作り直す（選ばれているものと、雇用所のランクで増える役割）
@@ -5830,8 +5863,8 @@ func _face_texture(member: Dictionary) -> Texture2D:
 	var face := AtlasTexture.new()
 	face.atlas = src
 	if path.begins_with(WC_DIR):
-		# 水彩：胸から上の絵。顔は上の真ん中。顔が下寄り・大きめの絵は WC_FACE で切り抜く位置を変える
-		var box: Array = WC_FACE.get(path.get_file().get_basename(), [0.2, 0.05, 0.6])
+		# 水彩：胸から上の絵。顔は上の真ん中で、髪の先まで入るよう広めに切り抜く。顔が下寄り・大きめの絵は WC_FACE で切り抜く位置を変える
+		var box: Array = WC_FACE.get(path.get_file().get_basename(), [0.1, 0.0, 0.8])   # 頭の上から顎まで全部入る
 		face.region = Rect2(w * box[0], h * box[1], w * box[2], w * box[2])
 	else:
 		face.region = Rect2(w * 40.0 / 240.0, h * 20.0 / 300.0, w * 160.0 / 240.0, w * 160.0 / 240.0)
