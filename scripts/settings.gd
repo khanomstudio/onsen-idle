@@ -35,3 +35,21 @@ static func set_value(key: String, on: bool) -> void:
 	cfg.load(PATH)
 	cfg.set_value("main", key, on)
 	cfg.save(PATH)
+
+
+## 画面の大きさ（文字やボタンをまとめて拡大する）。0 は自動（画面の拡大率に合わせる。MacのRetinaなら2倍）
+const UI_SCALES := [0.0, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0]
+const UI_SCALE_NAMES := ["自動", "100%", "125%", "150%", "175%", "200%", "250%", "300%"]
+
+
+static func get_ui_scale() -> float:
+	var cfg := ConfigFile.new()
+	cfg.load(PATH)
+	return float(cfg.get_value("main", "ui_scale", 0.0))
+
+
+static func set_ui_scale(v: float) -> void:
+	var cfg := ConfigFile.new()
+	cfg.load(PATH)
+	cfg.set_value("main", "ui_scale", v)
+	cfg.save(PATH)

@@ -342,12 +342,53 @@ func _place_window() -> void:
 	var win := get_window()
 	var screen := DisplayServer.window_get_current_screen()
 	var usable := DisplayServer.screen_get_usable_rect(screen)
-	win.size = Vector2i(usable.size.x, BAR_HEIGHT)
-	win.position = Vector2i(usable.position.x, usable.end.y - BAR_HEIGHT)
+	_ui = _ui_scale_for(usable)
+	win.content_scale_factor = _ui
+	var h := int(ceil(BAR_HEIGHT * _ui))
+	win.size = Vector2i(usable.size.x, h)
+	win.position = Vector2i(usable.position.x, usable.end.y - h)
+
+
+# ---------------------------------------------------------------- 画面の大きさ
+# 画面の部品は「論理の px」で並べ、ウィンドウの content_scale_factor で拡大して描く。
+# MacのRetinaはピクセルが2倍細かいので、そのままだと半分の大きさに見える。自動なら画面の拡大率に合わせる。
+# 帯の画面は、景色と宿のパネルが横に並ぶ幅（BAR_MIN_W）と高さが入る大きさまでにする。
+
+const BAR_MIN_W := 1400.0   # 帯の画面に要る横幅（論理の px）
+var _ui := 1.0               # いまの拡大率
+var _ui_scale_opts: Array = []   # 設定の「画面の大きさ」（TOP画面とシステム画面）
+
+
+## 設定と画面から、拡大率を決める
+func _ui_scale_for(usable: Rect2i) -> float:
+	var want := Settings.get_ui_scale()
+	if want <= 0.0:
+		var screen := DisplayServer.window_get_current_screen()
+		want = DisplayServer.screen_get_scale(screen)
+		if OS.get_name() == "Windows":   # Windowsの表示スケール（125%など）は dpi でわかる
+			want = maxf(want, DisplayServer.screen_get_dpi(screen) / 96.0)
+		want = maxf(1.0, snappedf(want, 0.25))
+	var fit := minf(usable.size.x / BAR_MIN_W, usable.size.y / float(BIG_SIZE.y + 20))
+	return clampf(want, 1.0, maxf(1.0, fit))
+
+
+## ウィンドウの大きさ（論理の px。並べるときはこちらを使う）
+func _win_size() -> Vector2:
+	return Vector2(get_window().size) / _ui
+
+
+## 設定で拡大率を変えたとき：ウィンドウを置き直して並べ直す
+func _apply_ui_scale() -> void:
+	var open := _desk_open
+	_desk_open = not open
+	_set_desk(open)
+	if not open:
+		_place_window()
+	_update_click_area.call_deferred()
 
 
 func _inn_position() -> Vector2:
-	var w := get_window().size
+	var w := _win_size()
 	if _desk_open:   # 大きな画面：下のボタンの段のすぐ上、まん中に開く
 		return Vector2(round((w.x - INN_SIZE.x) / 2.0), w.y - MENU_H - 16 - INN_SIZE.y - 10)
 	return Vector2(w.x - INN_SIZE.x - INN_MARGIN, w.y - INN_SIZE.y - 8)
@@ -1599,7 +1640,9 @@ func _set_desk(open: bool) -> void:
 		var win := get_window()
 		if open:
 			var usable := DisplayServer.screen_get_usable_rect(DisplayServer.window_get_current_screen())
-			win.size = Vector2i(mini(BIG_SIZE.x, usable.size.x), mini(BIG_SIZE.y, usable.size.y))
+			_ui = _ui_scale_for(usable)
+			win.content_scale_factor = _ui
+			win.size = Vector2i(mini(int(BIG_SIZE.x * _ui), usable.size.x), mini(int(BIG_SIZE.y * _ui), usable.size.y))
 			win.position = usable.end - win.size   # 画面の右下に広げる
 		else:
 			_place_window()
@@ -2563,8 +2606,8 @@ func _update_click_area() -> void:
 	_scene._deck.visible = false   # 帯の画面には山がないので、見張り台は出さない
 	_big_bg.visible = false
 	_big_ui.visible = false
-	_scene.place(Vector2(_inn.position.x - 16, get_window().size.y - 8))
-	_bar.position = Vector2(_inn.position.x, get_window().size.y - BAR_SIZE.y - 8)
+	_scene.place(Vector2(_inn.position.x - 16, _win_size().y - 8))
+	_bar.position = Vector2(_inn.position.x, _win_size().y - BAR_SIZE.y - 8)
 	var panel_top := _bar.position.y if _bar.visible else _inn.position.y
 	_event_panel.position = Vector2(_inn.position.x, panel_top - EVENT_HEIGHT - EVENT_GAP)
 	_notice_label.position = _event_panel.position - Vector2(0, 24)
@@ -2573,7 +2616,7 @@ func _update_click_area() -> void:
 
 	# クリックできる範囲（＝Windowsでは描かれる範囲）を、景色・宿パネル・イベント帯・お知らせを囲む1つの多角形にする。
 	# この外側は透明で、クリックは後ろのアプリに抜ける。
-	var bottom := float(get_window().size.y)
+	var bottom := _win_size().y
 	var top := panel_top
 	if _event_panel.visible:
 		top = _event_panel.position.y
@@ -2587,6 +2630,8 @@ func _update_click_area() -> void:
 	pts.append(Vector2(x0, top))
 	pts.append(Vector2(x1, top))
 	pts.append(Vector2(x1, bottom))
+	for i in pts.size():   # クリックの範囲はウィンドウの本当のピクセルで渡す
+		pts[i] *= _ui
 	DisplayServer.window_set_mouse_passthrough(pts)
 
 
@@ -3524,7 +3569,7 @@ func _plank_style(state: String, small: bool) -> StyleBoxTexture:
 ## 大きな画面の並べ方（窓の大きさから決める）
 ## 上いっぱいに景色。左上に宿の看板、右上にお金の札。景色の下のほうに女将のひと言1行。いちばん下に大きなボタン5つ
 func _layout_big() -> void:
-	var w := Vector2(get_window().size)
+	var w := _win_size()
 	var menu_top := w.y - MENU_H - 12
 	var scene_rect := Rect2(12, 12, w.x - 24, menu_top - 24)
 	_big_bg.visible = true
@@ -3810,7 +3855,7 @@ func _refresh_big() -> void:
 	panel_open = panel_open or _inn.visible
 	_big_ui.get_node("Review").visible = not panel_open
 	# 名簿は景色の所いっぱいに（下の大きなボタンの段の上まで）
-	var win := Vector2(get_window().size)
+	var win := _win_size()
 	_staff_hub.position = Vector2(12, 12)
 	_staff_hub.size = Vector2(win.x - 24, win.y - MENU_H - 36)
 	_staff_hub.refresh()
@@ -5410,6 +5455,30 @@ func _add_settings(box: Container) -> void:
 			cb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		box.add_child(cb)
 		_setting_checks.append(cb)
+	# 画面の大きさ（文字やボタンをまとめて大きくする）
+	var row := HBoxContainer.new()
+	var lab := Label.new()
+	lab.text = "画面の大きさ"
+	lab.add_theme_font_size_override("font_size", 13)
+	row.add_child(lab)
+	var opt := OptionButton.new()
+	opt.add_theme_font_size_override("font_size", 13)
+	for i in Settings.UI_SCALES.size():
+		var name_: String = Settings.UI_SCALE_NAMES[i]
+		if i == 0:
+			name_ += "（いま%d%%）" % int(round(_ui * 100.0))
+		opt.add_item(name_)
+	opt.select(maxi(0, Settings.UI_SCALES.find(Settings.get_ui_scale())))
+	opt.tooltip_text = "文字やボタンをまとめて大きくします。自動は画面に合わせます（MacのRetinaなら200%）。入りきらない大きさは、入るところまでになります"
+	opt.item_selected.connect(func(i: int):
+		Settings.set_ui_scale(float(Settings.UI_SCALES[i]))
+		_apply_ui_scale()
+		for o in _ui_scale_opts:
+			o.select(i)
+			o.set_item_text(0, "自動（いま%d%%）" % int(round(_ui * 100.0))))
+	row.add_child(opt)
+	_ui_scale_opts.append(opt)
+	box.add_child(row)
 
 
 func _on_raid_changed(phase: String) -> void:
@@ -5446,7 +5515,7 @@ func _on_setting_toggled(on: bool, key: String) -> void:
 func _refresh_system() -> void:
 	_system_panel.position = _inn.position
 	_title_panel.position = Vector2.ZERO
-	_title_panel.size = Vector2(get_window().size)
+	_title_panel.size = _win_size()
 	if _system_panel.visible:
 		if GameState.last_saved > 0.0:
 			var t := Time.get_datetime_dict_from_unix_time(int(GameState.last_saved) + _tz_offset_sec())
@@ -6113,7 +6182,7 @@ func _process(delta: float) -> void:
 		return   # 画面やボタンの上では動かさない
 	if m.x < _big_view.position.x + SCROLL_EDGE and m.x >= 0.0:
 		_scroll_by(-SCROLL_EDGE_SPEED * delta)
-	elif m.x > _big_view.end.x - SCROLL_EDGE and m.x <= get_window().size.x:
+	elif m.x > _big_view.end.x - SCROLL_EDGE and m.x <= _win_size().x:
 		_scroll_by(SCROLL_EDGE_SPEED * delta)
 
 
