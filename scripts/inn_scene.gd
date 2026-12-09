@@ -161,10 +161,12 @@ void fragment() {
 		asp.centered = false
 		var back := int(d.get("row", 0)) == 1
 		var wc_name: String = "annex_" + str(d["id"]) if not d.has("wc") else str(d["wc"])
-		_set_tex(asp, wc_name, 72.0 * (GameState.Annexes.BACK_SCALE if back else 1.0), "annex_" + d["id"])
+		# 景色に出る幅は施設ごとに決めてある（w。奥の段は小さめの値）。水彩の絵もドット絵もこの幅に合わせる
+		var aw: float = float(d.get("w", 72.0 * (GameState.Annexes.BACK_SCALE if back else 1.0)))
+		_set_tex(asp, wc_name, aw, "annex_" + d["id"])
+		if not _is_wc(asp):
+			asp.scale = Vector2.ONE * aw / float(asp.texture.get_width())
 		if back:
-			if not _is_wc(asp):
-				asp.scale *= GameState.Annexes.BACK_SCALE
 			asp.z_index = -1   # 奥の段は手前の施設より後ろに
 		asp.visible = false
 		add_child(asp)
