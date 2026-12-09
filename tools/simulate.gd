@@ -26,6 +26,9 @@ func _ready() -> void:
 	if gs.springs.is_empty() and gs.built.has("pool"):
 		gs.opening_dig()   # 開業の「最初の泉を掘る」と同じ（最初の従業員も来る）
 		gs.opening = ""
+	elif gs.opening == "name":
+		gs.opening_set_name("", "")   # 宿場だけで開業（最初の従業員が来る。温泉はオートで建てる）
+		gs.opening = ""
 	gs.set_process(false)
 	Events.set_process(false)
 	var t := 0
