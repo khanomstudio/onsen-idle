@@ -286,7 +286,7 @@ func _ready() -> void:
 	load_game()
 	if not has_save():
 		opening = "name"   # はじめて遊ぶときは開業から
-		built = ["inn", "pool"]    # 温泉（露天風呂）つきで開業。最初の源泉は開業のときに掘る
+		built = ["inn"]    # 宿場だけで開業。お金をためて温泉（露天風呂）を建てると最初の源泉が湧く
 
 
 func _process(delta: float) -> void:
@@ -464,15 +464,16 @@ func _new_visit(spend: float) -> void:
 # 従業員を湯・食事・宿泊・お土産屋・見張り・裏方のどこかに置く。置いた人の能力（施設ごとに効く能力）と
 # レベルで、その施設の支払いが上がる（見張りは動物を追い払ったご褒美。防衛でも使う）。裏方は配置の効果なし（役割の仕事だけ）。
 # 雇ったときは、役割に合った所に置かれる。遠征に出ている人は数えない。
+# color：景色で足もとに出す色（どこに置いた人か、ひと目でわかるように）
 
 const POSTS := {
-	"bath": {"name": "湯", "stat": "体力", "desc": "入浴料"},
-	"food": {"name": "食事", "stat": "器用", "desc": "お食事"},
-	"stay": {"name": "宿泊", "stat": "愛想", "desc": "宿泊"},
-	"shop": {"name": "お土産屋", "stat": "知恵", "desc": "お土産"},
-	"guard": {"name": "見張り", "stat": "知恵", "desc": "腕試しの相手を早く見つけて勢いを削る・動物のご褒美"},
-	"defense": {"name": "防衛", "stat": "胆力", "desc": "腕試しで迎え撃つ（攻撃と守り）。負けても何も失わない"},
-	"back": {"name": "裏方", "stat": "", "desc": "役割の仕事だけ"},
+	"bath": {"name": "湯", "stat": "体力", "desc": "入浴料", "color": Color(0.35, 0.65, 1.0)},
+	"food": {"name": "食事", "stat": "器用", "desc": "お食事", "color": Color(1.0, 0.6, 0.25)},
+	"stay": {"name": "宿泊", "stat": "愛想", "desc": "宿泊", "color": Color(1.0, 0.5, 0.7)},
+	"shop": {"name": "お土産屋", "stat": "知恵", "desc": "お土産", "color": Color(0.45, 0.85, 0.4)},
+	"guard": {"name": "見張り", "stat": "知恵", "desc": "腕試しの相手を早く見つけて勢いを削る・動物のご褒美", "color": Color(0.7, 0.55, 1.0)},
+	"defense": {"name": "防衛", "stat": "胆力", "desc": "腕試しで迎え撃つ（攻撃と守り）。負けても何も失わない", "color": Color(0.95, 0.3, 0.3)},
+	"back": {"name": "裏方", "stat": "", "desc": "役割の仕事だけ", "color": Color(0.7, 0.7, 0.7)},
 }
 const POST_PER := 0.025      # 能力50・Lv1の人1人ぶんの上乗せ
 const POST_CAP := 0.6        # 1つの施設の上乗せの上限
@@ -1830,23 +1831,85 @@ func staff_all_here() -> bool:
 	return 1 + int(baths / 3.0) + int(skill_sum("staff_slots")) + int(annex_effect("staff_slots")) >= NAMES.size()
 
 
-func hire_cost() -> int:
+## 雇う値段のもと（何人目か）。入れ替えの値段もこれで決まる
+func hire_base_cost() -> int:
 	return int(50.0 * pow(1.6, staff.size()))
 
 
+## レア度ごとの雇う値段の倍率（★1並〜★6幻）
+const RARITY_HIRE_COST := [1.0, 1.5, 2.5, 4.0, 6.0, 9.0]
+## レア度ごとの雇用条件（宿の★と、掘った源泉の数）。伝説の跡継ぎには条件なし
+const RARITY_HIRE_NEED := [
+	{}, {},
+	{"stars": 2},
+	{"stars": 3},
+	{"stars": 4, "springs": 3},
+	{"stars": 5, "springs": 5},
+]
+
+
+## 候補を雇う値段。index を省くと、いちばん安い候補の値段
+func hire_cost(index: int = -1) -> int:
+	if index < 0 or index >= candidates.size():
+		var low := -1
+		for i in candidates.size():
+			var c := hire_cost(i)
+			if low < 0 or c < low:
+				low = c
+		return hire_base_cost() if low < 0 else low
+	var r := StaffTraits.rarity(candidates[index])
+	return int(hire_base_cost() * float(RARITY_HIRE_COST[r - 1]))
+
+
+## 雇用条件のうち、まだ足りないもの（空なら雇える）
+func hire_missing(m: Dictionary) -> Array:
+	if m.get("lineage", "") != "":
+		return []
+	var need: Dictionary = RARITY_HIRE_NEED[StaffTraits.rarity(m) - 1]
+	var out: Array = []
+	if stars() < int(need.get("stars", 0)):
+		out.append("宿★%d" % int(need["stars"]))
+	if springs.size() < int(need.get("springs", 0)):
+		out.append("源泉%dつ" % int(need["springs"]))
+	return out
+
+
+## 雇用条件の文（条件なしなら空）
+func hire_need_text(m: Dictionary) -> String:
+	if m.get("lineage", "") != "":
+		return ""
+	var need: Dictionary = RARITY_HIRE_NEED[StaffTraits.rarity(m) - 1]
+	var parts: Array = []
+	if need.has("stars"):
+		parts.append("宿★%d" % int(need["stars"]))
+	if need.has("springs"):
+		parts.append("源泉%dつ" % int(need["springs"]))
+	return "・".join(parts)
+
+
 func can_hire(index: int = 0) -> bool:
-	return built.has("office") and staff.size() < max_staff() and coins >= hire_cost() and index >= 0 and index < candidates.size()
+	return built.has("office") and staff.size() < max_staff() and index >= 0 and index < candidates.size() \
+		and coins >= hire_cost(index) and hire_missing(candidates[index]).is_empty()
+
+
+## 今すぐ雇える候補がいるか
+func can_hire_any() -> bool:
+	for i in candidates.size():
+		if can_hire(i):
+			return true
+	return false
 
 
 ## 雇用所の候補から1人雇う
 func hire(index: int = 0) -> bool:
 	if not can_hire(index):
 		return false
-	coins -= hire_cost()
+	var cost := hire_cost(index)
+	coins -= cost
 	var m: Dictionary = candidates[index]
 	candidates.remove_at(index)
 	if _name_taken(m["name"]):   # 同じ人は2人雇えない（古いセーブの候補など）
-		coins += hire_cost()
+		coins += cost
 		_purge_candidates()
 		changed.emit()
 		return false
@@ -1903,7 +1966,7 @@ func upgrade_office() -> bool:
 
 ## 今すぐ候補を入れ替える（雇う値段の2割）
 func reroll_cost() -> int:
-	return int(hire_cost() * 0.2)
+	return int(hire_base_cost() * 0.2)
 
 
 func can_reroll() -> bool:
@@ -3957,7 +4020,7 @@ func next_step() -> Dictionary:
 	if not built.has("office"):
 		if staff.size() < max_staff() and coins >= hire_cost():
 			return {"text": "雇用所を建てると人を雇えます", "sub": "%d円たまったら建てられます（いま%d円）" % [build_cost("office"), int(coins)], "action": "", "button": ""}
-	elif staff.is_empty() or (staff.size() < max_staff() and coins >= hire_cost() and not candidates.is_empty()):
+	elif (staff.is_empty() and not candidates.is_empty()) or can_hire_any():
 		return {"text": "雇用所に人が来ています", "sub": "雇うと宿の仕事を手伝ってくれます", "action": "office", "button": "雇用所へ"}
 	if not resting and vigor < 0.8:
 		return {"text": "湯の勢いが落ちてきました", "sub": "入浴料 ×%.2f。休ませて全快すると、復活祭が起きます" % vigor, "action": "rest", "button": "湯を休ませる"}
@@ -4295,10 +4358,12 @@ func _run_auto() -> void:
 		return
 	if auto_on("build") and next_building() != "" and can_build(next_building()):
 		build(next_building())
-	if auto_on("hire") and staff.size() < max_staff() and not candidates.is_empty() and coins >= hire_cost():
+	if auto_on("hire") and can_hire_any():
 		var best := 0
 		var best_v := -1.0
 		for i in candidates.size():
+			if not can_hire(i):
+				continue
 			var c: Dictionary = candidates[i]
 			var v := StaffTraits.aptitude(c, c["role"])
 			if v > best_v:
@@ -4700,7 +4765,7 @@ func new_game() -> void:
 	inn_name = ""
 	opening = "name"
 	opening_choices = []
-	built = ["inn", "pool"]   # はじめから露天風呂がある（開業で最初の源泉を掘る）
+	built = ["inn"]   # はじめは宿場だけ（温泉はお金をためて建てる）
 	revealed_more = false
 	era_previewed = false
 	spring_book = {}

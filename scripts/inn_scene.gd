@@ -71,6 +71,8 @@ var _raiders: Array[Sprite2D] = []   # 襲撃の相手（景色の左から来�
 var _noren: Sprite2D          # 水彩の宿の入口に掛けるのれん（ドット絵の宿では隠す）
 var _steams: Array[Sprite2D] = []
 var _water: Sprite2D                 # 湯の面に重ねる色（源泉の色）
+var _shard_dots: Array[Sprite2D] = []   # 幻の湯のかけら（湯の縁に7つ。見つけた分だけ光る）
+var _mabo_fx: CPUParticles2D            # よみがえった幻の湯から立ちのぼる金の光
 var _spouts: Array = []              # 竹の湯口（2つ目からの源泉）
 var _staff_sprites: Array[Sprite2D] = []
 var _guests: Array[Sprite2D] = []
@@ -205,6 +207,8 @@ void fragment() {
 	Events.ended.connect(func(_ev, _r): _sync_event(); _sync_tamed())
 	Events.rewarded.connect(_on_rewarded)
 	GameState.staff_leveled.connect(_on_staff_leveled)
+	GameState.shard_found.connect(func(_def): _sync_maboroshi())
+	GameState.maboroshi_revived.connect(func(): _sync(); _float_text("幻の湯がよみがえった！", _pool.position + Vector2(10, -40), Color(1.0, 0.85, 0.35), 20, 4.0))
 	Rhythm.nudged.connect(func(_m): _staff_say(NUDGE_LINES[_rng.randi_range(0, NUDGE_LINES.size() - 1)]))
 	Rhythm.break_ended.connect(_on_break_ended)
 	_sky_fx = CPUParticles2D.new()
@@ -241,6 +245,8 @@ func place(bottom_right: Vector2) -> void:
 
 func _process(delta: float) -> void:
 	_update_hover()
+	if GameState.maboroshi and _water != null and _water.visible:   # 幻の湯：金色のゆらめき
+		_sync_springs()
 	_sky_timer -= delta
 	if _sky_timer <= 0.0:
 		_sky_timer = 10.0
@@ -582,6 +588,15 @@ func _update_hover() -> void:
 				text = "%s（なでる）" % pet["name"] if float(pet["pet_wait"]) <= 0.0 else str(pet["name"])
 				at = sp.position + Vector2(-10, -20)
 				break
+	if text == "":   # 従業員：名前と配置先（足もとの色と同じ色の名前）
+		for k in _staff_sprites.size():
+			var ssp := _staff_sprites[k]
+			if k < GameState.staff.size() and ssp.visible and _rect(ssp).has_point(p):
+				var m: Dictionary = GameState.staff[k]
+				var post := str(m.get("post", "back"))
+				text = "%s（%s・%s）" % [m["name"], m["role"], GameState.POSTS.get(post, {}).get("name", "")]
+				at = ssp.position + Vector2(-10, -20)
+				break
 	if text == "" and _stray and _stray.visible and _rect(_stray).has_point(p):
 		text = "迷い子（迎える？）"
 		at = _stray.position + Vector2(-10, -20)
@@ -589,6 +604,8 @@ func _update_hover() -> void:
 		for pair in [[_office, "office"], [_inn, "inn"], [_shop, "shop"], [_pool, "pool"]]:
 			if pair[0].visible and _rect(pair[0]).has_point(p):
 				text = HOVER_NAMES[pair[1]]
+				if pair[1] == "pool" and (GameState.maboroshi or not GameState.shards.is_empty()):
+					text = "幻の湯（よみがえった）" if GameState.maboroshi else "露天風呂（幻の湯のかけら %d/%d）" % [GameState.shards.size(), GameState.Maboroshi.SHARDS.size()]
 				at = pair[0].position + Vector2(4, -20)
 				break
 	if text == "":
@@ -669,6 +686,74 @@ func _water_x(t: float) -> float:
 	return _pool.position.x + lerpf(6.0, _size(_pool).x - 36.0, t)
 
 
+# ---------------------------------------------------------------- 幻の湯（決まりは maboroshi.gd）
+
+## 湯の奥の岩に、かけらの数だけ小さな光（見つけた分は金色に光り、まだの分はうっすら）。
+## 7つそろって幻の湯がよみがえると、湯が金色にゆらめき、光の粒が立ちのぼる。見るだけ
+func _sync_maboroshi() -> void:
+	var total: int = GameState.Maboroshi.SHARDS.size()
+	var got: int = GameState.shards.size()
+	var show := _pool.visible and (got > 0 or GameState.maboroshi)
+	if _shard_dots.is_empty():
+		var img := Image.create(9, 9, false, Image.FORMAT_RGBA8)
+		for y in 9:
+			for x in 9:
+				var d := Vector2(x - 4, y - 4).length() / 4.5
+				img.set_pixel(x, y, Color(1, 1, 1, clampf(1.0 - d, 0.0, 1.0)))
+		var tex := ImageTexture.create_from_image(img)
+		for k in total:
+			var dot := Sprite2D.new()
+			dot.texture = tex
+			dot.z_index = 2
+			add_child(dot)
+			_shard_dots.append(dot)
+	var ps := _size(_pool)
+	for k in _shard_dots.size():
+		var dot := _shard_dots[k]
+		dot.visible = show
+		var t := (float(k) + 0.5) / float(total)   # 湯の奥の縁に、弧を描いて並べる
+		dot.position = _pool.position + Vector2(lerpf(0.18, 0.82, t) * ps.x, ps.y * (0.2 - 0.08 * sin(PI * t)))
+		var lit := GameState.maboroshi or k < got
+		dot.modulate = Color(1.0, 0.85, 0.35, 1.0) if lit else Color(0.9, 0.95, 1.0, 0.3)
+		dot.scale = Vector2.ONE * (1.2 if lit else 0.8)
+	if GameState.maboroshi and _pool.visible:
+		if _mabo_fx == null:
+			_mabo_fx = CPUParticles2D.new()
+			_mabo_fx.z_index = 3
+			_mabo_fx.amount = 24
+			_mabo_fx.lifetime = 2.5
+			_mabo_fx.emission_shape = CPUParticles2D.EMISSION_SHAPE_RECTANGLE
+			_mabo_fx.direction = Vector2(0, -1)
+			_mabo_fx.spread = 15.0
+			_mabo_fx.gravity = Vector2.ZERO
+			_mabo_fx.initial_velocity_min = 10.0
+			_mabo_fx.initial_velocity_max = 22.0
+			_mabo_fx.texture = _shard_dots[0].texture
+			_mabo_fx.scale_amount_min = 0.4
+			_mabo_fx.scale_amount_max = 0.9
+			var ramp := Gradient.new()
+			ramp.offsets = PackedFloat32Array([0.0, 0.25, 1.0])
+			ramp.colors = PackedColorArray([Color(1, 0.9, 0.5, 0), Color(1, 0.9, 0.5, 0.9), Color(1, 0.95, 0.8, 0)])
+			_mabo_fx.color_ramp = ramp
+			add_child(_mabo_fx)
+		_mabo_fx.position = _pool.position + Vector2(ps.x * 0.5, ps.y * 0.5)
+		_mabo_fx.emission_rect_extents = Vector2(ps.x * 0.3, ps.y * 0.12)
+		_mabo_fx.emitting = true
+		_mabo_fx.visible = true
+	elif _mabo_fx:
+		_mabo_fx.emitting = false
+		_mabo_fx.visible = false
+
+
+## よみがえった幻の湯は、湯の色が金色にゆらめく（_sync_springs の色に重ねる）
+func _mabo_water(c: Color) -> Color:
+	if not GameState.maboroshi:
+		return c
+	var tm := Time.get_ticks_msec() / 1000.0
+	var gold := Color(1.0, 0.82, 0.4, 0.55 + 0.1 * sin(tm * 1.3))
+	return gold if c.a <= 0.0 else c.lerp(gold, 0.6 + 0.15 * sin(tm * 0.9))
+
+
 # ---------------------------------------------------------------- 同期
 
 ## 湯の色と竹の湯口を、いまの源泉に合わせる（水彩の岩風呂のときだけ）
@@ -689,6 +774,7 @@ func _sync_springs() -> void:
 		c += SPRING_COLORS.get(id, Color(0, 0, 0, 0))
 	if not ids.is_empty():
 		c /= float(ids.size())
+	c = _mabo_water(c)
 	_water.visible = iwa and c.a > 0.0
 	_water.modulate = c
 	# 湯口：最初の源泉は絵の木の湯口。2つ目からは竹の湯口が1本ずつ増える
@@ -729,6 +815,7 @@ func _sync() -> void:
 	_sync_skins()
 	_sync_staff()
 	_sync_equipment()
+	_sync_maboroshi()
 	_drill.visible = GameState.drilling   # 採掘機は掘っているあいだだけ出す
 	_sync_pets()
 	_sync_decos()
@@ -818,11 +905,43 @@ func _sync_staff() -> void:
 		_wander(sp)
 
 
-## 装備が変わった従業員の絵を付け替える（遠征に出ている人は見えなくする）
+## 足もとの色の丸（配置先の色。game_state.gd の POSTS の color）
+var _mark_tex: Texture2D
+
+
+func _post_mark(sp: Sprite2D, post: String) -> void:
+	var mark: Sprite2D = sp.get_node_or_null("PostMark")
+	if mark == null:
+		if _mark_tex == null:
+			var w := 48
+			var h := 14
+			var img := Image.create(w, h, false, Image.FORMAT_RGBA8)
+			for y in h:
+				for x in w:
+					var d := Vector2((x - w / 2.0) / (w / 2.0), (y - h / 2.0) / (h / 2.0)).length()
+					img.set_pixel(x, y, Color(1, 1, 1, clampf((1.0 - d) * 2.0, 0.0, 1.0)))
+			_mark_tex = ImageTexture.create_from_image(img)
+		mark = Sprite2D.new()
+		mark.name = "PostMark"
+		mark.texture = _mark_tex
+		mark.show_behind_parent = true
+		sp.add_child(mark)
+	var tex_w := float(sp.get_meta("base_w", sp.texture.get_width() / maxi(1, sp.hframes)))
+	var tex_h := float(sp.texture.get_height() / maxi(1, sp.vframes))
+	var s := maxf(0.001, absf(sp.scale.x))
+	mark.scale = Vector2.ONE * (CHIBI_H * 0.55 / 48.0) / s
+	mark.position = Vector2(tex_w / 2.0, tex_h - 2.0 / s)
+	mark.modulate = GameState.POSTS.get(post, {}).get("color", Color(0.7, 0.7, 0.7))
+	mark.modulate.a = 0.7
+	mark.set_meta("post", post)
+
+
+## 装備が変わった従業員の絵を付け替える（遠征に出ている人は見えなくする）。足もとの色も配置に合わせる
 func _sync_equipment() -> void:
 	for i in _staff_sprites.size():
 		var sp := _staff_sprites[i]
 		sp.visible = not GameState.is_away(GameState.staff[i])
+		_post_mark(sp, str(GameState.staff[i].get("post", "back")))
 		var item: String = GameState.staff[i].get("item", "")
 		if sp.get_meta("item", "") == item:
 			continue
