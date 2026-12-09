@@ -1074,7 +1074,7 @@ func _float_text(text: String, pos: Vector2, color: Color, size: int, life := 1.
 	tw.chain().tween_callback(label.queue_free)
 
 
-## 襲撃：見張りが見つける → 相手が左から来る → 勝てば逃げていき、負ければ宿に押し入って消える
+## 腕試し：見張りが見つける → 相手が左から来る → 勝てば逃げていき、負けても相手は満足して帰っていく（宿は何も失わない）
 func _on_raid_changed(phase: String) -> void:
 	var enemy: Dictionary = GameState.raid.get("enemy", {})
 	var at := Vector2(_left + 20, _ground - 90)
@@ -1096,8 +1096,8 @@ func _on_raid_changed(phase: String) -> void:
 			_float_text("守りきった！" if phase == "clear" else "撃退！", at, Color(0.7, 1.0, 0.6), 18 if phase == "clear" else 15, 2.5)
 			_clear_raiders(true)
 		"lost":
-			_float_text("押し切られた…", at, Color(0.9, 0.7, 0.7), 15, 2.5)
-			_clear_raiders(false)
+			_float_text("今回は相手の勝ち。いい稽古になった", at, Color(0.85, 0.85, 1.0), 14, 2.5)
+			_clear_raiders(true)
 
 
 func _spawn_raider(enemy: Dictionary, delay: float) -> void:

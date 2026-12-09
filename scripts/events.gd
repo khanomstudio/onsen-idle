@@ -153,8 +153,8 @@ func welcome(share: float = 1.0) -> void:
 # ---------------------------------------------------------------- 留守中
 
 ## 留守中に起きたイベントをまとめて計算する。
-## 受付か仲居がいれば客は半分の報酬でもてなし、動物の被害は留守中の収入の最大10%まで。
-func simulate_offline(away_sec: float, earned: float) -> Dictionary:
+## 受付か仲居がいれば客は半分の報酬でもてなす。動物は来ても被害はない（留守中に損はしない）。
+func simulate_offline(away_sec: float, _earned: float) -> Dictionary:
 	var visits := mini(int(away_sec / 300.0), 24)
 	var has_desk := false
 	for m in GameState.staff:
@@ -172,7 +172,7 @@ func simulate_offline(away_sec: float, earned: float) -> Dictionary:
 			bonus += GameState.rate() * float(def["reward_sec"]) * (AUTO_SHARE if auto else 0.5)
 		elif def["kind"] == "animal":
 			animals += 1
-	var loss := earned * minf(0.10, 0.02 * animals)
+	var loss := 0.0   # 罰なし：留守中に動物が来ても売上は減らない
 	return {"guests": guests, "animals": animals, "bonus": bonus, "loss": loss}
 
 

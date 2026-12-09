@@ -36,7 +36,7 @@ const LIST := [
 	{"id": "pet", "from": "joren", "key": "pet", "need": [2, 4], "reward": 60.0, "bond": 5.0, "needs": "pets",
 		"text": "ペットを%d回かわいがって", "line": "あの子に会いに来たんだよ"},
 	{"id": "raid", "from": "mura", "key": "raid", "need": [1, 1], "reward": 180.0, "needs": "raids",
-		"text": "襲撃を%d回しのいで", "line": "宿が無事なら村も安心だ"},
+		"text": "腕試しを%d回守りきって", "line": "宿が無事なら村も安心だ"},
 	{"id": "blend", "from": "tabi", "key": "blend", "need": [1, 2], "reward": 120.0, "needs": "blend",
 		"text": "湯を%d回混ぜて", "line": "めずらしい湯につかってみたい"},
 	{"id": "expedition", "from": "mura", "key": "expedition", "need": [1, 2], "reward": 150.0, "needs": "expedition",

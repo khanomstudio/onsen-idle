@@ -49,7 +49,7 @@ const LIST := [
 	{"id": "azumaya", "group": "景色と縁起", "name": "東屋", "cost": 6000, "stars": 2, "need": "", "slot": -170.0, "row": 1,
 		"desc": "景色を眺めてひと休み。客 +3%（晴れの日は +6%）", "effect": {"visit": 0.03, "hare_visit": 0.03}},
 	{"id": "shoro", "group": "景色と縁起", "name": "鐘楼・時の鐘", "cost": 16000, "stars": 3, "need": "", "slot": -250.0, "row": 1,
-		"desc": "鐘の音が遠くまで届く。知名度が下がりにくい（+20%）・経験 +4%", "effect": {"fame_keep": 0.2, "xp": 0.04}},
+		"desc": "鐘の音が遠くまで届く。知名度が自然に上がる速さ +20%・経験 +4%", "effect": {"fame_keep": 0.2, "xp": 0.04}},
 	{"id": "namiki", "group": "景色と縁起", "name": "桜並木・紅葉の小道", "cost": 20000, "stars": 3, "need": "", "slot": -330.0, "row": 1,
 		"desc": "季節が濃くなる。季節・天気・年中行事の効き目 ×1.5", "effect": {"season_boost": 0.5}},
 	{"id": "tenbodai", "group": "景色と縁起", "name": "展望台", "cost": 25000, "stars": 3, "need": "", "slot": -410.0, "row": 1, "wc": "deck",
