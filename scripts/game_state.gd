@@ -62,6 +62,7 @@ const IdleBonus := preload("res://scripts/idle_bonus.gd")
 const Titles := preload("res://scripts/titles.gd")
 const Reviews := preload("res://scripts/reviews.gd")
 const Combos := preload("res://scripts/combos.gd")
+const EraMoments := preload("res://scripts/era_moments.gd")
 
 const SAVE_PATH := "user://save.json"
 const OFFLINE_CAP_SEC := 8 * 3600   # 留守中に進むのは最大8時間ぶん
@@ -302,6 +303,7 @@ func _process(delta: float) -> void:
 	_tick_bonds(delta)
 	_tick_bustle(delta)
 	_tick_raid(delta)
+	_tick_era_moment(delta)
 	_tick_fame(delta)
 	_tick_bout(delta)
 	_tick_review(delta)
@@ -742,6 +744,30 @@ func start_raid() -> void:
 	else:
 		jot("%sが襲ってきた！（見張りがいなかった）" % enemy["name"])
 	raid_changed.emit("warn")
+
+
+# ---------------------------------------------------------------- 時代の小さな出来事（決まりは era_moments.gd）
+
+var _moment_wait: float = -1.0      # 次の出来事までの秒数（セーブしない）
+
+
+func _tick_era_moment(delta: float) -> void:
+	if _moment_wait < 0.0:
+		_moment_wait = _rng.randf_range(EraMoments.GAP[0], EraMoments.GAP[1])
+	_moment_wait -= delta
+	if _moment_wait > 0.0 or opening != "":
+		return
+	_moment_wait = _rng.randf_range(EraMoments.GAP[0], EraMoments.GAP[1])
+	var m := EraMoments.pick(era()["name"], _rng)
+	var text: String = m["text"]
+	var sec := float(m.get("sec", 0.0))
+	if sec > 0.0:
+		earn(rate() * sec)
+	var f := float(m.get("fame", 0.0))
+	if f > 0.0:
+		fame = minf(Ads.MAX, fame + f)
+		text += "（知名度 +%d）" % int(f)
+	jot(text)
 
 
 # ---------------------------------------------------------------- 宣伝と知名度（決まりは ads.gd）
