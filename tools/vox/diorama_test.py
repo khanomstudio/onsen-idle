@@ -30,7 +30,12 @@ def put(x, y, z, c):
         M[(x, y, z)] = c
 
 
+GROUND_ONLY = "--ground" in sys.argv   # 地面と木だけを art/vox/ground_autumn.vox に書く（Godot の3D試作用）
+
+
 def place(model, ox, oy, oz=1, turn=0):
+    if GROUND_ONLY:
+        return
     for (x, y, z), c in model.items():
         if turn:   # 90° 回す（正面を +x へ）
             x, y = -y, x
@@ -93,6 +98,11 @@ TIMES = {"day": ((132, 178, 222), (214, 228, 236), (1, 1, 1)),
          "evening": ((112, 96, 150), (246, 178, 120), (1.06, 0.8, 0.66)),
          "night": ((16, 22, 52), (52, 62, 104), (0.38, 0.44, 0.68))}
 
+if GROUND_ONLY:
+    from voxlib import write_vox
+    write_vox(VOX / "ground_autumn.vox", M)
+    print("ground", len(M))
+    sys.exit()
 ap = argparse.ArgumentParser()
 ap.add_argument("out")
 ap.add_argument("--time", default="day")
