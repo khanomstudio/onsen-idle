@@ -1569,6 +1569,13 @@ func _short(v: float) -> String:
 
 ## 従業員の絵：水彩の二頭身があればそれを。なければ役割の体の上に、その人の頭と、役割の帽子を重ねる
 func _staff_sprite(member: Dictionary) -> Sprite2D:
+	var sp := _staff_sprite_2d(member)
+	sp.set_meta("vox", str(GameState.NAME_ART.get(member["name"], "")))   # 3D の景色で使うボクセル（art/vox/chibi/<名前>.vox）
+	sp.set_meta("height_px", CHIBI_H)
+	return sp
+
+
+func _staff_sprite_2d(member: Dictionary) -> Sprite2D:
 	var chibi_path := CHIBI + str(GameState.NAME_ART.get(member["name"], "")) + ".png"
 	if ResourceLoader.exists(chibi_path):
 		var sp := Sprite2D.new()
@@ -1619,6 +1626,8 @@ func _wc_guest(kind: String) -> Sprite2D:
 		sp.set_meta("front", front)
 		sp.set_meta("base_w", front.get_width())
 	sp.set_meta("walk_scale", s)
+	sp.set_meta("vox", "guest_" + kind)   # 3D の景色で使うボクセル（art/vox/chibi/guest_<種類>.vox）
+	sp.set_meta("height_px", CHIBI_H * float(GUEST_WC.get(kind, 1.0)))
 	var bath_path := CHIBI + "guest_%s_bath.png" % kind
 	if ResourceLoader.exists(bath_path):   # 湯につかった絵があれば、湯船ではそれを出す
 		var bath: Texture2D = load(bath_path)

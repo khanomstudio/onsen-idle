@@ -11,6 +11,7 @@ const DEFAULTS := {
 	"ambient": true,           # 湯の流れる音・夜の虫の声
 	"bgm": true,               # BGM（art/bgm/main.ogg があるとき）
 	"jackpot": true,           # 珍しい出来事で「大当たり」の演出を出す
+	"scene_3d": true,          # 大きな画面の景色を3Dのボクセルで出す（試作）
 }
 const LABELS := {
 	"always_on_top": "いつも手前に表示する",
@@ -21,6 +22,7 @@ const LABELS := {
 	"ambient": "環境音（湯の音・夜の虫の声）を流す",
 	"bgm": "BGMを流す（曲のファイルがあるとき）",
 	"jackpot": "珍しい出来事で「大当たり」の演出を出す",
+	"scene_3d": "大きな画面の景色を3Dのボクセルで出す（試作）",
 }
 
 
