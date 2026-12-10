@@ -1156,13 +1156,14 @@ func _on_guest_visit(visit: Dictionary) -> void:
 		tex = _guest_tex(false, gtype)   # 湯につかる絵のある人が出払っていたら、ほかの人で
 	if tex == "":
 		return   # みな景色に出ている（支払いは同じ）
-	_spawn_guest(tex, 0.0, visit["uses"].has("bath"), shop)
+	var side := -1 if _rng.randf() < 0.5 else 1   # 左右どちらの街道から来るか（連れも同じ側から）
+	_spawn_guest(tex, 0.0, visit["uses"].has("bath"), shop, side)
 	_tag_guest(gtype)
 	for i in range(1, int(visit.get("party", 1))):   # 連れ（いっしょに歩くだけ）
 		var t2 := _guest_tex(false, gtype)
 		if t2 == "":
 			break
-		_spawn_guest(t2, 0.6 * i)
+		_spawn_guest(t2, 0.6 * i, false, false, side)
 		_tag_guest(gtype)
 
 
@@ -1190,14 +1191,17 @@ func _on_facility_paid(facility: String, amount: float) -> void:
 	_float_text("+%s円 %s" % [_short(total), GameState.FACILITIES[facility]["name"]], at, Color(1.0, 0.86, 0.35), 13)
 
 
-## 客が来るところ・帰っていくところ：景色の左の外（街道）。大きな画面では左に広げた景色の端のほう
-func _entry_x() -> float:
-	return _left - WIDTH * 0.6 if wide else _left + 4.0   # 帯では景色の左の端から出入りする
+## 客が来るところ・帰っていくところ：景色の左右の外（街道）。side は -1 が左、1 が右。
+## 大きな画面では左右に広げた景色の端のほう。帯では景色の端から出入りする
+func _entry_x(side: int) -> float:
+	if side > 0:
+		return _left + WIDTH + WIDTH * 0.6 if wide else _left + WIDTH - 4.0
+	return _left - WIDTH * 0.6 if wide else _left + 4.0
 
 
 ## 街道から来た客。まず宿場（宿の受付）に入り、しばらくして出てくる。それから
 ## 湯につかる客（soak）と、ぶらぶら歩いて景色を眺める客がいる。shop ならお土産屋に寄る。最後は街道へ帰っていく
-func _spawn_guest(tex := "", delay := 0.0, soak := false, shop := false) -> void:
+func _spawn_guest(tex := "", delay := 0.0, soak := false, shop := false, side := 0) -> void:
 	if tex == "":
 		tex = _guest_tex(soak)
 	if tex == "":
@@ -1206,7 +1210,9 @@ func _spawn_guest(tex := "", delay := 0.0, soak := false, shop := false) -> void
 	sp.visible = false
 	var door := _inn.position.x + _size(_inn).x * (NOREN_AT.x if _is_wc(_inn) else 0.5) - 15
 	var y := _ground - _size(sp).y
-	var entry := _entry_x() - _rng.randf_range(0, 20)
+	if side == 0:
+		side = -1 if _rng.randf() < 0.5 else 1
+	var entry := _entry_x(side) + side * _rng.randf_range(0, 20)   # 来た側へ帰る
 	sp.position = Vector2(entry, y)
 	add_child(sp)
 	_guests.append(sp)

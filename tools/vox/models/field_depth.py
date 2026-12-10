@@ -24,7 +24,7 @@ OUT = ROOT / "art" / "vox" / "field"
 CELL = 0.25
 X0, X1 = -58.0, 62.0          # 地面の範囲（m）。z は手前が大きい
 Z0, Z1 = 10.0, -64.0
-ROAD_HALF = 1.6
+ROAD_HALF = 3.2             # 道の幅の半分（m）。人が5筋に分かれて歩ける
 BUILD_DEPTH = 20.0            # 道の奥側、建物を建てる深さ（木を置かない）
 SEASONS = ("spring", "summer", "autumn", "winter")
 
