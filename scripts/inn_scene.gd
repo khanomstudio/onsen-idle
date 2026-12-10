@@ -115,6 +115,9 @@ var _steam_timer := 0.0
 var _rng := RandomNumberGenerator.new()
 const Settings := preload("res://scripts/settings.gd")
 var _hover: Label             # マウスを乗せた建物・客の名前
+## 3D の景色（scripts/voxel/scene3d.gd）が出ているときだけ入る。画面の点 ↔ この景色の点を置き換えてもらう
+## （クリック・名前を出す所・浮かぶ文字の位置）。null なら今までどおり
+var view3d: Object = null
 const HOVER_NAMES := {"office": "雇用所", "inn": "宿場を開く", "shop": "お土産屋（見た目）", "pool": "露天風呂（評価）"}
 
 
@@ -532,7 +535,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	var mb := event as InputEventMouseButton
 	if mb == null or not mb.pressed or mb.button_index != MOUSE_BUTTON_LEFT:
 		return
-	var p := (mb.position - position) / scale   # 大きな画面では景色を拡大しているので、景色の中の座標に直す
+	var p := _mouse_to_scene(mb.position)
 	# 客にあいさつ（1人1回）
 	for g in _guests:
 		if is_instance_valid(g) and g.visible and not g.get_meta("greeted", false) and _rect(g).has_point(p):
@@ -572,8 +575,20 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 ## 建物や客にマウスを乗せると、名前を出す
+## 画面の点 → この景色の中の点（大きな画面では景色を拡大している）。3D のときは、そこに映っている物の点
+func _mouse_to_scene(screen: Vector2) -> Vector2:
+	if view3d != null:
+		return view3d.to_2d(screen)
+	return (screen - position) / scale
+
+
+## この景色の点 → 文字を置く所。3D のときは、その物が 3D で映っている所
+func _label_at(p: Vector2) -> Vector2:
+	return view3d.from_2d(p) if view3d != null else p
+
+
 func _update_hover() -> void:
-	var p := (get_viewport().get_mouse_position() - position) / scale
+	var p := _mouse_to_scene(get_viewport().get_mouse_position())
 	var text := ""
 	var at := Vector2.ZERO
 	for g in _guests:
@@ -618,7 +633,7 @@ func _update_hover() -> void:
 				break
 	_hover.visible = text != ""
 	_hover.text = text
-	_hover.position = at
+	_hover.position = _label_at(at)
 
 
 ## 絵が描かれている四角（拡大後、ウィンドウ内の座標）
@@ -1416,6 +1431,7 @@ func _float_text(text: String, pos: Vector2, color: Color, size: int, life := 1.
 	label.add_theme_color_override("font_color", color)
 	label.add_theme_color_override("font_outline_color", Color(0.2, 0.12, 0.08))
 	label.add_theme_constant_override("outline_size", 5)
+	pos = _label_at(pos)
 	label.position = pos
 	label.z_index = 10
 	add_child(label)
