@@ -16,7 +16,10 @@ const S := 0.1                      # 1ボクセル（m）
 const MARGIN := 5.0                 # 道の両端は、2D の景色の外（このぶん余らせる）
 const GAP := 0.6                    # 道の端から建物の正面まで（m）
 const BACK_ROW := 9.0               # 奥の段の施設は、さらにこれだけ奥
-const LANE := 0.9                   # 人が歩く幅（道の真ん中からのずれの最大）
+## 人が歩く筋（道の真ん中からのずれ、m。プラスが奥＝建物の側）。右へ行く人は手前、左へ行く人は奥、立ち止まる人は真ん中から
+const LANES := [-2.4, -1.2, 0.0, 1.2, 2.4]
+const LANE_PREF := {1: [0, 1, 2, 3, 4], -1: [4, 3, 2, 1, 0], 0: [2, 1, 3, 0, 4]}
+const PERSON_GAP := 1.5             # 同じ筋で、前後にこれより近い人がいたら筋を変える（m）
 const CAM_PITCH := -36.0
 const CAM_YAW := -14.0
 const CAM_DIST := 120.0
@@ -334,8 +337,65 @@ func _sources() -> Array:
 	return out
 
 
+## 道の始まりからの長さ（m）。2D の x から
+func _s_at(px: float) -> float:
+	return clampf(MARGIN + (px - scene._left + scene.WIDTH) * _px_m(), 0.0, _road_len)
+
+
+## 歩く向き：1 右へ・-1 左へ・0 立ち止まり
+func _dir(sp: Sprite2D) -> int:
+	if sp.has_meta("side_left") and sp.texture == sp.get_meta("side_left"):
+		return -1
+	if sp.has_meta("side_right") and sp.texture == sp.get_meta("side_right"):
+		return 1
+	return 0
+
+
+## 人どうしがぶつからないように、一人ずつ筋を決める。今の筋で前後が空いていればそのまま、
+## ふさがっていれば向きに合う筋から空いている所へ。どこも混んでいたら、いちばん間の空く筋
+func _assign_lanes(people: Array) -> void:
+	var taken: Array = []   # [s, 筋]
+	people.sort_custom(func(a, b): return a[0].get_instance_id() < b[0].get_instance_id())
+	for item in people:
+		var sp: Sprite2D = item[0]
+		var e: Dictionary = item[1]
+		var s := _s_at(scene._rect(sp).get_center().x)
+		var order: Array = LANE_PREF[_dir(sp)]
+		var cur: int = e.get("lane_i", -1)
+		var cands: Array = ([cur] if cur >= 0 else []) + order
+		var best := -1
+		var best_room := -1.0
+		for li in cands:
+			var room := INF
+			for t in taken:
+				if t[1] == li:
+					room = minf(room, absf(t[0] - s))
+			if room >= PERSON_GAP:
+				best = li
+				break
+			if room > best_room:
+				best_room = room
+				best = li
+		e["lane_i"] = best
+		taken.append([s, best])
+
+
 func _sync_mirrors() -> void:
 	var seen := {}
+	var people: Array = []
+	for src in _sources():
+		var sp0: Sprite2D = src[0]
+		if src[1] == "person" and sp0 != null and is_instance_valid(sp0) and sp0.is_visible_in_tree() \
+				and not (sp0.has_meta("bath") and sp0.texture == sp0.get_meta("bath")):
+			var e0: Dictionary = _mirrors.get(sp0.get_instance_id(), {})
+			if not e0.is_empty():
+				people.append([sp0, e0])
+	_assign_lanes(people)
+	var dt := get_process_delta_time()
+	for item in people:   # 筋の替え方はなめらかに（横へすっと寄る）
+		var e1: Dictionary = item[1]
+		var want: float = LANES[int(e1["lane_i"])]
+		e1["lane"] = lerpf(float(e1.get("lane", want)), want, minf(1.0, dt * 4.0))
 	for src in _sources():
 		var sp: Sprite2D = src[0]
 		if sp == null or not is_instance_valid(sp) or not sp.is_inside_tree():
@@ -389,11 +449,11 @@ func _vox_for(sp: Sprite2D, src: Array) -> String:
 	return path if FileAccess.file_exists(path) else ""
 
 
-## 人の立つ所：道の上。人ごとに少し左右にずらして重なりにくく
+## 人の立つ所：道の上の、その人の筋（_assign_lanes）
 func _person_spot(sp: Sprite2D) -> Array:
 	var r: Rect2 = scene._rect(sp)
 	var at := _road_at(r.get_center().x)
-	var lane := (float(sp.get_instance_id() % 997) / 997.0 * 2.0 - 1.0) * LANE
+	var lane := float(_mirrors.get(sp.get_instance_id(), {}).get("lane", 0.0))
 	var pos: Vector3 = at[0] + at[2] * lane
 	pos.y = maxf(0.0, _h(r.end.y))
 	return [pos, at[1]]
