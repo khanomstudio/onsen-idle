@@ -41,4 +41,12 @@ func _ready() -> void:
 	await get_tree().create_timer(float(args.get("wait", "8"))).timeout
 	await RenderingServer.frame_post_draw
 	get_viewport().get_texture().get_image().save_png(args.get("out", "/tmp/big.png"))
+	var kinds := []
+	for g in main._scene._guests:   # 同じ人が二人いないか
+		if g.has_meta("kind"):
+			kinds.append(g.get_meta("kind"))
+	var uniq := {}
+	for k in kinds:
+		uniq[k] = true
+	print("shot3d: 客 %d 人 %s 重なり %s" % [kinds.size(), kinds, "なし" if uniq.size() == kinds.size() else "あり"])
 	get_tree().quit()

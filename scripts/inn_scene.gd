@@ -862,23 +862,33 @@ func _sync_skins() -> void:
 
 
 ## 景色を歩く客の絵：宿の浴衣（お土産屋で選ぶ）で、髪の色ちがい。たまにおじいさん
+## 同じ人（同じ種類の水彩の客）は、景色に一度に一人まで。空いている人がいなければ ""（その客は絵を出さない）
 func _guest_tex(soak := false, gtype := "") -> String:
+	var busy := {}
+	for g in _guests:
+		if is_instance_valid(g) and g.has_meta("kind"):
+			busy[g.get_meta("kind")] = true
 	var kinds: Array = []
 	var wanted: Array = GameState.GuestTypes.get_def(gtype).get("kinds", [])   # 客のタイプに合う絵から選ぶ（なければだれでも）
 	for k in wanted:
-		if soak and not ResourceLoader.exists(CHIBI + "guest_%s_bath.png" % k):
+		if busy.has(k) or (soak and not ResourceLoader.exists(CHIBI + "guest_%s_bath.png" % k)):
 			continue
 		if GUEST_WC.has(k) and ResourceLoader.exists(CHIBI + "guest_%s_left.png" % k):
 			kinds.append(k)
 	if not kinds.is_empty():
 		return "wc:" + str(kinds[_rng.randi_range(0, kinds.size() - 1)])
+	var any_wc := false
 	for k in GUEST_WC:
-		if soak and not ResourceLoader.exists(CHIBI + "guest_%s_bath.png" % k):   # 湯につかる客は、湯につかった絵のある人から
+		if not ResourceLoader.exists(CHIBI + "guest_%s_left.png" % k):
 			continue
-		if ResourceLoader.exists(CHIBI + "guest_%s_left.png" % k):
-			kinds.append(k)
+		any_wc = true
+		if busy.has(k) or (soak and not ResourceLoader.exists(CHIBI + "guest_%s_bath.png" % k)):   # 湯につかる客は、湯につかった絵のある人から
+			continue
+		kinds.append(k)
 	if not kinds.is_empty():   # 水彩の客がいれば、景色はそちらで
 		return "wc:" + str(kinds[_rng.randi_range(0, kinds.size() - 1)])
+	if any_wc:
+		return ""   # 水彩の客はみな景色に出ている
 	if _rng.randf() < 0.15:
 		return "guest_elder"
 	return "guest_y_%s_%d" % [GameState.skin("yukata"), _rng.randi_range(0, GameState.Skins.YUKATA_GUESTS - 1)]
@@ -1142,10 +1152,17 @@ func _on_guest_visit(visit: Dictionary) -> void:
 	var shop: bool = visit["uses"].has("shop")
 	var gtype := str(visit.get("type", ""))
 	var tex := _guest_tex(true, gtype)
+	if tex == "":
+		tex = _guest_tex(false, gtype)   # 湯につかる絵のある人が出払っていたら、ほかの人で
+	if tex == "":
+		return   # みな景色に出ている（支払いは同じ）
 	_spawn_guest(tex, 0.0, visit["uses"].has("bath"), shop)
 	_tag_guest(gtype)
 	for i in range(1, int(visit.get("party", 1))):   # 連れ（いっしょに歩くだけ）
-		_spawn_guest(_guest_tex(false, gtype), 0.5 * i)
+		var t2 := _guest_tex(false, gtype)
+		if t2 == "":
+			break
+		_spawn_guest(t2, 0.6 * i)
 		_tag_guest(gtype)
 
 
@@ -1173,28 +1190,42 @@ func _on_facility_paid(facility: String, amount: float) -> void:
 	_float_text("+%s円 %s" % [_short(total), GameState.FACILITIES[facility]["name"]], at, Color(1.0, 0.86, 0.35), 13)
 
 
-## 入口から出てくる客。湯につかる客（soak）と、ぶらぶら歩いて景色を眺める客がいる。shop ならお土産屋に寄って帰る
+## 客が来るところ・帰っていくところ：景色の左の外（街道）。大きな画面では左に広げた景色の端のほう
+func _entry_x() -> float:
+	return _left - WIDTH * 0.6 if wide else _left + 4.0   # 帯では景色の左の端から出入りする
+
+
+## 街道から来た客。まず宿場（宿の受付）に入り、しばらくして出てくる。それから
+## 湯につかる客（soak）と、ぶらぶら歩いて景色を眺める客がいる。shop ならお土産屋に寄る。最後は街道へ帰っていく
 func _spawn_guest(tex := "", delay := 0.0, soak := false, shop := false) -> void:
 	if tex == "":
 		tex = _guest_tex(soak)
+	if tex == "":
+		return
 	var sp := _wc_guest(tex.substr(3)) if tex.begins_with("wc:") else _sprite(tex, GUEST_FRAMES)
-	sp.visible = delay <= 0.0
+	sp.visible = false
 	var door := _inn.position.x + _size(_inn).x * (NOREN_AT.x if _is_wc(_inn) else 0.5) - 15
 	var y := _ground - _size(sp).y
-	sp.position = Vector2(door + _rng.randf_range(-6, 6), y)
+	var entry := _entry_x() - _rng.randf_range(0, 20)
+	sp.position = Vector2(entry, y)
 	add_child(sp)
 	_guests.append(sp)
 	var speed := _rng.randf_range(40.0, 60.0)
 	var tw := create_tween()
 	if delay > 0.0:
 		tw.tween_interval(delay)
-		tw.tween_callback(func(): sp.visible = true)
+	tw.tween_callback(func(): sp.visible = true)
+	# 街道から宿場の入口へ歩き、受付に入る（少しのあいだ見えなくなる）
+	_walk(tw, sp, entry, door + _rng.randf_range(-6, 6), speed * 1.2)
+	tw.tween_callback(func(): sp.visible = false)
+	tw.tween_interval(_rng.randf_range(1.2, 2.5) + delay * 0.5)   # 連れは少しずつずれて出てくる
+	tw.tween_callback(func(): sp.position.x = door + _rng.randf_range(-6, 6); sp.visible = true)
 	var seat := _free_seat() if (soak or _rng.randf() < 0.5) and _pool.visible else -1   # 温泉ができるまでは、ぶらぶら歩くだけ
 	if seat >= 0:
 		# 湯船につかる：空いている席に入って、肩から上だけ見える（席が埋まっていたら、ぶらぶらする）
 		_bath_seats[seat] = sp
 		var spot := _water_x(BATH_SEATS[seat] + _rng.randf_range(-0.03, 0.03))
-		_walk(tw, sp, sp.position.x, spot, speed)
+		_walk(tw, sp, door, spot, speed)
 		tw.tween_callback(func(): sp.z_index = 1 if _is_wc(_pool) else -1; _pose(sp, SOAK_FRAME))   # 水彩の湯船は湯の面ごと描いてあるので、その手前に
 		var soak_h := _size(sp).y * (SOAK_PART if sp.get_meta("chibi", false) else 1.0)
 		var soak_y := _water_y(soak_h)
@@ -1210,12 +1241,12 @@ func _spawn_guest(tex := "", delay := 0.0, soak := false, shop := false) -> void
 			var shop_x := _shop.position.x + 30
 			_walk(tw, sp, spot, shop_x, speed)
 			tw.tween_interval(_rng.randf_range(1.0, 2.0))
-			_walk(tw, sp, shop_x, door, speed)
+			_walk(tw, sp, shop_x, entry, speed * 1.2)
 		else:
-			_walk(tw, sp, spot, door, speed)
+			_walk(tw, sp, spot, entry, speed * 1.2)
 	else:
 		# ぶらぶら：2か所くらい寄り道して、立ち止まって眺める
-		var x := sp.position.x
+		var x := door
 		for _i in _rng.randi_range(1, 2):
 			var stop := _area_x(_rng.randf())
 			_walk(tw, sp, x, stop, speed * 0.8)
@@ -1228,7 +1259,7 @@ func _spawn_guest(tex := "", delay := 0.0, soak := false, shop := false) -> void
 			_walk(tw, sp, x, shop_x2, speed)
 			tw.tween_interval(_rng.randf_range(1.0, 2.0))
 			x = shop_x2
-		_walk(tw, sp, x, door, speed)
+		_walk(tw, sp, x, entry, speed * 1.2)
 	tw.tween_callback(_remove_guest.bind(sp))
 
 
@@ -1642,6 +1673,7 @@ func _wc_guest(kind: String) -> Sprite2D:
 		sp.set_meta("front", front)
 		sp.set_meta("base_w", front.get_width())
 	sp.set_meta("walk_scale", s)
+	sp.set_meta("kind", kind)   # 同じ人が二人同時に出ないように（_guest_tex）
 	sp.set_meta("vox", "guest_" + kind)   # 3D の景色で使うボクセル（art/vox/chibi/guest_<種類>.vox）
 	sp.set_meta("height_px", CHIBI_H * float(GUEST_WC.get(kind, 1.0)))
 	var bath_path := CHIBI + "guest_%s_bath.png" % kind
