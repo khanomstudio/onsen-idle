@@ -37,6 +37,7 @@ var _bar_step_action := ""
 var _big_step_action := ""   # 大きな画面の女将の帯のボタンが押されたときにすること（帯が隠れていると _bar_step_action は古いままなので別に持つ）
 var _desk_open := false              # 宿場（大きな画面）を開いているか。閉じていると画面下の帯
 var _big_bg: Control                 # 大きな画面の背景（空・山・地面）
+var _scene3d: SubViewportContainer   # 大きな画面の3Dのボクセルの景色（scripts/voxel/scene3d.gd。_big_bg の中、空の上）
 var _big_ui: Control                 # 大きな画面の見出し・従業員カード・次にやること
 var _big_title: Label
 var _big_sub: Label                  # 看板の2行目（代・時代・★・季節・今日）
@@ -398,6 +399,10 @@ func _build_ui() -> void:
 	_build_big_bg()
 	_scene = preload("res://scripts/inn_scene.gd").new()
 	add_child(_scene)
+	_scene3d = preload("res://scripts/voxel/scene3d.gd").new()
+	_scene3d.visible = false
+	_big_bg.add_child(_scene3d)
+	_scene3d.setup(_scene)
 	# 昼と夜：パソコンの時刻で景色の色を少しずつ変える（30秒ごと）
 	var light_timer := Timer.new()
 	light_timer.wait_time = 30.0
@@ -2606,6 +2611,7 @@ func _update_click_area() -> void:
 	_scene._deck.visible = false   # 帯の画面には山がないので、見張り台は出さない
 	_big_bg.visible = false
 	_big_ui.visible = false
+	_set_scene3d(false)
 	_scene.place(Vector2(_inn.position.x - 16, _win_size().y - 8))
 	_bar.position = Vector2(_inn.position.x, _win_size().y - BAR_SIZE.y - 8)
 	var panel_top := _bar.position.y if _bar.visible else _inn.position.y
@@ -3597,6 +3603,7 @@ func _layout_big() -> void:
 	_big_scale = s
 	_big_view = scene_rect
 	_layout_sky_pans(sky, scene_rect)
+	_layout_scene3d(scene_rect)
 	_apply_scroll()
 	var sign: Panel = _big_ui.get_node("Sign")
 	sign.position = scene_rect.position + Vector2(10, 10)
@@ -5501,6 +5508,8 @@ func _on_setting_toggled(on: bool, key: String) -> void:
 	Settings.set_value(key, on)
 	if key == "day_night":
 		_apply_daylight()
+	if key == "scene_3d":
+		_update_click_area()
 	if key == "ambient" or key == "bgm":
 		Sfx.refresh_loops()
 	if key == "sound":
@@ -6072,6 +6081,23 @@ func _tab_badge(id: String) -> String:
 			if GameState.journal_has_rare():
 				return "日誌に珍しい出来事があります"
 	return ""
+
+
+# ---------------------------------------------------------------- 3Dのボクセルの景色（大きな画面）
+
+## 景色の枠いっぱいに3Dの景色を出す（設定で切れる）。帯の画面ではいままでの2Dのまま
+func _layout_scene3d(rect: Rect2) -> void:
+	_scene3d.position = rect.position - _big_bg.position
+	_scene3d.size = rect.size
+	_set_scene3d(Settings.get_value("scene_3d"))
+
+
+## 3D のとき、2D の景色の絵（visibility_layer 2）を画面に描かない。文字は残る
+func _set_scene3d(on: bool) -> void:
+	if _scene3d == null:
+		return
+	_scene3d.visible = on
+	get_viewport().canvas_cull_mask = 0xFFFFFFFF & ~2 if on else 0xFFFFFFFF
 
 
 # ---------------------------------------------------------------- 景色を左右に動かす（大きな画面）

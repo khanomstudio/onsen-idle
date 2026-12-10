@@ -1,7 +1,8 @@
 """景色の地面（石畳・草地・田畑・木・杉林・山）のボクセルを、季節ごとに作る。
 
 1つの .vox は 256 までなので、横を CHUNK ずつに分けて書く:
-    art/vox/field_<季節>_<番号>.vox   （番号 i のモデルは x = i*CHUNK に置く）
+    art/vox/field_<季節>_<番号>.vox   （番号 i のモデルは x = i*CHUNK に置く。焼き出しの背景用）
+    art/vox/field3d_<季節>_<番号>.vox （3Dの景色用。横に長く、建物の場所を空けてある）
 MagicaVoxel で開いて直してよい。焼き出しは tools/vox/make_backgrounds.py
 
 使い方:  python3 tools/vox/models/field.py
@@ -15,7 +16,9 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tools" / "vox"))
 from voxlib import write_vox  # noqa: E402
 
-W = 560          # 横の長さ（ボクセル）。斜投影で左にずれるぶん、絵より広め
+W2D = 560        # 横の長さ（ボクセル）。斜投影で左にずれるぶん、絵より広め
+W3D = 900        # 3Dの景色（建物の並びの左右に広い世界）
+W = W2D
 D = 110          # 奥行き
 CHUNK = 180
 SEASONS = ("spring", "summer", "autumn", "winter")
@@ -50,7 +53,10 @@ def noise1(x, seed, octaves=((60, 1.0), (23, 0.45), (9, 0.18))):
     return v
 
 
-def build(season, seed=5):
+def build(season, seed=5, street=False):
+    """street=True：3Dの景色用。横に長く（W3D）、建物を建てる y 10..40 は草地だけにする（木や田は置かない）"""
+    global W
+    W = W3D if street else W2D
     P = PAL[season]
     rng = random.Random(seed)
     M = {}
@@ -72,7 +78,7 @@ def build(season, seed=5):
     # 2) 草地と田畑（y 10..44）
     for x in range(W):
         for y in range(10, 45):
-            in_field = 18 <= y <= 40 and (x // 46) % 3 != 1
+            in_field = 18 <= y <= 40 and (x // 46) % 3 != 1 and not street
             if in_field:
                 c = P["field"][(y // 2) % 2]
                 if season == "spring" and y % 4 == 0:
@@ -115,16 +121,16 @@ def build(season, seed=5):
     x = 6
     while x < W:
         if rng.random() < 0.55:
-            tree(x, rng.randint(20, 40), rng.randint(6, 9), rng.randint(4, 6))
+            tree(x, rng.randint(40, 46) if street else rng.randint(20, 40), rng.randint(6, 9), rng.randint(4, 6))
         x += rng.randint(24, 46)
-    tx = 30   # 鳥居（左端）
+    tx = 30 if not street else 4000   # 鳥居（左端。3Dでは置かない）
     for z in range(1, 14):
         put(tx, 16, z, TORII)
         put(tx + 9, 16, z, TORII)
     for xx in range(tx - 2, tx + 12):
         put(xx, 16, 14, (40, 34, 30))
         put(xx, 16, 11, TORII)
-    for lx in (70, 300, 470):
+    for lx in (() if street else (70, 300, 470)):
         for z in range(1, 4):
             put(lx, 12, z, LANTERN_STONE)
         for xx in (lx - 1, lx, lx + 1):
@@ -164,12 +170,13 @@ def build(season, seed=5):
 
 
 def main():
-    for season in SEASONS:
-        M = build(season)
-        for i in range(math.ceil(W / CHUNK)):
-            part = {(x - i * CHUNK, y, z): c for (x, y, z), c in M.items() if i * CHUNK <= x < (i + 1) * CHUNK}
-            write_vox(ROOT / "art" / "vox" / f"field_{season}_{i}.vox", part, size=(CHUNK, D, 128))
-        print(season, len(M), "voxels")
+    for prefix, street in (("field", False), ("field3d", True)):
+        for season in SEASONS:
+            M = build(season, street=street)
+            for i in range(math.ceil(W / CHUNK)):
+                part = {(x - i * CHUNK, y, z): c for (x, y, z), c in M.items() if i * CHUNK <= x < (i + 1) * CHUNK}
+                write_vox(ROOT / "art" / "vox" / f"{prefix}_{season}_{i}.vox", part, size=(CHUNK, D, 128))
+            print(prefix, season, len(M), "voxels")
 
 
 if __name__ == "__main__":
