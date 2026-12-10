@@ -6097,6 +6097,7 @@ func _set_scene3d(on: bool) -> void:
 	if _scene3d == null:
 		return
 	_scene3d.visible = on
+	_scene.view3d = _scene3d if on else null   # クリック・名前・浮かぶ文字の位置を 3D に合わせる
 	get_viewport().canvas_cull_mask = 0xFFFFFFFF & ~2 if on else 0xFFFFFFFF
 
 

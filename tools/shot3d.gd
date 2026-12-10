@@ -30,6 +30,8 @@ func _ready() -> void:
 	add_child(main)
 	await get_tree().process_frame
 	main._set_desk(true)
+	if args.has("season"):
+		main._scene3d.debug_season = args["season"]
 	if args.has("hour"):
 		main._scene3d.debug_hour = float(args["hour"])
 	main._on_tab("inn")   # 宿のタブをもう一度押す＝枠をしまって景色だけ

@@ -1,25 +1,26 @@
 extends SubViewportContainer
-## 3D のボクセルの景色（大きな画面）。2D の景色（inn_scene.gd）をそのまま動かし、その様子を 3D に写す。
+## 3D のボクセルの景色（大きな画面）。奥へ曲がりながら続く石畳の道の両側に宿場が広がる箱庭。
 ##
-## - ゲームの動き（客の来訪・歩く・湯につかる・施設・動物・クリック）は 2D の景色がこれまでどおり受け持つ。
-##   こちらは毎フレーム 2D の絵の位置・向き・見え隠れを読み、3D の物を同じ所に置くだけ。
-## - 2D の絵（Sprite2D・粒）は描かない（visibility_layer を 2 にして、main が画面の canvas_cull_mask で隠す）。
-##   文字（+○円・吹き出し・名前）は 2D のまま上に出る。
-## - 斜投影：世界を斜めにずらす（奥へ1m行くと、画面で左へ OBL.x・上へ OBL.y）。カメラは真横から見る正射影。
-##   奥行き REF_D の面が、2D の景色と同じ所・同じ大きさに映るように、カメラを毎フレーム合わせる。
-##   なので建物の正面（REF_D）はクリックの範囲とぴったり重なる。
-## - ボクセルの絵（art/vox/…）がない物は、2D の絵を板（Sprite3D）にして同じ所に立てる。少しずつ .vox に置き換える。
+## - ゲームの動き（客の来訪・歩く・湯につかる・施設・動物）は、これまでの 2D の景色（inn_scene.gd）がそのまま受け持つ。
+##   2D の景色は「横一列」なので、その横の位置を、この道の上の位置に置き換えて 3D の物を置く（_road_at）。
+##   建物と施設は道の奥側に、道のほうを向けて建てる。人は道の上を歩く。湯につかる人は湯船の中。
+## - 2D の絵（Sprite2D・粒）は描かない（visibility_layer 2 を、main が画面の canvas_cull_mask で隠す）。
+##   クリック・名前・浮かぶ文字は、2D の景色が view3d（このノード）に to_2d / from_2d で位置を聞いてそろえる。
+## - 地形は art/vox/field/（tools/vox/models/field_depth.py が作る）。地面は色の板、木・杉・山は .vox。
+## - ボクセル（art/vox/…）がない物は、2D の絵を板（Sprite3D）にして同じ所に立てる。少しずつ .vox に置き換える。
 
 const Settings := preload("res://scripts/settings.gd")
 const VOX := "res://art/vox/"
+const FIELD := "res://art/vox/field/"
 const S := 0.1                      # 1ボクセル（m）
-const K := 0.045                    # 2D の景色の 1px（m）
-const OBL := Vector2(-0.3, 0.45)   # 斜投影のずれ（奥へ1mあたり）
-const REF_D := 1.0                  # 2D の景色とぴったり重なる奥行き（建物の正面）
-const PATH_D := 0.7                 # 人が歩く奥行き（石畳の上）
-const BACK_D := 5.0                 # 奥の段の施設
-const FIELD_CHUNK := 180
-const FIELD_LEFT := 1.2             # 地面の左端：建物の並びの左端から、景色の幅のこの倍だけ左
+const MARGIN := 5.0                 # 道の両端は、2D の景色の外（このぶん余らせる）
+const GAP := 0.6                    # 道の端から建物の正面まで（m）
+const BACK_ROW := 9.0               # 奥の段の施設は、さらにこれだけ奥
+const LANE := 0.9                   # 人が歩く幅（道の真ん中からのずれの最大）
+const CAM_PITCH := -36.0
+const CAM_YAW := -14.0
+const CAM_DIST := 120.0
+const ZOOM := 1.4                    # 2D の景色より、どれだけ引いて広く見せるか
 const BUILDINGS := {"inn": "inn.vox", "office": "office.vox", "shop": "shop.vox", "pool": "pool.vox"}
 const BATH_MIN_Z := 9               # 湯につかった人は、このボクセルの高さから上（頭と襟）だけ
 const TIMES := {
@@ -30,31 +31,38 @@ const TIMES := {
 
 var scene: Node2D                   # 2D の景色（inn_scene.gd）
 var debug_hour := -1.0              # 確かめ用：0 以上なら、この時刻の光にする
+var debug_season := ""              # 確かめ用：spring / summer / autumn / winter
 var _vp: SubViewport
-var _world: Node3D                  # 斜めにずらした世界。物はみなこの下
+var _world: Node3D
 var _cam: Camera3D
+var _cam_target := Vector3.INF
 var _sun: DirectionalLight3D
 var _env: Environment
 var _sky: ProceduralSkyMaterial
-var _ground: Node3D
+var _terrain: Node3D
+var _ground_mat: StandardMaterial3D
+var _layout: Dictionary
+var _road := PackedVector2Array()   # 道の点（x, z）
+var _road_s := PackedFloat32Array() # 道の始まりからの長さ
+var _road_len := 0.0
 var _season := ""
 var _time_key := ""
 var _bld := {}                      # 建物の名前 → MeshInstance3D
-var _mirrors := {}                  # 2D の絵の instance id → {"node": Node3D, "key": String}
-var _steams: Array = []
+var _mirrors := {}                  # 2D の絵の instance id → {"node", "key", "sprite"}
+var _slow := 0.0
 
 
 func setup(scene_2d: Node2D) -> void:
 	scene = scene_2d
 	stretch = true
-	mouse_filter = Control.MOUSE_FILTER_IGNORE   # クリックは 2D の景色が受ける
+	mouse_filter = Control.MOUSE_FILTER_IGNORE   # クリックは 2D の景色が受けて、to_2d で何を押したか聞く
+	_load_layout()
 	_vp = SubViewport.new()
 	_vp.own_world_3d = true
 	_vp.transparent_bg = false
 	_vp.msaa_3d = Viewport.MSAA_2X
 	add_child(_vp)
 	_world = Node3D.new()
-	_world.transform = Transform3D(Basis(Vector3.RIGHT, Vector3.UP, Vector3(-OBL.x, -OBL.y, 1.0)), Vector3.ZERO)
 	_vp.add_child(_world)
 	_env = Environment.new()
 	_sky = ProceduralSkyMaterial.new()
@@ -64,12 +72,10 @@ func setup(scene_2d: Node2D) -> void:
 	_env.sky = sky
 	_env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	_env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
-	# 奥ほど空の色に溶ける（カメラは z=60 から見る。手前の地面がおよそ 59〜60、奥の山が 65〜71）
-	_env.fog_enabled = true
+	_env.fog_enabled = true   # 遠くほど空の色に溶ける
 	_env.fog_mode = Environment.FOG_MODE_DEPTH
-	_env.fog_depth_begin = 63.0
-	_env.fog_depth_end = 74.0
-	_env.fog_depth_curve = 1.0
+	_env.fog_depth_begin = CAM_DIST + 8.0
+	_env.fog_depth_end = CAM_DIST + 70.0
 	_env.fog_density = 1.0
 	_env.fog_sky_affect = 0.0
 	var we := WorldEnvironment.new()
@@ -77,41 +83,81 @@ func setup(scene_2d: Node2D) -> void:
 	_vp.add_child(we)
 	_sun = DirectionalLight3D.new()
 	_sun.shadow_enabled = true
-	_sun.directional_shadow_max_distance = 120.0
+	_sun.directional_shadow_max_distance = 260.0
 	_vp.add_child(_sun)
 	_cam = Camera3D.new()
 	_cam.projection = Camera3D.PROJECTION_ORTHOGONAL
 	_cam.keep_aspect = Camera3D.KEEP_HEIGHT
-	_cam.near = 0.1
+	_cam.near = 1.0
 	_cam.far = 400.0
+	_cam.rotation_degrees = Vector3(CAM_PITCH, CAM_YAW, 0)
 	_vp.add_child(_cam)
-	_ground = Node3D.new()
-	_world.add_child(_ground)
+	_terrain = Node3D.new()
+	_world.add_child(_terrain)
 	for b in BUILDINGS:
 		var m := MeshInstance3D.new()
 		m.mesh = VoxMesh.load_mesh(VOX + BUILDINGS[b], S)
 		m.visible = false
 		_world.add_child(m)
 		_bld[b] = m
-	for i in 2:   # 露天風呂の湯気
+	for i in 2:   # 露天風呂の湯気（湯船の .vox の座標で置く。湯船の大きさに合わせて伸び縮みする）
 		var st := _make_steam()
 		_bld["pool"].add_child(st)
 		st.position = Vector3(2.0 + 2.8 * i, 0.3, -1.4)
-		_steams.append(st)
 
 
-## 2D の景色の x（px）→ 3D の x（m）。建物の並びの左端が 0
-func _x(px: float) -> float:
-	return (px - scene._left) * K
+func _load_layout() -> void:
+	var f := FileAccess.open(FIELD + "layout.json", FileAccess.READ)
+	if f == null:
+		push_warning("scene3d: art/vox/field/layout.json がない（tools/vox/models/field_depth.py）")
+		_road = PackedVector2Array([Vector2(-40, -10), Vector2(40, -10)])
+	else:
+		_layout = JSON.parse_string(f.get_as_text())
+		for p in _layout["road"]:
+			_road.append(Vector2(p[0], p[1]))
+	_road_s.resize(_road.size())
+	_road_s[0] = 0.0
+	for i in range(1, _road.size()):
+		_road_s[i] = _road_s[i - 1] + _road[i].distance_to(_road[i - 1])
+	_road_len = _road_s[_road_s.size() - 1]
 
 
-## 2D の景色の y（px）→ 地面からの高さ（m）
+# ---------------------------------------------------------------- 2D の横の位置 → 道の上
+
+## 2D の景色の横幅ぜんぶ（左右に広げた分も）を、道の長さに割り当てる。1px が何 m か
+func _px_m() -> float:
+	return (_road_len - 2.0 * MARGIN) / (scene.WIDTH * 3.0)
+
+
+## 2D の x（px）→ 道の上の点 P・進む向き T・奥の向き N（どれも地面の上、y = 0）
+func _road_at(px: float) -> Array:
+	var s := clampf(MARGIN + (px - scene._left + scene.WIDTH) * _px_m(), 0.0, _road_len)
+	var lo := 0
+	var hi := _road_s.size() - 1
+	while hi - lo > 1:
+		var mid := (lo + hi) / 2
+		if _road_s[mid] <= s:
+			lo = mid
+		else:
+			hi = mid
+	var seg := maxf(_road_s[hi] - _road_s[lo], 0.0001)
+	var p := _road[lo].lerp(_road[hi], (s - _road_s[lo]) / seg)
+	var a := _road[maxi(lo - 4, 0)]
+	var b := _road[mini(hi + 4, _road.size() - 1)]
+	var t := (b - a).normalized()
+	return [Vector3(p.x, 0, p.y), Vector3(t.x, 0, t.y), Vector3(t.y, 0, -t.x)]
+
+
+## 2D の y（px）→ 地面からの高さ（m）
 func _h(py: float) -> float:
-	return (scene._ground - py) * K
+	return (scene._ground - py) * _px_m()
 
 
-var _slow := 0.0
+static func _yaw(t: Vector3) -> float:
+	return atan2(-t.z, t.x)   # .vox の右（+x）を T に、奥（-z）を N に向ける回し方
 
+
+# ---------------------------------------------------------------- 毎フレーム
 
 func _process(delta: float) -> void:
 	if scene == null or not is_visible_in_tree():
@@ -124,28 +170,63 @@ func _process(delta: float) -> void:
 	_sync_buildings()
 	_sync_mirrors()
 	_hide_2d()
-	_fit_camera()
+	_fit_camera(delta)
 
 
-# ---------------------------------------------------------------- 地面（季節ごと）
+# ---------------------------------------------------------------- 地形（季節ごと）
 
 func _sync_season() -> void:
 	var s: String = GameState.Seasons.season_id(int(GameState.today()["month"]))
+	if debug_season != "":
+		s = debug_season
 	if s == _season:
 		return
 	_season = s
-	for c in _ground.get_children():
+	for c in _terrain.get_children():
 		c.queue_free()
-	var t0 := Time.get_ticks_msec()
-	var i := 0
-	while FileAccess.file_exists(VOX + "field3d_%s_%d.vox" % [s, i]):
+	if _layout.is_empty():
+		return
+	# 地面：色の板（1画素 = cell m）。下に土の厚み
+	var g: Array = _layout["ground"]
+	var w: float = g[2] - g[0]
+	var d: float = g[3] - g[1]
+	var plane := MeshInstance3D.new()
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(w, d)
+	_ground_mat = StandardMaterial3D.new()
+	_ground_mat.albedo_texture = load(FIELD + "ground_%s.png" % s)
+	_ground_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+	_ground_mat.roughness = 1.0
+	pm.material = _ground_mat
+	plane.mesh = pm
+	plane.position = Vector3(g[0] + w / 2.0, 0.0, g[1] + d / 2.0)
+	_terrain.add_child(plane)
+	var soil := MeshInstance3D.new()
+	var box := BoxMesh.new()
+	box.size = Vector3(w, 2.0, d)
+	var sm := StandardMaterial3D.new()
+	sm.albedo_color = Color8(110, 78, 54)
+	box.material = sm
+	soil.mesh = box
+	soil.position = plane.position - Vector3(0, 1.01, 0)
+	_terrain.add_child(soil)
+	# 木・杉
+	for p in _layout["props"]:
+		var name_: String = p["vox"]
+		var path := FIELD + "cedar_%s.vox" % s
+		if name_.begins_with("tree_"):
+			path = FIELD + "tree_%s_%s.vox" % [s, name_.get_slice("_", 1)]
 		var m := MeshInstance3D.new()
-		m.mesh = VoxMesh.load_mesh(VOX + "field3d_%s_%d.vox" % [s, i], S)
-		m.position = Vector3(i * FIELD_CHUNK * S, -S, 0.0)
-		_ground.add_child(m)
-		i += 1
-	_ground.position.x = -scene.WIDTH * FIELD_LEFT * K
-	print_verbose("scene3d: 地面 %s を %d ms で作った" % [s, Time.get_ticks_msec() - t0])
+		m.mesh = VoxMesh.load_mesh(path, float(p["size"]), true)
+		m.position = Vector3(p["x"], 0.0, p["z"])
+		m.rotation_degrees.y = float(p["rot"])
+		_terrain.add_child(m)
+	# 奥の山
+	var mt: Dictionary = _layout["mountain"]
+	var mm := MeshInstance3D.new()
+	mm.mesh = VoxMesh.load_mesh(FIELD + "mountain_%s.vox" % s, float(mt["size"]))
+	mm.position = Vector3(mt["x"], -0.5, mt["z"])
+	_terrain.add_child(mm)
 
 
 # ---------------------------------------------------------------- 光（パソコンの時刻）
@@ -192,12 +273,26 @@ func _apply(d: Dictionary) -> void:
 	_sky.ground_horizon_color = d["hor"]
 	_sky.ground_bottom_color = d["hor"]
 	_env.ambient_light_color = d["top"].lerp(Color.WHITE, 0.6)
+	_env.ambient_light_energy = d["amb"]
 	_env.fog_light_color = d["hor"]
 	_env.fog_light_energy = 0.55
-	_env.ambient_light_energy = d["amb"]
 
 
-# ---------------------------------------------------------------- 建物
+# ---------------------------------------------------------------- 建物（道の奥側に、道のほうを向けて）
+
+## 2D の絵の幅のまま、道沿いに建てる。depth：道の端から正面までの奥行き（m）
+func _place_on_road(node: Node3D, r: Rect2, model_w: float, depth: float) -> float:
+	var at := _road_at(r.get_center().x)
+	var p: Vector3 = at[0]
+	var t: Vector3 = at[1]
+	var n: Vector3 = at[2]
+	var w := r.size.x * _px_m()
+	var road_half: float = _layout.get("road_half", 1.6)
+	node.rotation = Vector3(0, _yaw(t), 0)
+	node.position = p + n * (road_half + depth) - t * (w / 2.0)
+	var sc := w / maxf(model_w, 0.01)
+	return sc
+
 
 func _sync_buildings() -> void:
 	for b in BUILDINGS:
@@ -206,18 +301,17 @@ func _sync_buildings() -> void:
 		m.visible = sp != null and sp.visible
 		if not m.visible:
 			continue
-		var r: Rect2 = scene._rect(sp)
-		var w := m.mesh.get_aabb().size.x
-		var sc := r.size.x * K / maxf(w, 0.01)
+		var sc := _place_on_road(m, scene._rect(sp), m.mesh.get_aabb().size.x, GAP if b != "pool" else 0.3)
 		m.scale = Vector3.ONE * sc
-		m.position = Vector3(_x(r.position.x), 0.0, -REF_D)
 
 
-## 湯船の湯の面の高さと、奥行きの真ん中（湯につかる人を置く所）
-func _pool_spot() -> Vector2:
+## 湯船の中の点（湯の面の高さ）。2D の x を湯船の幅の中の位置にする
+func _in_pool(px: float) -> Vector3:
 	var m: MeshInstance3D = _bld["pool"]
 	var aabb := m.mesh.get_aabb()
-	return Vector2(2.0 * S * m.scale.y, -REF_D - aabb.size.z * m.scale.z * 0.55)
+	var r: Rect2 = scene._rect(scene._pool)
+	var k := clampf((px - r.position.x) / maxf(r.size.x, 1.0), 0.15, 0.85)
+	return m.global_transform * Vector3(aabb.size.x * k, 2.0 * S, -aabb.size.z * 0.55)
 
 
 # ---------------------------------------------------------------- 人・動物・施設（2D の絵を写す）
@@ -232,7 +326,7 @@ func _sources() -> Array:
 		var ad: Dictionary = GameState.Annexes.get_def(id)
 		out.append([scene._annex_sprites[id], "back" if int(ad.get("row", 0)) == 1 else "annex", "annex_" + str(id)])
 	for id in scene._decos:
-		out.append([scene._decos[id], "annex"])
+		out.append([scene._decos[id], "deco"])
 	for sp in [scene._event_animal, scene._stray, scene._drill]:
 		out.append([sp, "thing"])
 	for sp in scene._pets.values() + scene._tamed.values() + scene._raiders:
@@ -259,18 +353,21 @@ func _sync_mirrors() -> void:
 			if vox != "":
 				node = MeshInstance3D.new()
 			else:
-				node = Sprite3D.new()
-				(node as Sprite3D).alpha_cut = SpriteBase3D.ALPHA_CUT_DISCARD
-				(node as Sprite3D).shaded = true
+				var s3 := Sprite3D.new()
+				s3.alpha_cut = SpriteBase3D.ALPHA_CUT_DISCARD
+				s3.shaded = true
+				if kind == "person" or kind == "thing":
+					s3.billboard = BaseMaterial3D.BILLBOARD_FIXED_Y   # 2D の絵の人や動物は、いつもこちらを向く
+				node = s3
 			_world.add_child(node)
-			e = {"node": node, "key": key}
+			e = {"node": node, "key": key, "sprite": sp, "kind": kind}
 			_mirrors[id] = e
 		var node: Node3D = e["node"]
 		node.visible = sp.is_visible_in_tree()
 		if not node.visible:
 			continue
 		if node is MeshInstance3D:
-			_place_person(node as MeshInstance3D, sp, vox)
+			_place_vox(node as MeshInstance3D, sp, vox, kind)
 		else:
 			_place_sprite(node as Sprite3D, sp, kind)
 	for id in _mirrors.keys():
@@ -292,35 +389,47 @@ func _vox_for(sp: Sprite2D, src: Array) -> String:
 	return path if FileAccess.file_exists(path) else ""
 
 
-func _place_person(m: MeshInstance3D, sp: Sprite2D, vox: String) -> void:
-	var soak: bool = sp.has_meta("bath") and sp.texture == sp.get_meta("bath")
-	var is_person := vox.contains("/chibi/")
-	if not is_person:   # 施設の .vox：2D の絵の幅に合わせる
+## 人の立つ所：道の上。人ごとに少し左右にずらして重なりにくく
+func _person_spot(sp: Sprite2D) -> Array:
+	var r: Rect2 = scene._rect(sp)
+	var at := _road_at(r.get_center().x)
+	var lane := (float(sp.get_instance_id() % 997) / 997.0 * 2.0 - 1.0) * LANE
+	var pos: Vector3 = at[0] + at[2] * lane
+	pos.y = maxf(0.0, _h(r.end.y))
+	return [pos, at[1]]
+
+
+func _facing(sp: Sprite2D, t: Vector3) -> float:
+	var f: Vector3
+	if sp.has_meta("side_left") and sp.texture == sp.get_meta("side_left"):
+		f = -t
+	elif sp.has_meta("side_right") and sp.texture == sp.get_meta("side_right"):
+		f = t
+	else:   # 正面：カメラのほうを向く
+		f = _cam.global_transform.basis.z
+		f.y = 0.0
+	return atan2(f.x, f.z)
+
+
+func _place_vox(m: MeshInstance3D, sp: Sprite2D, vox: String, kind: String) -> void:
+	if not vox.contains("/chibi/"):   # 施設の .vox：2D の絵の幅で、道沿いに
 		m.mesh = VoxMesh.load_mesh(vox, S)
-		var r0: Rect2 = scene._rect(sp)
-		m.scale = Vector3.ONE * (r0.size.x * K / maxf(m.mesh.get_aabb().size.x, 0.01))
-		var back: bool = r0.end.y < float(scene._ground) - 10.0
-		m.position = Vector3(_x(r0.position.x), 0.0, -(BACK_D if back else REF_D))
+		var sc := _place_on_road(m, scene._rect(sp), m.mesh.get_aabb().size.x, GAP + (BACK_ROW if kind == "back" else 0.0))
+		m.scale = Vector3.ONE * sc
 		return
+	var soak: bool = sp.has_meta("bath") and sp.texture == sp.get_meta("bath")
 	m.mesh = VoxMesh.load_mesh(vox, S, true, BATH_MIN_Z if soak else -1)
 	var full := VoxMesh.load_mesh(vox, S, true)
-	var tall := float(sp.get_meta("height_px", 54.0))
-	m.scale = Vector3.ONE * (tall * K / maxf(full.get_aabb().size.y, 0.01))
-	var r: Rect2 = scene._rect(sp)
-	var cx := _x(r.position.x + r.size.x / 2.0)
-	if soak:
-		var spot := _pool_spot()
-		m.position = Vector3(cx, spot.x - 0.08, spot.y)
-		m.rotation.y = deg_to_rad(-10.0)
+	var tall := float(sp.get_meta("height_px", 54.0)) * _px_m()
+	m.scale = Vector3.ONE * (tall / maxf(full.get_aabb().size.y, 0.01))
+	if soak and scene._pool != null:
+		m.position = _in_pool(scene._rect(sp).get_center().x) - Vector3(0, 0.08, 0)
+		var f := _cam.global_transform.basis.z
+		m.rotation.y = atan2(f.x, f.z)
 		return
-	m.position = Vector3(cx, maxf(0.0, _h(r.end.y)), -PATH_D)
-	var tex := sp.texture
-	if sp.has_meta("side_left") and tex == sp.get_meta("side_left"):
-		m.rotation.y = -PI / 2.0
-	elif sp.has_meta("side_right") and tex == sp.get_meta("side_right"):
-		m.rotation.y = PI / 2.0
-	else:
-		m.rotation.y = 0.0
+	var spot := _person_spot(sp)
+	m.position = spot[0]
+	m.rotation.y = _facing(sp, spot[1])
 
 
 func _place_sprite(s3: Sprite3D, sp: Sprite2D, kind: String) -> void:
@@ -332,18 +441,19 @@ func _place_sprite(s3: Sprite3D, sp: Sprite2D, kind: String) -> void:
 	s3.modulate = sp.modulate * sp.self_modulate
 	s3.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST if sp.texture_filter == CanvasItem.TEXTURE_FILTER_NEAREST else BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	var gs := sp.get_global_transform().get_scale() / scene.get_global_transform().get_scale()
-	s3.pixel_size = absf(gs.x) * K
-	s3.centered = false
+	s3.pixel_size = absf(gs.x) * _px_m()
 	var r: Rect2 = scene._rect(sp)
-	var d := REF_D
-	var y := 0.0   # 施設は地面に立てる（2D で奥の段を持ち上げていた分は、奥行きで上がって見える）
 	if kind == "person" or kind == "thing":
-		d = PATH_D
-		y = maxf(0.0, _h(r.end.y))   # 跳ねる・飛ぶ高さはそのまま
-	elif kind == "back":
-		d = BACK_D
-	# 2D の絵の左下を、その奥行きの地面に（centered = false のとき、Sprite3D は左下が原点）
-	s3.position = Vector3(_x(r.position.x), y, -d)
+		s3.centered = true
+		s3.offset = Vector2(0, r.size.y / absf(gs.y) / 2.0)   # 足もとを原点に
+		var spot := _person_spot(sp)
+		s3.position = spot[0]
+		return
+	s3.centered = false   # 施設・飾り：左下を原点に、道沿いに立てる
+	var depth := GAP + (BACK_ROW if kind == "back" else 0.0)
+	if kind == "deco":
+		depth = 0.2
+	_place_on_road(s3, r, r.size.x * _px_m(), depth)
 
 
 ## 2D の景色の絵を描かないようにする（文字と空から降る粒は残す）
@@ -397,15 +507,68 @@ func _make_steam() -> CPUParticles3D:
 
 # ---------------------------------------------------------------- カメラ
 
-## 奥行き REF_D の面が、2D の景色と同じ所・同じ大きさに映るように
-func _fit_camera() -> void:
+## 斜め上から見下ろす。見ている所は、2D の景色で画面の真ん中に来ている横の位置（左右に動かすとついて行く）。
+## 大きさは 2D の景色と同じくらい（1px が同じ m）
+func _fit_camera(delta: float) -> void:
 	var g := scene.get_global_transform()
 	var s := g.get_scale().y
 	if s <= 0.0 or size.y <= 0.0:
 		return
-	_cam.size = size.y * K / s
-	var center := get_global_rect().get_center()
-	var p := g.affine_inverse() * center
-	var x := _x(p.x) + OBL.x * REF_D
-	var y := _h(p.y) + OBL.y * REF_D
-	_cam.position = Vector3(x, y, 60.0)
+	_cam.size = size.y * _px_m() / s * ZOOM
+	var center := (g.affine_inverse() * get_global_rect().get_center()).x
+	var at := _road_at(center)
+	var target: Vector3 = at[0] + at[2] * 7.0 + Vector3(0, 1.5, 0)   # 道より少し奥（建物）を真ん中に
+	if _cam_target == Vector3.INF or delta <= 0.0:
+		_cam_target = target
+	else:
+		_cam_target = _cam_target.lerp(target, minf(1.0, delta * 6.0))
+	_cam.position = _cam_target + _cam.global_transform.basis.z * CAM_DIST
+
+
+# ---------------------------------------------------------------- 2D の景色からの問い合わせ（view3d）
+
+## 画面の点 → そこに映っている物の、2D の景色での点（クリック・名前に使う）。何もなければ遠く
+func to_2d(screen: Vector2) -> Vector2:
+	var far := Vector2(-1e6, -1e6)
+	if not is_visible_in_tree():
+		return (screen - scene.position) / scene.scale
+	var local := screen - get_global_rect().position
+	if not Rect2(Vector2.ZERO, size).has_point(local):
+		return far
+	var from := _cam.project_ray_origin(local)
+	var dir := _cam.project_ray_normal(local)
+	var best := INF
+	var hit: Sprite2D = null
+	var cands: Array = []
+	for b in _bld:
+		cands.append([_bld[b], scene.get("_" + b)])
+	for id in _mirrors:
+		cands.append([_mirrors[id]["node"], _mirrors[id]["sprite"]])
+	for c in cands:
+		var node: VisualInstance3D = c[0]
+		var sp: Sprite2D = c[1]
+		if node == null or not node.visible or sp == null or not is_instance_valid(sp):
+			continue
+		var box := node.global_transform * node.get_aabb()
+		var p = box.intersects_ray(from, dir)
+		if p != null:
+			var dist := from.distance_to(p)
+			# 人は建物より手前にいることが多く、小さいので、少し優先する
+			if sp in scene._guests or sp in scene._staff_sprites:
+				dist -= 3.0
+			if dist < best:
+				best = dist
+				hit = sp
+	if hit == null:
+		return far
+	return scene._rect(hit).get_center()
+
+
+## 2D の景色の点 → 文字を置く所（2D の景色の中の座標）。その横の位置の道の上、高さはそのまま
+func from_2d(p: Vector2) -> Vector2:
+	if not is_visible_in_tree():
+		return p
+	var at := _road_at(p.x)
+	var world: Vector3 = at[0] + at[2] * 2.0 + Vector3(0, maxf(0.0, _h(p.y)), 0)
+	var screen := _cam.unproject_position(world) + get_global_rect().position
+	return scene.get_global_transform().affine_inverse() * screen
