@@ -5,7 +5,7 @@
 - tree_<季節>_<n>.vox / cedar_<季節>.vox（0.1m・0.2m のボクセル）、mountain_<季節>.vox（0.5m）
 
 道は景色の「2D の横の並び」を、この道の上の長さに置き換えるためのもの（scene3d.gd）。
-道はマップの端から端まで続く街道で、真ん中あたり（village_s0 から PX_M m/px）が宿場。
+道はマップの端から端まで続く街道で、真ん中あたり（village_s0 から PERSON_M m/px）が宿場。
 宿場の区間では、建物は道の奥側（N の向き）に並ぶので、奥側の BUILD_DEPTH m までは木を置かない。
 宿場の外は、林・杉林・田んぼ・池・山が広がる。
 使い方:  python3 tools/vox/models/field_depth.py
@@ -25,10 +25,10 @@ from voxlib import read_vox, write_vox  # noqa: E402
 
 OUT = ROOT / "art" / "vox" / "field"
 CELL = 0.25
-X0, X1 = -130.0, 130.0        # 地面の範囲（m）。z は手前が大きい
+X0, X1 = -170.0, 170.0        # 地面の範囲（m）。z は手前が大きい
 Z0, Z1 = 66.0, -130.0
-VILLAGE_X = (-48.0, 52.0)     # 宿場の区間（道の x）
-PX_M = 0.05                   # 2D の景色の 1px を道の上の何 m にするか（建物の大きさもこれで決まる）
+VILLAGE_X = (-73.0, 77.0)     # 宿場の区間（道の x）。広いほど建物が人より大きい
+PERSON_M = 0.05               # 人・動物：2D の 1px を何 m にするか（建物は宿場の長さから決まり、これより大きい）
 VILLAGE_MARGIN = 5.0          # 宿場の区間の両端の余り（m）
 ROAD_HALF = 3.2             # 道の幅の半分（m）。人が5筋に分かれて歩ける
 BUILD_DEPTH = 20.0            # 道の奥側、建物を建てる深さ（木を置かない）
@@ -63,7 +63,7 @@ TRUNK = (96, 70, 52)
 def road_z(x):
     u = (x - VILLAGE_X[0]) / (VILLAGE_X[1] - VILLAGE_X[0])
     z = -15.0 + 4.0 * math.sin(2 * math.pi * 1.1 * u + 0.4) - 3.0 * u
-    out = max(0.0, abs(x - 2.0) - 92.0)          # 町の外は、左は手前へ・右は奥へ大きく曲がる
+    out = max(0.0, abs(x - 2.0) - 128.0)          # 町の外は、左は手前へ・右は奥へ大きく曲がる
     return z - math.copysign(1.0, x) * 0.018 * out * out
 
 
@@ -145,13 +145,13 @@ POND_W = [(200, 214, 228), (186, 202, 220)]
 
 
 def ponds():
-    return [(-112.0, -52.0, 8.0), (112.0, -70.0, 7.0), (55.0, -104.0, 9.0), (-40.0, -112.0, 6.0)]
+    return [(-145.6, -52.0, 8.0), (145.6, -70.0, 7.0), (71.5, -104.0, 9.0), (-52.0, -112.0, 6.0)]
 
 
 def paddies():
     """田んぼ（四角）：(x0, z0, x1, z1)。宿場の外の手前と奥に"""
-    return [(-126, -30, -100, 0), (-70, -78, -34, -96), (-20, -76, 30, -94), (98, -36, 126, -6),
-            (-60, 28, -20, 44), (26, 26, 70, 42), (-120, 40, -84, 60), (84, 30, 124, 50), (-30, 50, 20, 62), (-124, -90, -96, -112)]
+    return [(-164, -30, -130, 0), (-91, -78, -44, -96), (-26, -76, 39, -94), (127, -36, 164, -6),
+            (-78, 28, -26, 44), (34, 26, 91, 42), (-156, 40, -109, 60), (109, 30, 161, 50), (-39, 50, 26, 62), (-161, -90, -125, -112)]
 
 
 def ground(season, field, pts, town):
@@ -279,7 +279,7 @@ def props(field, village_s, town):
                 return True
         return any(math.hypot(x - px, z - pz) < r + 2 for px, pz, r in ponds())
 
-    while len(out) < 600 and tries < 60000:
+    while len(out) < 850 and tries < 90000:
         tries += 1
         x, z = rng.uniform(X0 + 2, X1 - 2), rng.uniform(Z1 + 14, Z0 - 2)
         d, sd, s = cell(x, z)
@@ -404,7 +404,7 @@ def town_layout(town):
             xs, ys, zs = zip(*read_vox(f))
             dims[f.stem] = (max(xs) + 1, max(ys) + 1, max(zs) + 1)
     rng = random.Random(33)
-    two = ["machiya_a", "machiya_b", "machiya_c", "machiya_d", "machiya_a", "kura"]
+    two = ["machiya_%d" % k for k in range(12)] + ["kura", "kura"]
     one = ["hiraya_a", "hiraya_b", "hiraya_c"]
     out = []
     # 辻の小物（先に置いて、家はこれをよける）：井戸・お地蔵さん・火の見やぐら・柳・街灯
@@ -415,11 +415,18 @@ def town_layout(town):
             small.append(("willow", sl - LANE_HALF - 1.4, BACK_ST[0] - BACK_ST[1] - 0.4, -1))
         if d0 <= FRONT_ST[0] <= d1:
             small.append(("streetlamp", sl + LANE_HALF + 0.8, FRONT_ST[0] - FRONT_ST[1] - 0.3, -1))
-    small.append(("hinomi", (town.s0 + town.s1) / 2 + LANE_GAP / 2, BACK_ST[0] + BACK_ST[1] + 0.6, +1))
+    small.append(("hinomi", (town.s0 + town.s1) / 2 + LANE_GAP * 1.5, BACK_ST[0] + BACK_ST[1] + 0.6, +1))
     sm = town.sa + 4
     while sm < town.sb:                                    # 街道の手前の側に常夜灯
         small.append(("streetlamp", sm, -ROAD_HALF - 0.4, -1))
         sm += 14.0
+    # 町の目印：裏通りの奥にお寺と五重塔、表の通りの手前に銭湯、街道ぞいに三階の大きな宿
+    mid = (town.s0 + town.s1) / 2
+    small.append(("tera", mid - 22, BACK_ST[0] + BACK_ST[1] + 0.8, +1))
+    small.append(("pagoda", mid + 2, BACK_ST[0] + BACK_ST[1] + 3.0, +1))
+    small.append(("sento", mid - 4, FRONT_ST[0] - FRONT_ST[1] - 0.6, -1))
+    small.append(("ryokan3", town.s1 + 6 + LANE_HALF + 10.0, ROAD_HALF + 0.6, +1))
+    small.append(("ryokan3", town.s0 - 6 - LANE_HALF - 10.0, -ROAD_HALF - 0.6, -1))
     for name, sm, d, sigma in small:
         w, dep = dims[name][0] * 0.1, dims[name][1] * 0.1
         town.place(out, name, dims[name], sm, d, sigma)
@@ -428,11 +435,16 @@ def town_layout(town):
     town.row(out, dims, rng, 0.0, ROAD_HALF, +1, two + ["ryokan"])
     town.row(out, dims, rng, 0.0, ROAD_HALF, -1, two)
     # 裏通り：両側に町家・蔵・宿
-    town.row(out, dims, rng, *BACK_ST, -1, one + ["kura", "machiya_a"])
+    town.row(out, dims, rng, *BACK_ST, -1, one + ["kura", "machiya_0", "machiya_6"])
     town.row(out, dims, rng, *BACK_ST, +1, two + ["ryokan"])
     # 表の通り：街道の側は低い平屋（奥の宿場が見えるように）、手前の側は町家
     town.row(out, dims, rng, *FRONT_ST, +1, one, low=True)
     town.row(out, dims, rng, *FRONT_ST, -1, two + one)
+    # 町の入口の木戸（街道をまたぐ）
+    for sm in (town.sa + 1.0, town.sb - 1.0):
+        p, t, n = town.frame(sm)
+        out.append({"vox": "kido", "x": round(float(p[0]), 2), "z": round(float(p[1]), 2),
+                    "rot": round(math.degrees(math.atan2(t[0], t[1])), 1)})
     # 町はずれの竹やぶ
     for k in range(10):
         sm = town.sa - 6 + (k % 2) * (town.sb - town.sa + 12)
@@ -448,13 +460,13 @@ def main():
     field = dist_field(pts)
     town = Town(pts, s0, s1)
     layout = {"cell": CELL, "ground": [X0, Z1, X1, Z0], "road_half": ROAD_HALF, "build_depth": BUILD_DEPTH,
-              "village_s0": round(s0, 3), "px_m": round((s1 - s0) / (620.0 * 3.0), 5),
+              "village_s0": round(s0, 3), "px_m": round((s1 - s0) / (620.0 * 3.0), 5), "person_m": PERSON_M,
               "road": [[round(x, 3), round(z, 3)] for x, z in pts],
               "props": props(field, (s0, s1), town),
               "town": town_layout(town),
-              "mountains": [{"x": -132.0, "z": -128.0, "size": 0.5, "rot": 0}, {"x": -7.0, "z": -132.0, "size": 0.5, "rot": 0},
-                            {"x": 118.0, "z": -126.0, "size": 0.5, "rot": 0},
-                            {"x": -140.0, "z": -30.0, "size": 0.5, "rot": -90}, {"x": 140.0, "z": -130.0, "size": 0.5, "rot": 90}]}
+              "mountains": [{"x": -172.0, "z": -128.0, "size": 0.5, "rot": 0}, {"x": -47.0, "z": -132.0, "size": 0.5, "rot": 0},
+                            {"x": 78.0, "z": -126.0, "size": 0.5, "rot": 0}, {"x": 150.0, "z": -124.0, "size": 0.5, "rot": 0},
+                            {"x": -182.0, "z": -30.0, "size": 0.5, "rot": -90}, {"x": 182.0, "z": -130.0, "size": 0.5, "rot": 90}]}
     (OUT / "layout.json").write_text(json.dumps(layout))
     for s in SEASONS:
         ground(s, field, pts, town)

@@ -4,6 +4,7 @@
 本物の大きさ（1 ボクセル = 0.1m）で作り、Godot ではそのまま置く。y=0 が通りに面した正面。
 使い方:  python3 tools/vox/models/town.py
 """
+import math
 import sys
 import zlib
 from pathlib import Path
@@ -76,25 +77,128 @@ def sake_shop(b, W):
     b.red_lantern(3, 0, 18)
 
 
-@model("machiya_a")
-def machiya_a(b):
-    machiya(b, 64, 80, None, plaster)
+ROOFS = {"gray": (TILE, TILE2), "brown": BROWN_TILE, "black": ((58, 58, 64), (48, 48, 54)),
+         "copper": ((84, 140, 120), (72, 124, 106))}
+UPPER = {"white": plaster, "dark": lambda x, y, z: (70, 54, 44) if (x + z) % 5 else (60, 46, 38),
+         "bengara": lambda x, y, z: (150, 64, 48) if z % 6 else (130, 54, 40),
+         "cream": lambda x, y, z: (226, 206, 160), "wood": plank}
+NOREN = [NAVY, (150, 60, 50), (60, 110, 90), (120, 80, 50), (90, 60, 120), (200, 160, 60)]
 
 
-@model("machiya_b")
-def machiya_b(b):
-    machiya(b, 60, 76, None, lambda x, y, z: (70, 54, 44) if (x + z) % 5 else (60, 46, 38), shop=noren_shop(NAVY))
+def umbrella_shop(b, W):
+    b.box(3, W - 4, 3, 3, 2, 24, ROOM)
+    for i, x in enumerate(range(6, W - 6, 8)):      # 軒に吊るした番傘・広げた傘
+        c = [RED, (60, 110, 180), (240, 200, 80), (90, 60, 120)][i % 4]
+        b.cyl(x, 0, 3.5, 2 + (i % 2), 2 + (i % 2), c)
+        b.box(x, x, 0, 0, 3, 8, DARKWOOD)
+        b.box(x + 3, x + 3, 1, 1, 14, 24, c)
 
 
-@model("machiya_c")
-def machiya_c(b):
-    machiya(b, 70, 80, None, plaster, roof=BROWN_TILE, shop=sake_shop)
+def medicine_shop(b, W):   # 薬屋：大きな縦看板と白いのれん
+    b.box(3, W - 4, 3, 3, 2, 24, ROOM)
+    b.noren(8, W - 9, 2, 16, 24, WHITE, (40, 60, 120))
+    b.box(1, 6, 0, 1, 2, 44, (40, 30, 26))
+    b.box(2, 5, 0, 0, 6, 42, (230, 210, 150))
+    for z in range(10, 40, 6):
+        b.box(3, 4, -1, -1, z, z + 3, (40, 30, 26))
 
 
-@model("machiya_d")
-def machiya_d(b):
-    machiya(b, 56, 72, None, lambda x, y, z: (140, 100, 70) if (z // 3) % 2 else (128, 92, 64),
-            shop=noren_shop((150, 60, 50)))
+def soba_shop(b, W):   # そば屋：赤い大提灯
+    b.box(3, W - 4, 3, 3, 2, 24, ROOM)
+    b.noren(6, W - 7, 2, 15, 24, (40, 40, 44), WHITE)
+    b.box(W - 9, W - 5, 0, 3, 14, 22, (230, 70, 50))
+    b.box(W - 8, W - 6, 0, 0, 16, 20, (255, 190, 90))
+
+
+def cloth_shop(b, W):   # 呉服屋：反物を並べた台
+    b.box(3, W - 4, 3, 3, 2, 24, ROOM)
+    b.noren(6, W - 7, 2, 18, 24, (90, 60, 120))
+    b.box(4, W - 5, 0, 2, 2, 6, PLANK)
+    for i, x in enumerate(range(5, W - 6, 4)):
+        b.box(x, x + 2, 1, 1, 7, 12, [(220, 90, 110), (90, 130, 200), (240, 220, 160), (120, 170, 110)][i % 4])
+
+
+SHOPS = {"koshi": None, "noren": "noren", "sake": "sake", "umbrella": umbrella_shop, "medicine": medicine_shop,
+         "soba": soba_shop, "cloth": cloth_shop}
+
+
+def machiya_v(b, W, D, roof, upper, shop, noren_c, extras, floors=2):
+    """町家の組み立て：一階の店・二階（三階）の壁・屋根の色・付け足し（看板・うだつ・手すり・鉢・提灯）"""
+    top = 30 + 22 * (floors - 1)
+    base(b, W, D)
+    b.walls(1, W - 2, 3, D - 2, 2, 30, plank, posts=12)
+    b.walls(1, W - 2, 6, D - 2, 31, top, upper, posts=12)
+    fn = SHOPS[shop]
+    if fn is None:
+        b.koshi(3, W - 4, 3, 4, 24)
+        b.box(W // 2 - 4, W // 2 + 4, 3, 3, 2, 24, DARKWOOD)
+    elif fn == "noren":
+        noren_shop(noren_c)(b, W)
+    elif fn == "sake":
+        sake_shop(b, W)
+    else:
+        fn(b, W)
+    for y in range(0, 7):                              # 一階のひさし
+        for x in range(0, W):
+            b.put(x, y, 31 - y // 2, roof[0] if y % 2 else roof[1])
+    for fl in range(floors - 1):                       # 二階・三階の窓
+        z0 = 38 + fl * 22
+        if "balcony" in extras and fl == floors - 2:
+            b.window(4, W - 5, 6, z0 - 2, z0 + 10, lit=SHOJI)
+            b.box(1, W - 2, 2, 5, z0 - 4, z0 - 4, PLANK)
+            for x in range(1, W - 1):
+                if x % 3 == 0:
+                    b.box(x, x, 2, 2, z0 - 3, z0 + 1, DARKWOOD)
+            b.box(1, W - 2, 2, 2, z0 + 2, z0 + 2, DARKWOOD)
+        else:
+            for x0 in range(6, W - 12, 18):
+                for x in range(x0, x0 + 12):
+                    for z in range(z0, z0 + 8):
+                        b.put(x, 6, z, (230, 226, 214) if x % 2 else LATTICE)
+    b.box(1, W - 2, 6, D - 2, top + 1, top + 1, PLANK2)
+    wallc = upper(0, 0, 0) if callable(upper) else upper
+    b.gable(-1, W, 3, D + 1, top + 2, 0.45, c=roof, walls=(1, W - 2), wallc=wallc)
+    if "udatsu" in extras:                            # うだつ（両はしの小さな防火壁と屋根）
+        for x in (0, W - 1):
+            b.box(x, x, 6, 14, top - 6, top + 4, (240, 238, 232))
+            b.box(x - 1, x + 1, 5, 15, top + 5, top + 5, roof[1])
+    if "sign" in extras:                              # 屋根の上の看板
+        b.box(W // 2 - 12, W // 2 + 12, 6, 6, top + 4, top + 14, (60, 40, 28))
+        b.box(W // 2 - 10, W // 2 + 10, 5, 5, top + 6, top + 12, (236, 220, 170))
+        for x in range(W // 2 - 8, W // 2 + 9, 4):
+            b.box(x, x + 1, 4, 4, top + 7, top + 11, (40, 30, 26))
+    if "lanterns" in extras:                          # 軒の提灯の列
+        for x in range(4, W - 4, 9):
+            b.red_lantern(x, 0, 26)
+    if "plants" in extras:                            # 店先の鉢植え
+        for x in (1, W - 4):
+            b.box(x, x + 2, 0, 2, 0, 3, (150, 100, 70))
+            b.ball(x + 1, 1, 6, 2.5, 2.5, 3, [(80, 140, 70), (100, 160, 80)], 1.0)
+    if "laundry" in extras:                           # 二階に干した着物
+        b.box(4, W - 5, 4, 4, 52, 52, DARKWOOD)
+        for x in range(6, W - 8, 7):
+            b.box(x, x + 4, 4, 4, 44, 51, b.pick(GOODS))
+
+
+def make_machiya(k):
+    import random
+    r = random.Random(1000 + k)
+    floors = 3 if k in (3, 9) else 2
+    W = r.choice([56, 60, 64, 70, 76, 84]) if floors == 2 else 84
+    shop = list(SHOPS)[k % len(SHOPS)]
+    roof = list(ROOFS)[[0, 1, 0, 2, 1, 0, 3, 2, 0, 1, 2, 0][k]]
+    upper = list(UPPER)[k % len(UPPER)]
+    extras = r.sample(["udatsu", "sign", "lanterns", "plants", "laundry", "balcony"], r.choice([2, 3]))
+    if floors == 3:
+        extras = list(set(extras) | {"balcony", "lanterns"})
+
+    def fn(b):
+        machiya_v(b, W, r.choice([70, 76, 82]), ROOFS[roof], UPPER[upper], shop, NOREN[k % len(NOREN)], extras, floors)
+    return fn
+
+
+for _k in range(12):
+    MODELS["machiya_%d" % _k] = make_machiya(_k)
 
 
 def hiraya(b, W, D, front, roof=(TILE, TILE2)):
@@ -248,6 +352,120 @@ def bamboo(b):   # 竹やぶ（町はずれ）
         for z in range(h):
             b.put(x, y, z, BAMBOO[(z // 6) % 2])
         b.ball(x, y, h, 4, 4, 3, [(110, 160, 80), (90, 144, 70)], 0.6)
+
+
+# ================================================================== 町の目印（ひとつずつ）
+
+@model("tera")
+def tera(b):   # お寺の本堂：大きな寄棟、石段、賽銭箱、灯籠
+    W, D = 150, 120
+    b.box(0, W - 1, 0, D - 1, 0, 6, lambda x, y, z: STONE[(x // 4 + y // 4 + z) % 4])
+    for k in range(4):
+        b.box(55, 95, 0 + k * 3, 2 + k * 3, 0, 6 - k * 2 + 1, STONE[k % 3])
+    b.walls(20, W - 21, 24, D - 16, 7, 50, lambda x, y, z: (176, 60, 40) if z > 40 else plank(x, y, z), posts=10)
+    for x in range(30, W - 30, 10):
+        b.window(x + 1, x + 8, 24, 14, 38, lit=SHOJI)
+    b.box(65, 85, 22, 26, 7, 12, (90, 60, 40))
+    b.box(16, W - 17, 16, 23, 8, 8, PLANK)               # 縁
+    for x in range(16, W - 16, 10):
+        b.box(x, x + 1, 16, 17, 9, 52, (150, 50, 36))
+    b.hip(4, W - 5, 4, D - 4, 53, c=((64, 66, 74), (54, 56, 64)))
+    b.box(70, 80, 50, 70, 108, 114, (54, 56, 64))
+    for x in (12, W - 13):
+        b.stone_lantern(x, 6, 7)
+    b.pine(4, D - 10, 7, 46, 12)
+    b.pine(W - 6, D - 12, 7, 40, 10)
+
+
+@model("pagoda")
+def pagoda(b):   # 五重塔
+    W = 70
+    b.box(0, W - 1, 0, W - 1, 0, 5, lambda x, y, z: STONE[(x + y) % 4])
+    z = 6
+    for k in range(5):
+        r = 22 - k * 2
+        c = W // 2
+        b.walls(c - r, c + r, c - r, c + r, z, z + 26, lambda x, y, zz: (176, 60, 40) if (x + y) % 9 else (150, 50, 36), posts=6)
+        b.box(c - r - 2, c + r + 2, c - r - 2, c + r + 2, z + 27, z + 27, PLANK)
+        rr = r + 10
+        for j in range(6):
+            b.walls(c - rr + j, c + rr - j, c - rr + j, c + rr - j, z + 28 + j, z + 28 + j, (64, 66, 74), posts=999)
+        b.box(c - rr + 6, c + rr - 6, c - rr + 6, c + rr - 6, z + 33, z + 33, (54, 56, 64))
+        z += 38
+    c = W // 2
+    for k in range(40):                                # 相輪
+        b.box(c - 1, c + 1, c - 1, c + 1, z + k, z + k, (150, 120, 60) if k % 5 else (190, 160, 80))
+
+
+@model("sento")
+def sento(b):   # 銭湯：唐破風の入口、♨ののれん、高い煙突
+    W, D = 110, 80
+    base(b, W, D)
+    b.walls(1, W - 2, 4, D - 2, 2, 46, lambda x, y, z: plank(x, y, z) if z < 20 else (232, 226, 214), posts=12)
+    b.box(35, 75, 4, 4, 2, 26, ROOM)
+    b.noren(38, 72, 3, 14, 26, (60, 110, 180))
+    for x in range(48, 62):
+        for z in range(18, 24):
+            if (x - 48) % 5 in (1, 2):
+                b.put(x, 2, z, WHITE)
+    for x in range(30, 81):                            # 唐破風（まんなかが盛り上がる）
+        h = int(8 * math.cos((x - 55) / 25 * math.pi / 2))
+        for y in range(0, 8):
+            b.put(x, y, 30 + h, TILE if y % 2 else TILE2)
+    b.window(6, 28, 4, 30, 42)
+    b.window(82, 104, 4, 30, 42)
+    b.box(1, W - 2, 4, D - 2, 47, 47, PLANK2)
+    b.gable(-2, W + 1, 2, D + 1, 48, 0.4)
+    b.cyl(96, 66, 5, 0, 150, lambda x, y, z: (170, 80, 60) if z % 12 else (60, 50, 50))
+    b.box(10, 30, 2, 3, 50, 62, (60, 40, 28))
+    b.box(12, 28, 1, 1, 52, 60, (236, 220, 170))
+
+
+@model("ryokan3")
+def ryokan3(b):   # 三階建ての大きな宿：赤い欄干の手すりと提灯
+    W, D = 140, 90
+    base(b, W, D)
+    b.walls(1, W - 2, 4, D - 2, 2, 30, plank, posts=14)
+    b.walls(1, W - 2, 6, D - 2, 31, 80, plaster, posts=14)
+    b.box(55, 85, 4, 4, 2, 24, ROOM)
+    b.noren(57, 83, 3, 15, 24, NAVY)
+    for x0 in (6, 90):
+        b.window(x0, x0 + 40, 4, 8, 22)
+    for fl, z0 in enumerate((36, 60)):
+        b.window(4, W - 5, 6, z0, z0 + 14)
+        b.box(1, W - 2, 1, 5, z0 - 2, z0 - 2, PLANK)
+        for x in range(1, W - 1):
+            if x % 4 == 0:
+                b.box(x, x, 1, 1, z0 - 1, z0 + 3, RED)
+        b.box(1, W - 2, 1, 1, z0 + 4, z0 + 4, RED)
+        for y in range(0, 6):
+            for x in range(0, W):
+                b.put(x, y, z0 + 18 - y // 2, TILE if y % 2 else TILE2)
+    for y in range(0, 8):
+        for x in range(0, W):
+            b.put(x, y, 32 - y // 2, TILE if y % 2 else TILE2)
+    for x in range(8, W - 8, 16):
+        b.lantern(x, 0, 20)
+    b.box(1, W - 2, 6, D - 2, 81, 81, PLANK2)
+    b.hip(-2, W + 1, 2, D + 2, 82)
+    b.box(50, 90, 3, 3, 84, 96, (60, 40, 28))          # 屋根の大看板
+    b.box(52, 88, 2, 2, 86, 94, (236, 220, 170))
+    for x in range(55, 86, 7):
+        b.box(x, x + 3, 1, 1, 87, 93, (40, 30, 26))
+
+
+@model("kido")
+def kido(b):   # 町の入口の木戸（街道をまたぐ門）
+    W = 92
+    for x in (0, W - 4):
+        b.box(x, x + 3, 0, 3, 0, 62, DARKWOOD)
+        b.box(x - 1, x + 4, -1, 4, 0, 3, STONE[1])
+    b.box(-4, W + 3, 0, 3, 54, 57, DARKWOOD)
+    b.gable(-8, W + 7, -4, 7, 60, 0.6)
+    b.box(W // 2 - 14, W // 2 + 14, 0, 0, 44, 53, (60, 40, 28))
+    b.box(W // 2 - 12, W // 2 + 12, -1, -1, 46, 51, (236, 220, 170))
+    for x in (8, W - 12):
+        b.red_lantern(x, -2, 40)
 
 
 def snowy(m):

@@ -37,7 +37,7 @@ class B:
 
     # ------------------------------------------------------------ 基本
     def put(self, x, y, z, c):
-        if x >= 0 and y >= 0 and z >= 0:
+        if z >= 0:   # 地面より下だけは作らない（x・y の負は done() で詰める）
             self.m[(int(x), int(y), int(z))] = c
 
     def get(self, x, y, z):

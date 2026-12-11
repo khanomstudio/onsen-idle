@@ -136,6 +136,11 @@ func _px_m() -> float:
 	return float(_layout.get("px_m", 0.05))
 
 
+## 人・動物の大きさ（2D の 1px が何 m か）。建物の並び（_px_m）より小さくして、建物を人より大きく見せる
+func _person_m() -> float:
+	return float(_layout.get("person_m", _px_m()))
+
+
 ## 宿場（2D の景色の左右に広げた端から端まで）が、道のどこから始まるか（m）
 func _village_s0() -> float:
 	return float(_layout.get("village_s0", 5.0))
@@ -162,7 +167,7 @@ func _road_at(px: float) -> Array:
 
 ## 2D の y（px）→ 地面からの高さ（m）
 func _h(py: float) -> float:
-	return (scene._ground - py) * _px_m()
+	return (scene._ground - py) * _person_m()
 
 
 static func _yaw(t: Vector3) -> float:
@@ -499,14 +504,15 @@ func _place_vox(m: MeshInstance3D, sp: Sprite2D, vox: String, kind: String) -> v
 		if kind == "deco":
 			depth = 0.2
 		elif kind == "drill":   # 露天風呂の奥
-			depth = 4.5
+			var pm: MeshInstance3D = _bld["pool"]
+			depth = 0.3 + pm.mesh.get_aabb().size.z * pm.scale.z + 0.6
 		var sc := _place_on_road(m, scene._rect(sp), m.mesh.get_aabb().size.x, depth)
 		m.scale = Vector3.ONE * sc
 		return
 	var soak: bool = sp.has_meta("bath") and sp.texture == sp.get_meta("bath")
 	m.mesh = VoxMesh.load_mesh(vox, S, true, BATH_MIN_Z if soak else -1)
 	var full := VoxMesh.load_mesh(vox, S, true)
-	var tall := float(sp.get_meta("height_px", 54.0)) * _px_m()
+	var tall := float(sp.get_meta("height_px", 54.0)) * _person_m()
 	m.scale = Vector3.ONE * (tall / maxf(full.get_aabb().size.y, 0.01))
 	if soak and scene._pool != null:
 		m.position = _in_pool(scene._rect(sp).get_center().x) - Vector3(0, 0.08, 0)
@@ -527,7 +533,7 @@ func _place_sprite(s3: Sprite3D, sp: Sprite2D, kind: String) -> void:
 	s3.modulate = sp.modulate * sp.self_modulate
 	s3.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST if sp.texture_filter == CanvasItem.TEXTURE_FILTER_NEAREST else BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	var gs := sp.get_global_transform().get_scale() / scene.get_global_transform().get_scale()
-	s3.pixel_size = absf(gs.x) * _px_m()
+	s3.pixel_size = absf(gs.x) * (_person_m() if kind == "person" or kind == "thing" else _px_m())
 	var r: Rect2 = scene._rect(sp)
 	if kind == "person" or kind == "thing":
 		s3.centered = true
@@ -601,7 +607,7 @@ func _fit_camera(delta: float) -> void:
 	if s <= 0.0 or size.y <= 0.0:
 		return
 	_zoom_shown = lerpf(_zoom_shown, zoom, minf(1.0, delta * 10.0)) if delta > 0.0 else zoom
-	_cam.size = size.y * _px_m() / s * ZOOM * _zoom_shown
+	_cam.size = size.y * _person_m() / s * ZOOM * _zoom_shown
 	# 引くほど遠くまで見えるので、霞と影の届く所も合わせる
 	_env.fog_depth_begin = CAM_DIST + _cam.size * 0.45
 	_env.fog_depth_end = CAM_DIST + _cam.size * 2.4
