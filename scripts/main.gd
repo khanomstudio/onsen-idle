@@ -6170,7 +6170,12 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	var mb := event as InputEventMouseButton
 	if mb:
-		if mb.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_LEFT] and mb.pressed:
+		var in_3d := _scene3d != null and _scene3d.visible
+		if in_3d and mb.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN] and mb.pressed:
+			if _big_view.has_point(mb.position):   # 3D の景色では、ホイールの上下で寄る・引く（左右は動かす）
+				var st: float = mb.factor if mb.factor > 0.0 else 1.0
+				_scene3d.zoom_by(-st if mb.button_index == MOUSE_BUTTON_WHEEL_UP else st)
+		elif mb.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_LEFT] and mb.pressed:
 			_scroll_by(-SCROLL_WHEEL)
 		elif mb.button_index in [MOUSE_BUTTON_WHEEL_DOWN, MOUSE_BUTTON_WHEEL_RIGHT] and mb.pressed:
 			_scroll_by(SCROLL_WHEEL)
@@ -6188,7 +6193,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		if not _dragged and mm.position.distance_to(_drag_from) > 6.0:
 			_dragged = true
 		if _dragged:
-			_scroll_by(-mm.relative.x)
+			var k: float = _scene3d.drag_ratio() if _scene3d != null and _scene3d.visible else 1.0
+			_scroll_by(-mm.relative.x * k)
 
 
 ## 画面のpxで景色を動かす（正なら右の方を見る）

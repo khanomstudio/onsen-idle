@@ -35,6 +35,8 @@ func _ready() -> void:
 	if args.has("hour"):
 		main._scene3d.debug_hour = float(args["hour"])
 	main._on_tab("inn")   # 宿のタブをもう一度押す＝枠をしまって景色だけ
+	if args.has("zoom"):
+		main._scene3d.zoom = float(args["zoom"])
 	if args.has("scroll"):
 		main._scroll = float(args["scroll"])
 		main._apply_scroll()

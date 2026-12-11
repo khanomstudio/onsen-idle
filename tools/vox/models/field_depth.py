@@ -4,8 +4,10 @@
 - ground_<季節>.png：地面の色（1画素 = CELL m の正方形。道・草・花・雪）。Godot で板に貼り、画素をそのまま見せる
 - tree_<季節>_<n>.vox / cedar_<季節>.vox（0.1m・0.2m のボクセル）、mountain_<季節>.vox（0.5m）
 
-道は景色の「2D の横の並び」をそのまま、この道の上の長さに置き換えるためのもの（scene3d.gd）。
-建物は道の奥側（N の向き）に並ぶので、奥側の BUILD_DEPTH m までは木を置かない。
+道は景色の「2D の横の並び」を、この道の上の長さに置き換えるためのもの（scene3d.gd）。
+道はマップの端から端まで続く街道で、真ん中あたり（village_s0 から PX_M m/px）が宿場。
+宿場の区間では、建物は道の奥側（N の向き）に並ぶので、奥側の BUILD_DEPTH m までは木を置かない。
+宿場の外は、林・杉林・田んぼ・池・山が広がる。
 使い方:  python3 tools/vox/models/field_depth.py
 """
 import json
@@ -14,6 +16,7 @@ import random
 import sys
 from pathlib import Path
 
+import numpy as np
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -22,8 +25,11 @@ from voxlib import write_vox  # noqa: E402
 
 OUT = ROOT / "art" / "vox" / "field"
 CELL = 0.25
-X0, X1 = -58.0, 62.0          # 地面の範囲（m）。z は手前が大きい
-Z0, Z1 = 10.0, -64.0
+X0, X1 = -130.0, 130.0        # 地面の範囲（m）。z は手前が大きい
+Z0, Z1 = 34.0, -130.0
+VILLAGE_X = (-48.0, 52.0)     # 宿場の区間（道の x）
+PX_M = 0.05                   # 2D の景色の 1px を道の上の何 m にするか（建物の大きさもこれで決まる）
+VILLAGE_MARGIN = 5.0          # 宿場の区間の両端の余り（m）
 ROAD_HALF = 3.2             # 道の幅の半分（m）。人が5筋に分かれて歩ける
 BUILD_DEPTH = 20.0            # 道の奥側、建物を建てる深さ（木を置かない）
 SEASONS = ("spring", "summer", "autumn", "winter")
@@ -47,15 +53,18 @@ STONE_W = [(190, 192, 198), (176, 178, 186)]
 TRUNK = (96, 70, 52)
 
 
+def road_z(x):
+    u = (x - VILLAGE_X[0]) / (VILLAGE_X[1] - VILLAGE_X[0])
+    return -15.0 + 8.0 * math.sin(2 * math.pi * 1.1 * u + 0.4) - 3.0 * u
+
+
 def road_points():
-    """道の点（0.25m ごと）。左手前から、奥へ手前へと波打ちながら右へ"""
+    """道の点（0.25m ごと）。マップの左の端から右の端まで、奥へ手前へと波打つ街道"""
     raw = []
-    n = 4000
+    n = 16000
     for i in range(n + 1):
-        t = i / n
-        x = -48.0 + 100.0 * t
-        z = -15.0 + 8.0 * math.sin(2 * math.pi * 1.1 * t + 0.4) - 3.0 * t
-        raw.append((x, z))
+        x = X0 + (X1 - X0) * i / n
+        raw.append((x, road_z(x)))
     pts = [raw[0]]
     acc = 0.0
     for a, b in zip(raw, raw[1:]):
@@ -64,6 +73,40 @@ def road_points():
             pts.append(b)
             acc = 0.0
     return pts
+
+
+def arc_at_x(pts, x):
+    acc = 0.0
+    for a, b in zip(pts, pts[1:]):
+        if b[0] >= x:
+            return acc
+        acc += math.dist(a, b)
+    return acc
+
+
+def dist_field(pts):
+    """地面の画素ごとの、道までの距離と、奥側（+）か手前側（-）か、道の上での長さ。numpy でまとめて"""
+    W = int((X1 - X0) / CELL)
+    H = int((Z0 - Z1) / CELL)
+    xs = X0 + (np.arange(W) + 0.5) * CELL
+    zs = Z1 + (np.arange(H) + 0.5) * CELL
+    P = np.array(pts[::2])                 # 0.5m ごと
+    seg_s = np.concatenate([[0], np.cumsum(np.hypot(*np.diff(P, axis=0).T))])
+    T = np.gradient(P, axis=0)
+    T /= np.linalg.norm(T, axis=1, keepdims=True)
+    N = np.stack([T[:, 1], -T[:, 0]], axis=1)
+    dist = np.empty((H, W), np.float32)
+    side = np.empty((H, W), np.float32)
+    along = np.empty((H, W), np.float32)
+    X = xs[None, :]
+    for j, z in enumerate(zs):
+        # x の近い道の点だけを見る（道は x にそって進むので）
+        d2 = (P[:, 0][:, None] - X) ** 2 + (P[:, 1][:, None] - z) ** 2
+        k = np.argmin(d2, axis=0)
+        dist[j] = np.sqrt(d2[k, np.arange(W)])
+        side[j] = (X[0] - P[k, 0]) * N[k, 0] + (z - P[k, 1]) * N[k, 1]
+        along[j] = seg_s[k]
+    return xs, zs, dist, side, along
 
 
 def nearest(pts, x, z, step=4):
@@ -86,31 +129,54 @@ def nearest(pts, x, z, step=4):
     return math.sqrt(best), side
 
 
-def ground(season, pts):
+PADDY = {"spring": [(110, 140, 170), (120, 150, 176)], "summer": [(120, 170, 80), (108, 160, 72)],
+         "autumn": [(214, 182, 92), (200, 168, 82)], "winter": [(226, 230, 238), (214, 220, 230)]}
+POND = [(96, 140, 176), (110, 154, 188)]
+POND_W = [(200, 214, 228), (186, 202, 220)]
+
+
+def ponds():
+    return [(-95.0, -60.0, 9.0), (88.0, -48.0, 7.0), (20.0, 18.0, 6.0)]
+
+
+def paddies():
+    """田んぼ（四角）：(x0, z0, x1, z1)。宿場の外の手前と奥に"""
+    return [(-120, 8, -80, 26), (-75, 10, -55, 28), (60, 6, 100, 24), (105, 4, 126, -14),
+            (-122, -90, -95, -110), (70, -85, 110, -105)]
+
+
+def ground(season, field, pts):
     P = PAL[season]
-    rng = random.Random(4)
-    W = int((X1 - X0) / CELL)
-    H = int((Z0 - Z1) / CELL)
-    img = Image.new("RGB", (W, H))
-    px = img.load()
-    for j in range(H):            # 行 0 が奥（Z1）
-        z = Z1 + (j + 0.5) * CELL
-        for i in range(W):
-            x = X0 + (i + 0.5) * CELL
-            d, _ = nearest(pts, x, z, step=12) if True else (0, 0)
-            if d < ROAD_HALF:
-                pal = STONE_W if season == "winter" and rng.random() < 0.3 else STONE
-                c = pal[(int(x / 0.75) * 3 + int(z / 0.5)) % len(pal)]
-                if (int(x / 0.75) + int(z / 0.5)) % 9 == 0:
-                    c = tuple(int(v * 0.85) for v in c)
-            elif d < ROAD_HALF + 0.3:
-                c = tuple(int(v * 0.82) for v in P["grass"][0])
-            else:
-                c = rng.choice(P["grass"])
-                if rng.random() < 0.015:
-                    c = rng.choice(P["flower"])
-            px[i, j] = c
-    img.save(OUT / f"ground_{season}.png")
+    rng = np.random.default_rng(4)
+    xs, zs, dist, side, along = field
+    H, W = dist.shape
+    grass = np.array(P["grass"], np.uint8)
+    img = grass[rng.integers(0, len(grass), size=(H, W))]
+    flowers = np.array(P["flower"], np.uint8)
+    fl = rng.random((H, W)) < 0.012
+    img[fl] = flowers[rng.integers(0, len(flowers), size=fl.sum())]
+    X, Z = np.meshgrid(xs, zs)
+    for (x0, z0, x1, z1) in paddies():
+        m = (X >= min(x0, x1)) & (X <= max(x0, x1)) & (Z >= min(z0, z1)) & (Z <= max(z0, z1)) & (dist > ROAD_HALF + 2)
+        rows = (np.floor(Z / 0.5) % 2).astype(int)
+        pal = np.array(PADDY[season], np.uint8)
+        img[m] = pal[rows[m]]
+        edge = m & ((np.abs(X - x0) < 0.3) | (np.abs(X - x1) < 0.3) | (np.abs(Z - z0) < 0.3) | (np.abs(Z - z1) < 0.3))
+        img[edge] = (120, 100, 70)
+    for (px, pz, r) in ponds():
+        d = np.hypot(X - px, Z - pz)
+        pal = np.array(POND_W if season == "winter" else POND, np.uint8)
+        img[d < r] = pal[((X[d < r] // 1 + Z[d < r] // 1) % 2).astype(int)]
+        img[(d >= r) & (d < r + 0.5)] = (120, 116, 108)
+    stone = np.array(STONE_W if season == "winter" else STONE, np.uint8)
+    road = dist < ROAD_HALF
+    idx = ((np.floor(X / 0.75) * 3 + np.floor(Z / 0.5)) % len(stone)).astype(int)
+    img[road] = stone[idx[road]]
+    dark = road & (((np.floor(X / 0.75) + np.floor(Z / 0.5)) % 9) == 0)
+    img[dark] = (img[dark] * 0.85).astype(np.uint8)
+    rim = (dist >= ROAD_HALF) & (dist < ROAD_HALF + 0.3)
+    img[rim] = (np.array(P["grass"][0]) * 0.82).astype(np.uint8)
+    Image.fromarray(img, "RGB").save(OUT / f"ground_{season}.png")
 
 
 def tree_vox(season, seed):
@@ -171,44 +237,69 @@ def mountain_vox(season):
     return M
 
 
-def props(pts):
-    """木と杉の置き場所。道と建物の場所をよける"""
+def props(field, village_s):
+    """木と杉の置き場所。道・宿場の建物の場所・田んぼ・池をよける。宿場の外は林を多めに"""
+    xs, zs, dist, side, along = field
     rng = random.Random(21)
     out = []
     tries = 0
-    while len(out) < 70 and tries < 5000:
+
+    def cell(x, z):
+        i = int((x - X0) / CELL)
+        j = int((z - Z1) / CELL)
+        return dist[j, i], side[j, i], along[j, i]
+
+    def blocked(x, z, d, sd, s):
+        if d < ROAD_HALF + 2.0:
+            return True
+        in_village = village_s[0] - 6 <= s <= village_s[1] + 6
+        if in_village and sd > 0 and d < BUILD_DEPTH:
+            return True
+        if in_village and sd < 0 and d < 9.0:          # 宿場の手前側は見通しよく
+            return True
+        for (x0, z0, x1, z1) in paddies():
+            if min(x0, x1) - 1 <= x <= max(x0, x1) + 1 and min(z0, z1) - 1 <= z <= max(z0, z1) + 1:
+                return True
+        return any(math.hypot(x - px, z - pz) < r + 2 for px, pz, r in ponds())
+
+    while len(out) < 420 and tries < 40000:
         tries += 1
-        x, z = rng.uniform(X0 + 2, X1 - 2), rng.uniform(Z1 + 8, Z0 - 1)
-        d, side = nearest(pts, x, z)
-        if d < ROAD_HALF + 2.0 or (side > 0 and d < BUILD_DEPTH):
+        x, z = rng.uniform(X0 + 2, X1 - 2), rng.uniform(Z1 + 14, Z0 - 2)
+        d, sd, s = cell(x, z)
+        if blocked(x, z, d, sd, s):
             continue
-        if side < 0 and d < 8.0:              # 道の手前側の近くは見通しをよくする
+        gap = 3.2 if z < -40 else 4.5                  # 奥は林らしく詰める
+        if any(abs(x - o["x"]) < gap and math.hypot(x - o["x"], z - o["z"]) < gap for o in out):
             continue
-        if any(math.dist((x, z), (o["x"], o["z"])) < 4.0 for o in out):
-            continue
-        far = side > 0 and d > BUILD_DEPTH + 3
-        out.append({"vox": "cedar" if far and rng.random() < 0.7 else "tree_%d" % rng.randint(0, 2),
+        cedar = z < -38 or (sd > 0 and d > BUILD_DEPTH + 3 and rng.random() < 0.6)
+        out.append({"vox": "cedar" if cedar else "tree_%d" % rng.randint(0, 2),
                     "x": round(x, 2), "z": round(z, 2), "rot": rng.randint(0, 3) * 90,
-                    "size": 0.2 if far else 0.1})
+                    "size": 0.2 if cedar else 0.1})
     return out
 
 
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     pts = road_points()
+    s0 = arc_at_x(pts, VILLAGE_X[0]) + VILLAGE_MARGIN
+    s1 = arc_at_x(pts, VILLAGE_X[1]) - VILLAGE_MARGIN
+    field = dist_field(pts)
     layout = {"cell": CELL, "ground": [X0, Z1, X1, Z0], "road_half": ROAD_HALF, "build_depth": BUILD_DEPTH,
+              "village_s0": round(s0, 3), "px_m": round((s1 - s0) / (620.0 * 3.0), 5),
               "road": [[round(x, 3), round(z, 3)] for x, z in pts],
-              "props": props(pts),
-              "mountain": {"x": -62.0, "z": -60.0, "size": 0.5}}
+              "props": props(field, (s0, s1)),
+              "mountains": [{"x": -132.0, "z": -128.0, "size": 0.5, "rot": 0}, {"x": -7.0, "z": -132.0, "size": 0.5, "rot": 0},
+                            {"x": 118.0, "z": -126.0, "size": 0.5, "rot": 0},
+                            {"x": -140.0, "z": 30.0, "size": 0.5, "rot": -90}, {"x": 140.0, "z": -130.0, "size": 0.5, "rot": 90}]}
     (OUT / "layout.json").write_text(json.dumps(layout))
     for s in SEASONS:
-        ground(s, pts)
+        ground(s, field, pts)
         for k in range(3):
             write_vox(OUT / f"tree_{s}_{k}.vox", tree_vox(s, 100 + k))
         write_vox(OUT / f"cedar_{s}.vox", cedar_vox(s))
         write_vox(OUT / f"mountain_{s}.vox", mountain_vox(s))
         print(s)
-    print("road", len(pts) * 0.25, "m, props", len(layout["props"]))
+    print("road %.1f m, village %.1f-%.1f m, px_m %.4f, props %d" % (len(pts) * 0.25, s0, s1, layout["px_m"], len(layout["props"])))
 
 
 if __name__ == "__main__":

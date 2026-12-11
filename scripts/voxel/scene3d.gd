@@ -13,7 +13,6 @@ const Settings := preload("res://scripts/settings.gd")
 const VOX := "res://art/vox/"
 const FIELD := "res://art/vox/field/"
 const S := 0.1                      # 1ボクセル（m）
-const MARGIN := 5.0                 # 道の両端は、2D の景色の外（このぶん余らせる）
 const GAP := 0.6                    # 道の端から建物の正面まで（m）
 const BACK_ROW := 9.0               # 奥の段の施設は、さらにこれだけ奥
 ## 人が歩く筋（道の真ん中からのずれ、m。プラスが奥＝建物の側）。右へ行く人は手前、左へ行く人は奥、立ち止まる人は真ん中から
@@ -23,7 +22,10 @@ const PERSON_GAP := 1.5             # 同じ筋で、前後にこれより近い
 const CAM_PITCH := -36.0
 const CAM_YAW := -14.0
 const CAM_DIST := 120.0
-const ZOOM := 1.4                    # 2D の景色より、どれだけ引いて広く見せるか
+const ZOOM := 1.4                    # 2D の景色より、どれだけ引いて広く見せるか（はじめの大きさ）
+const ZOOM_MIN := 0.35               # ホイールで寄れるところまで（ZOOM に掛ける）
+const ZOOM_MAX := 6.0                # ホイールで引けるところまで（マップ全体が見える）
+const ZOOM_STEP := 1.15              # ホイール1目盛りの倍率
 const BUILDINGS := {"inn": "inn.vox", "office": "office.vox", "shop": "shop.vox", "pool": "pool.vox"}
 const BATH_MIN_Z := 9               # 湯につかった人は、このボクセルの高さから上（頭と襟）だけ
 const TIMES := {
@@ -35,6 +37,8 @@ const TIMES := {
 var scene: Node2D                   # 2D の景色（inn_scene.gd）
 var debug_hour := -1.0              # 確かめ用：0 以上なら、この時刻の光にする
 var debug_season := ""              # 確かめ用：spring / summer / autumn / winter
+var zoom := 1.0                     # ホイールで変える（1 より大きいと引いて広く、小さいと寄る）
+var _zoom_shown := 1.0              # なめらかに追いかける今の倍率
 var _vp: SubViewport
 var _world: Node3D
 var _cam: Camera3D
@@ -129,12 +133,17 @@ func _load_layout() -> void:
 
 ## 2D の景色の横幅ぜんぶ（左右に広げた分も）を、道の長さに割り当てる。1px が何 m か
 func _px_m() -> float:
-	return (_road_len - 2.0 * MARGIN) / (scene.WIDTH * 3.0)
+	return float(_layout.get("px_m", 0.05))
+
+
+## 宿場（2D の景色の左右に広げた端から端まで）が、道のどこから始まるか（m）
+func _village_s0() -> float:
+	return float(_layout.get("village_s0", 5.0))
 
 
 ## 2D の x（px）→ 道の上の点 P・進む向き T・奥の向き N（どれも地面の上、y = 0）
 func _road_at(px: float) -> Array:
-	var s := clampf(MARGIN + (px - scene._left + scene.WIDTH) * _px_m(), 0.0, _road_len)
+	var s := clampf(_village_s0() + (px - scene._left + scene.WIDTH) * _px_m(), 0.0, _road_len)
 	var lo := 0
 	var hi := _road_s.size() - 1
 	while hi - lo > 1:
@@ -224,12 +233,13 @@ func _sync_season() -> void:
 		m.position = Vector3(p["x"], 0.0, p["z"])
 		m.rotation_degrees.y = float(p["rot"])
 		_terrain.add_child(m)
-	# 奥の山
-	var mt: Dictionary = _layout["mountain"]
-	var mm := MeshInstance3D.new()
-	mm.mesh = VoxMesh.load_mesh(FIELD + "mountain_%s.vox" % s, float(mt["size"]))
-	mm.position = Vector3(mt["x"], -0.5, mt["z"])
-	_terrain.add_child(mm)
+	# まわりの山（奥と左右）
+	for mt in _layout.get("mountains", []):
+		var mm := MeshInstance3D.new()
+		mm.mesh = VoxMesh.load_mesh(FIELD + "mountain_%s.vox" % s, float(mt["size"]))
+		mm.position = Vector3(mt["x"], -0.5, mt["z"])
+		mm.rotation_degrees.y = float(mt.get("rot", 0))
+		_terrain.add_child(mm)
 
 
 # ---------------------------------------------------------------- 光（パソコンの時刻）
@@ -339,7 +349,7 @@ func _sources() -> Array:
 
 ## 道の始まりからの長さ（m）。2D の x から
 func _s_at(px: float) -> float:
-	return clampf(MARGIN + (px - scene._left + scene.WIDTH) * _px_m(), 0.0, _road_len)
+	return clampf(_village_s0() + (px - scene._left + scene.WIDTH) * _px_m(), 0.0, _road_len)
 
 
 ## 歩く向き：1 右へ・-1 左へ・0 立ち止まり
@@ -574,7 +584,12 @@ func _fit_camera(delta: float) -> void:
 	var s := g.get_scale().y
 	if s <= 0.0 or size.y <= 0.0:
 		return
-	_cam.size = size.y * _px_m() / s * ZOOM
+	_zoom_shown = lerpf(_zoom_shown, zoom, minf(1.0, delta * 10.0)) if delta > 0.0 else zoom
+	_cam.size = size.y * _px_m() / s * ZOOM * _zoom_shown
+	# 引くほど遠くまで見えるので、霞と影の届く所も合わせる
+	_env.fog_depth_begin = CAM_DIST + _cam.size * 0.45
+	_env.fog_depth_end = CAM_DIST + _cam.size * 2.4
+	_sun.directional_shadow_max_distance = maxf(80.0, _cam.size * 3.0)
 	var center := (g.affine_inverse() * get_global_rect().get_center()).x
 	var at := _road_at(center)
 	var target: Vector3 = at[0] + at[2] * 7.0 + Vector3(0, 1.5, 0)   # 道より少し奥（建物）を真ん中に
@@ -583,6 +598,16 @@ func _fit_camera(delta: float) -> void:
 	else:
 		_cam_target = _cam_target.lerp(target, minf(1.0, delta * 6.0))
 	_cam.position = _cam_target + _cam.global_transform.basis.z * CAM_DIST
+
+
+## ホイール：寄る（steps < 0）・引く（steps > 0）
+func zoom_by(steps: float) -> void:
+	zoom = clampf(zoom * pow(ZOOM_STEP, steps), ZOOM_MIN, ZOOM_MAX)
+
+
+## ドラッグで景色を動かすとき、寄り引きに合わせて動く量を変える（指の下の地面がついてくるように）
+func drag_ratio() -> float:
+	return ZOOM * _zoom_shown
 
 
 # ---------------------------------------------------------------- 2D の景色からの問い合わせ（view3d）
