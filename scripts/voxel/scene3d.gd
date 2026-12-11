@@ -24,7 +24,7 @@ const CAM_YAW := -14.0
 const CAM_DIST := 120.0
 const ZOOM := 1.4                    # 2D の景色より、どれだけ引いて広く見せるか（はじめの大きさ）
 const ZOOM_MIN := 0.35               # ホイールで寄れるところまで（ZOOM に掛ける）
-const ZOOM_MAX := 6.0                # ホイールで引けるところまで（マップ全体が見える）
+const ZOOM_MAX := 4.0                # ホイールで引けるところまで（町と田畑がひと目で見える）
 const ZOOM_STEP := 1.15              # ホイール1目盛りの倍率
 const BUILDINGS := {"inn": "inn.vox", "office": "office.vox", "shop": "shop.vox", "pool": "pool.vox"}
 const BATH_MIN_Z := 9               # 湯につかった人は、このボクセルの高さから上（頭と襟）だけ
@@ -233,6 +233,16 @@ func _sync_season() -> void:
 		m.position = Vector3(p["x"], 0.0, p["z"])
 		m.rotation_degrees.y = float(p["rot"])
 		_terrain.add_child(m)
+	# 町の家並み（町家・蔵・宿・井戸・火の見やぐら…）。冬は屋根に雪の積もった .vox
+	for t in _layout.get("town", []):
+		var path := VOX + "town/%s.vox" % t["vox"]
+		if s == "winter" and FileAccess.file_exists(VOX + "town/%s_winter.vox" % t["vox"]):
+			path = VOX + "town/%s_winter.vox" % t["vox"]
+		var tm := MeshInstance3D.new()
+		tm.mesh = VoxMesh.load_mesh(path, S, true)
+		tm.position = Vector3(t["x"], 0.0, t["z"])
+		tm.rotation_degrees.y = float(t["rot"])
+		_terrain.add_child(tm)
 	# まわりの山（奥と左右）
 	for mt in _layout.get("mountains", []):
 		var mm := MeshInstance3D.new()
@@ -339,8 +349,9 @@ func _sources() -> Array:
 		var ad: Dictionary = GameState.Annexes.get_def(id)
 		out.append([scene._annex_sprites[id], "back" if int(ad.get("row", 0)) == 1 else "annex", "annex_" + str(id)])
 	for id in scene._decos:
-		out.append([scene._decos[id], "deco"])
-	for sp in [scene._event_animal, scene._stray, scene._drill]:
+		out.append([scene._decos[id], "deco", "deco_" + str(id)])
+	out.append([scene._drill, "drill", "drill"])
+	for sp in [scene._event_animal, scene._stray]:
 		out.append([sp, "thing"])
 	for sp in scene._pets.values() + scene._tamed.values() + scene._raiders:
 		out.append([sp, "thing"])
@@ -484,7 +495,12 @@ func _facing(sp: Sprite2D, t: Vector3) -> float:
 func _place_vox(m: MeshInstance3D, sp: Sprite2D, vox: String, kind: String) -> void:
 	if not vox.contains("/chibi/"):   # 施設の .vox：2D の絵の幅で、道沿いに
 		m.mesh = VoxMesh.load_mesh(vox, S)
-		var sc := _place_on_road(m, scene._rect(sp), m.mesh.get_aabb().size.x, GAP + (BACK_ROW if kind == "back" else 0.0))
+		var depth := GAP + (BACK_ROW if kind == "back" else 0.0)
+		if kind == "deco":
+			depth = 0.2
+		elif kind == "drill":   # 露天風呂の奥
+			depth = 4.5
+		var sc := _place_on_road(m, scene._rect(sp), m.mesh.get_aabb().size.x, depth)
 		m.scale = Vector3.ONE * sc
 		return
 	var soak: bool = sp.has_meta("bath") and sp.texture == sp.get_meta("bath")
