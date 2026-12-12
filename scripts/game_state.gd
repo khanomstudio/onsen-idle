@@ -178,6 +178,7 @@ var bonds: Dictionary = {}          # 従業員どうしの縁（その代だけ
 var spouses: Dictionary = {}        # 夫婦（その代だけ）：名前 → 相手の名前
 var _bond_tick := 0.0
 var annexes: Array = []             # 建てた施設（普請、annexes.gd）。代を越えて残る
+var annex_place: Dictionary = {}     # 普請の施設を3Dの町のどこに建てたか：id → [x, z, 向き（0〜3、90度ずつ）]。ないものは景色の並びの所
 var ad_points: int = 0              # 宣伝の腕（宣伝Lvのもと）。下がらず、代を越えて残る
 var fame: float = 0.0               # 知名度（0〜Ads.MAX）。自然に少しずつ上がり、宣伝でさらに上がる。下がらず、代を越えて残る
 var pets: Array = []                # 飼っている子 {species, name, bond, pet_wait, feed_wait}。代を越えて残る
@@ -833,6 +834,18 @@ func build_annex(id: String) -> bool:
 	save_game()
 	changed.emit()
 	return true
+
+
+## 普請の施設の置き場所を決める（3Dの町。x, z は m、rot は 90度ずつの向き）。clear なら景色の並びの所へ戻す
+func set_annex_place(id: String, x: float, z: float, rot: int, clear := false) -> void:
+	if not annexes.has(id):
+		return
+	if clear:
+		annex_place.erase(id)
+	else:
+		annex_place[id] = [snappedf(x, 0.01), snappedf(z, 0.01), posmod(rot, 4)]
+	save_game()
+	changed.emit()
 
 
 ## まだ建てていなくて、いま建てられる（お金以外の条件を満たす）施設のうち、いちばん安いもの
@@ -3620,6 +3633,13 @@ func _load_generations(data: Dictionary) -> void:
 	for a in data.get("annexes", []):
 		if not Annexes.get_def(str(a)).is_empty() and not annexes.has(str(a)):
 			annexes.append(str(a))
+	annex_place = {}
+	var ap = data.get("annex_place", {})
+	if typeof(ap) == TYPE_DICTIONARY:
+		for k in ap:
+			var v = ap[k]
+			if annexes.has(str(k)) and typeof(v) == TYPE_ARRAY and v.size() == 3:
+				annex_place[str(k)] = [float(v[0]), float(v[1]), posmod(int(v[2]), 4)]
 	pets = []
 	for p in data.get("pets", []):
 		if typeof(p) == TYPE_DICTIONARY and not Pets.get_def(str(p.get("species", ""))).is_empty() and pets.size() < Pets.MAX:
@@ -4670,6 +4690,7 @@ func save_game() -> void:
 		"fame": fame,
 		"ad_points": ad_points,
 		"annexes": annexes,
+		"annex_place": annex_place,
 		"pets": pets,
 		"tally": tally,
 		"pet_book": pet_book,
@@ -4806,6 +4827,7 @@ func new_game() -> void:
 	fame = 0.0
 	ad_points = 0
 	annexes = []
+	annex_place = {}
 	auto_mode = false
 	auto = {}
 	for k in AUTO_KINDS:

@@ -345,6 +345,29 @@ class Town:
             earth |= (np.abs(along - sl) < LANE_HALF) & (side >= d0) & (side <= d1)
         return stone, earth & ~stone
 
+    def street_lines(self):
+        """通り・横丁の折れ線（x, z の列）と幅の半分。Godot で客の歩く道と、施設を置けない所に使う"""
+        out = []
+        for d, h in (BACK_ST, FRONT_ST):
+            pts = []
+            s = self.sa
+            while s <= self.sb + 0.01:
+                p, _, n = self.frame(s)
+                q = p + n * d
+                pts.append([round(float(q[0]), 2), round(float(q[1]), 2)])
+                s += 2.0
+            out.append({"half": h, "pts": pts})
+        for (sl, d0, d1) in self.lanes:
+            p, _, n = self.frame(sl)
+            pts = []
+            d = d0
+            while d <= d1 + 0.01:
+                q = p + n * d
+                pts.append([round(float(q[0]), 2), round(float(q[1]), 2)])
+                d += 2.0
+            out.append({"half": LANE_HALF, "pts": pts})
+        return out
+
     def in_town(self, s, d, pad=0.0):
         return self.sa - pad <= s <= self.sb + pad and TOWN_D[0] - pad <= d <= TOWN_D[1] + pad
 
@@ -375,7 +398,8 @@ class Town:
         f = -sigma * n                                     # 正面の向き（通りの方）
         c = p + n * front_d + sigma * n * (depth / 2.0)
         out.append({"vox": name, "x": round(float(c[0]), 2), "z": round(float(c[1]), 2),
-                    "rot": round(math.degrees(math.atan2(f[0], f[1])), 1)})
+                    "rot": round(math.degrees(math.atan2(f[0], f[1])), 1),
+                    "w": round(dims[0] * 0.1, 2), "d": round(depth, 2)})
 
     def row(self, out, dims, rng, street_d, half, sigma, kinds, low=False):
         """通りの片側に家を並べる"""
@@ -444,7 +468,7 @@ def town_layout(town):
     for sm in (town.sa + 1.0, town.sb - 1.0):
         p, t, n = town.frame(sm)
         out.append({"vox": "kido", "x": round(float(p[0]), 2), "z": round(float(p[1]), 2),
-                    "rot": round(math.degrees(math.atan2(t[0], t[1])), 1)})
+                    "rot": round(math.degrees(math.atan2(t[0], t[1])), 1), "w": 0.0, "d": 0.0})
     # 町はずれの竹やぶ
     for k in range(10):
         sm = town.sa - 6 + (k % 2) * (town.sb - town.sa + 12)
@@ -464,6 +488,7 @@ def main():
               "road": [[round(x, 3), round(z, 3)] for x, z in pts],
               "props": props(field, (s0, s1), town),
               "town": town_layout(town),
+              "streets": town.street_lines(),
               "mountains": [{"x": -172.0, "z": -128.0, "size": 0.5, "rot": 0}, {"x": -47.0, "z": -132.0, "size": 0.5, "rot": 0},
                             {"x": 78.0, "z": -126.0, "size": 0.5, "rot": 0}, {"x": 150.0, "z": -124.0, "size": 0.5, "rot": 0},
                             {"x": -182.0, "z": -30.0, "size": 0.5, "rot": -90}, {"x": 182.0, "z": -130.0, "size": 0.5, "rot": 90}]}

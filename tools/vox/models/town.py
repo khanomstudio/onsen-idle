@@ -468,6 +468,27 @@ def kido(b):   # 町の入口の木戸（街道をまたぐ門）
         b.red_lantern(x, -2, 40)
 
 
+def bamboo_fence(b, h):
+    """竹垣のひとこま（1m 幅）：柱・横の押縁・すき間なく並んだ竹"""
+    for x in range(10):
+        for z in range(h):
+            b.put(x, 0, z, BAMBOO[(x + z // 7) % 2] if x % 2 == 0 else (110, 146, 72))
+    for z in (2, h // 2, h - 2):
+        b.box(0, 9, 1, 1, z, z, (120, 90, 60))
+    b.box(0, 0, 1, 1, 0, h, DARKWOOD)
+    b.box(0, 9, 0, 1, h, h, (120, 90, 60))
+
+
+@model("fence_high")
+def fence_high(b):   # 風呂のまわりの高い竹垣（1.8m）
+    bamboo_fence(b, 18)
+
+
+@model("fence_low")
+def fence_low(b):   # 正面の低い竹垣（1.0m。湯船が見える高さ）
+    bamboo_fence(b, 10)
+
+
 def snowy(m):
     """いちばん上のボクセルが屋根・木なら雪にする（冬）"""
     top = {}
