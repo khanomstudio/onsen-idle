@@ -6170,7 +6170,12 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	var mb := event as InputEventMouseButton
 	if mb:
-		if mb.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_LEFT] and mb.pressed:
+		var in_3d := _scene3d != null and _scene3d.visible
+		if in_3d and mb.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN] and mb.pressed:
+			if _big_view.has_point(mb.position):   # 3D の景色では、ホイールの上下で寄る・引く（左右は動かす）
+				var st: float = mb.factor if mb.factor > 0.0 else 1.0
+				_scene3d.zoom_by(-st if mb.button_index == MOUSE_BUTTON_WHEEL_UP else st)
+		elif mb.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_LEFT] and mb.pressed:
 			_scroll_by(-SCROLL_WHEEL)
 		elif mb.button_index in [MOUSE_BUTTON_WHEEL_DOWN, MOUSE_BUTTON_WHEEL_RIGHT] and mb.pressed:
 			_scroll_by(SCROLL_WHEEL)
@@ -6188,7 +6193,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		if not _dragged and mm.position.distance_to(_drag_from) > 6.0:
 			_dragged = true
 		if _dragged:
-			_scroll_by(-mm.relative.x)
+			var k: float = _scene3d.drag_ratio() if _scene3d != null and _scene3d.visible else 1.0
+			_scroll_by(-mm.relative.x * k)
 
 
 ## 画面のpxで景色を動かす（正なら右の方を見る）
@@ -6350,8 +6356,13 @@ func _build_annex_panel() -> void:
 		b.add_theme_font_size_override("font_size", 12)
 		var id: String = d["id"]
 		b.pressed.connect(func():
-			if GameState.build_annex(id):
-				_scroll_to_annex(id))
+			if GameState.annexes.has(id):   # 建てた施設：3D の町で置き場所を変える
+				_begin_place(id)
+			elif GameState.build_annex(id):
+				if _in_3d():
+					_begin_place(id)   # 建てたら、町のどこに建てるか選ぶ
+				else:
+					_scroll_to_annex(id))
 		row.add_child(b)
 		_annex_rows.append({"id": id, "button": b, "name": name})
 
@@ -6365,8 +6376,8 @@ func _refresh_annex() -> void:
 		var b: Button = r["button"]
 		var lock := GameState.annex_lock(id)
 		if GameState.annexes.has(id):
-			b.text = "建てました"
-			b.disabled = true
+			b.text = "置き場所を変える" if _in_3d() else "建てました"
+			b.disabled = not _in_3d()
 			r["name"].modulate = Color(1.0, 0.85, 0.45)
 		elif lock != "":
 			b.text = lock
@@ -6376,6 +6387,81 @@ func _refresh_annex() -> void:
 			b.text = "建てる（%s 円）" % _format(GameState.annex_cost(id))
 			b.disabled = not GameState.can_build_annex(id)
 			r["name"].modulate = Color.WHITE
+
+
+# ---------------------------------------------------------------- 普請の施設を町の好きな所に建てる（3D の景色）
+
+var _place_hint: Label
+
+
+func _in_3d() -> bool:
+	return _desk_open and _scene3d != null and _scene3d.visible
+
+
+func _begin_place(id: String) -> void:
+	if not _in_3d():
+		return
+	_open_overlay(_annex_panel, false)
+	_scene3d.begin_place(id)
+	if _place_hint == null:
+		_place_hint = Label.new()
+		_place_hint.add_theme_font_size_override("font_size", 18)
+		_place_hint.add_theme_color_override("font_color", Color(1.0, 0.95, 0.8))
+		_place_hint.add_theme_color_override("font_outline_color", Color(0.15, 0.1, 0.08))
+		_place_hint.add_theme_constant_override("outline_size", 6)
+		_place_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		add_child(_place_hint)
+	_place_hint.text = "%sを建てる場所をクリック（ホイール・R で回す／右クリック・Esc でやめる）" % GameState.Annexes.get_def(id)["name"]
+	_place_hint.visible = true
+	_place_hint.position = _big_view.position + Vector2(16, _big_view.size.y - 40)
+	_scene3d.place_hover(get_viewport().get_mouse_position())
+
+
+func _end_place() -> void:
+	if _place_hint:
+		_place_hint.visible = false
+
+
+## 置き場所を選んでいるあいだは、マウスとキーをここで受ける（ほかの操作より先に）
+func _input(event: InputEvent) -> void:
+	if _scene3d == null or _scene3d.placing == "":
+		return
+	if not _in_3d():
+		_scene3d.place_cancel()
+		_end_place()
+		return
+	var mm := event as InputEventMouseMotion
+	if mm:
+		_scene3d.place_hover(mm.position)
+		return
+	var mb := event as InputEventMouseButton
+	if mb and mb.pressed:
+		match mb.button_index:
+			MOUSE_BUTTON_WHEEL_UP:
+				_scene3d.place_rotate(1)
+			MOUSE_BUTTON_WHEEL_DOWN:
+				_scene3d.place_rotate(-1)
+			MOUSE_BUTTON_LEFT:
+				_scene3d.place_hover(mb.position)
+				if _scene3d.place_confirm():
+					_end_place()
+			MOUSE_BUTTON_RIGHT:
+				_scene3d.place_cancel()
+				_end_place()
+		get_viewport().set_input_as_handled()
+		return
+	if mb:
+		get_viewport().set_input_as_handled()
+		return
+	var k := event as InputEventKey
+	if k and k.pressed and not k.echo:
+		if k.keycode == KEY_R:
+			_scene3d.place_rotate(1)
+			get_viewport().set_input_as_handled()
+		elif k.keycode == KEY_ESCAPE:
+			_scene3d.place_cancel()
+			_end_place()
+			get_viewport().set_input_as_handled()
 
 
 ## 建てた施設が見えるところまで景色を動かす（大きな画面のとき）
