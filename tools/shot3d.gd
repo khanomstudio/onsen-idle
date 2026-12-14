@@ -53,7 +53,13 @@ func _ready() -> void:
 		main._begin_place(f[0])
 		await get_tree().process_frame
 		main._scene3d.place_hover(Vector2(float(f[1]), float(f[2])))
-	await get_tree().create_timer(float(args.get("wait", "8"))).timeout
+	var until := Time.get_ticks_msec() + int(float(args.get("wait", "8")) * 1000.0)
+	var frames := 0
+	while Time.get_ticks_msec() < until:   # 実時間で待つ（遅い描画でも止まらないように、ようすを出す）
+		await get_tree().process_frame
+		frames += 1
+		if frames % 60 == 0:
+			print("shot3d: %d frames, walkers %d" % [frames, main._scene3d._walkers.size()])
 	await RenderingServer.frame_post_draw
 	get_viewport().get_texture().get_image().save_png(args.get("out", "/tmp/big.png"))
 	var kinds := []
@@ -65,5 +71,7 @@ func _ready() -> void:
 		uniq[k] = true
 	print("shot3d: 客 %d 人 %s 重なり %s" % [kinds.size(), kinds, "なし" if uniq.size() == kinds.size() else "あり"])
 	for w in main._scene3d._walkers:   # 町の人
-		print("walker %s %s i=%d/%d wait=%.1f back=%s" % [w["kind"], w["node"].position, w["i"], w["path"].size(), w["wait"], w["back"]])
+		print("walker %s %s %s %s" % [w["kind"], w["node"].position, w["phase"], w.get("act", "")])
+	for w in main._scene3d._locals:   # 町に暮らす人
+		print("local %s %s %s" % [w["kind"], w["job"], w["node"].position])
 	get_tree().quit()
