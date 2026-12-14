@@ -468,6 +468,29 @@ def kido(b):   # 町の入口の木戸（街道をまたぐ門）
         b.red_lantern(x, -2, 40)
 
 
+@model("garden")
+def garden(b):   # 家と家のあいだの小さな庭：松・灯籠・石・低い竹垣
+    W, D = 46, 40
+    for x in range(W):
+        for y in range(D):
+            b.put(x, y, 0, (96, 140, 74) if (x + y) % 5 else (88, 130, 68))
+    b.pine(16, 22, 1, 30, 9)
+    b.stone_lantern(36, 12, 1)
+    b.rocks(4, 40, 4, 34, 1, 6)
+    for x in range(0, W, 2):
+        for z in range(1, 6):
+            b.put(x, 0, z, BAMBOO[(x // 2) % 2])
+    b.box(0, W - 1, 0, 0, 5, 5, (120, 90, 60))
+
+
+@model("sakura_yard")
+def sakura_yard(b):   # 空き地の桜と縁台
+    b.tree(20, 20, 0, 22, 13, [(244, 186, 200), (236, 168, 186), (250, 206, 216)])
+    b.box(4, 22, 2, 6, 4, 4, RED)
+    for x in (5, 21):
+        b.box(x, x, 2, 6, 0, 3, POST)
+
+
 def bamboo_fence(b, h):
     """竹垣のひとこま（1m 幅）：柱・横の押縁・すき間なく並んだ竹"""
     for x in range(10):

@@ -168,6 +168,11 @@ func _px_m() -> float:
 	return float(_layout.get("px_m", 0.05))
 
 
+## 施設の大きさ（2D の 1px が何 m か）。並びの間隔（_px_m）より小さくして、施設どうしの間をあける
+func _bld_m() -> float:
+	return float(_layout.get("bld_m", _px_m()))
+
+
 ## 人・動物の大きさ（2D の 1px が何 m か）。建物の並び（_px_m）より小さくして、建物を人より大きく見せる
 func _person_m() -> float:
 	return float(_layout.get("person_m", _px_m()))
@@ -354,7 +359,7 @@ func _place_on_road(node: Node3D, r: Rect2, model_w: float, depth: float) -> flo
 	var p: Vector3 = at[0]
 	var t: Vector3 = at[1]
 	var n: Vector3 = at[2]
-	var w := r.size.x * _px_m()
+	var w := r.size.x * _bld_m()
 	var road_half: float = _layout.get("road_half", 1.6)
 	node.rotation = Vector3(0, _yaw(t), 0)
 	node.position = p + n * (road_half + depth) - t * (w / 2.0)
@@ -581,7 +586,7 @@ func _place_annex(m: MeshInstance3D, sp: Sprite2D, vox: String, aid: String) -> 
 	var full := VoxMesh.load_mesh(vox, S)
 	var before := m.global_transform * m.get_aabb().get_center() if m.mesh != null else Vector3.ZERO
 	m.mesh = VoxMesh.load_mesh(vox, S, true)
-	var sc: float = scene._rect(sp).size.x * _px_m() / maxf(full.get_aabb().size.x, 0.01)
+	var sc: float = scene._rect(sp).size.x * _bld_m() / maxf(full.get_aabb().size.x, 0.01)
 	m.scale = Vector3.ONE * sc
 	if aid == placing:
 		if _place_pos == Vector3.INF:   # はじめは今建っている所から
@@ -1403,7 +1408,7 @@ func _place_sprite(s3: Sprite3D, sp: Sprite2D, kind: String) -> void:
 	s3.modulate = sp.modulate * sp.self_modulate
 	s3.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST if sp.texture_filter == CanvasItem.TEXTURE_FILTER_NEAREST else BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	var gs := sp.get_global_transform().get_scale() / scene.get_global_transform().get_scale()
-	s3.pixel_size = absf(gs.x) * (_person_m() if kind == "person" or kind == "thing" else _px_m())
+	s3.pixel_size = absf(gs.x) * (_person_m() if kind == "person" or kind == "thing" else _bld_m())
 	var r: Rect2 = scene._rect(sp)
 	if kind == "person" or kind == "thing":
 		s3.centered = true
@@ -1415,7 +1420,7 @@ func _place_sprite(s3: Sprite3D, sp: Sprite2D, kind: String) -> void:
 	var depth := GAP + (BACK_ROW if kind == "back" else 0.0)
 	if kind == "deco":
 		depth = 0.2
-	_place_on_road(s3, r, r.size.x * _px_m(), depth)
+	_place_on_road(s3, r, r.size.x * _bld_m(), depth)
 
 
 ## 2D の景色の絵を描かないようにする（文字と空から降る粒は残す）

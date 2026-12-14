@@ -25,9 +25,10 @@ from voxlib import read_vox, write_vox  # noqa: E402
 
 OUT = ROOT / "art" / "vox" / "field"
 CELL = 0.25
-X0, X1 = -170.0, 170.0        # 地面の範囲（m）。z は手前が大きい
+X0, X1 = -210.0, 210.0        # 地面の範囲（m）。z は手前が大きい
 Z0, Z1 = 66.0, -130.0
-VILLAGE_X = (-73.0, 77.0)     # 宿場の区間（道の x）。広いほど建物が人より大きい
+VILLAGE_X = (-95.0, 100.0)    # 宿場の区間（道の x）。広いほど施設どうしの間があく
+BLD_M = 0.0761                # 施設の大きさ：2D の 1px を何 m にするか（並びの間隔 px_m より小さくして、間をあける）
 PERSON_M = 0.05               # 人・動物：2D の 1px を何 m にするか（建物は宿場の長さから決まり、これより大きい）
 VILLAGE_MARGIN = 5.0          # 宿場の区間の両端の余り（m）
 ROAD_HALF = 3.2             # 道の幅の半分（m）。人が5筋に分かれて歩ける
@@ -63,7 +64,7 @@ TRUNK = (96, 70, 52)
 def road_z(x):
     u = (x - VILLAGE_X[0]) / (VILLAGE_X[1] - VILLAGE_X[0])
     z = -15.0 + 4.0 * math.sin(2 * math.pi * 1.1 * u + 0.4) - 3.0 * u
-    out = max(0.0, abs(x - 2.0) - 128.0)          # 町の外は、左は手前へ・右は奥へ大きく曲がる
+    out = max(0.0, abs(x - 2.0) - 150.0)          # 町の外は、左は手前へ・右は奥へ大きく曲がる
     return z - math.copysign(1.0, x) * 0.018 * out * out
 
 
@@ -145,13 +146,13 @@ POND_W = [(200, 214, 228), (186, 202, 220)]
 
 
 def ponds():
-    return [(-145.6, -52.0, 8.0), (145.6, -70.0, 7.0), (71.5, -104.0, 9.0), (-52.0, -112.0, 6.0)]
+    return [(-177.6, -52.0, 8.0), (177.6, -70.0, 7.0), (87.2, -104.0, 9.0), (-63.4, -112.0, 6.0)]
 
 
 def paddies():
     """田んぼ（四角）：(x0, z0, x1, z1)。宿場の外の手前と奥に"""
-    return [(-164, -30, -130, 0), (-91, -78, -44, -96), (-26, -76, 39, -94), (127, -36, 164, -6),
-            (-78, 28, -26, 44), (34, 26, 91, 42), (-156, 40, -109, 60), (109, 30, 161, 50), (-39, 50, 26, 62), (-161, -90, -125, -112)]
+    return [(-200, -30, -159, 0), (-111, -78, -54, -96), (-32, -76, 48, -94), (155, -36, 200, -6),
+            (-95, 28, -32, 44), (41, 26, 111, 42), (-190, 40, -133, 60), (133, 30, 196, 50), (-48, 50, 32, 62), (-196, -90, -152, -112)]
 
 
 def ground(season, field, pts, town):
@@ -279,7 +280,7 @@ def props(field, village_s, town):
                 return True
         return any(math.hypot(x - px, z - pz) < r + 2 for px, pz, r in ponds())
 
-    while len(out) < 850 and tries < 90000:
+    while len(out) < 1150 and tries < 130000:
         tries += 1
         x, z = rng.uniform(X0 + 2, X1 - 2), rng.uniform(Z1 + 14, Z0 - 2)
         d, sd, s = cell(x, z)
@@ -416,7 +417,14 @@ class Town:
             if self.free(s, s + ws, front, front + sigma * dep):
                 self.place(out, name, dims[name], s + ws / 2, front, sigma)
                 self.taken.append((s, s + ws, min(front, front + sigma * dep), max(front, front + sigma * dep)))
-                s += ws + rng.uniform(0.3, 1.0)
+                s += ws + rng.uniform(2.5, 4.5)            # 家と家のあいだにゆとり
+                if rng.random() < 0.35:                    # ときどき庭か空き地の桜をはさむ
+                    yard = rng.choice(["garden", "garden", "sakura_yard"])
+                    yw, yd = dims[yard][0] * 0.1, dims[yard][1] * 0.1
+                    if self.free(s, s + yw, front, front + sigma * yd):
+                        self.place(out, yard, dims[yard], s + yw / 2, front, sigma)
+                        self.taken.append((s, s + yw, min(front, front + sigma * yd), max(front, front + sigma * yd)))
+                        s += yw + rng.uniform(2.5, 4.5)
             else:
                 s += 1.0
 
@@ -484,14 +492,14 @@ def main():
     field = dist_field(pts)
     town = Town(pts, s0, s1)
     layout = {"cell": CELL, "ground": [X0, Z1, X1, Z0], "road_half": ROAD_HALF, "build_depth": BUILD_DEPTH,
-              "village_s0": round(s0, 3), "px_m": round((s1 - s0) / (620.0 * 3.0), 5), "person_m": PERSON_M,
+              "village_s0": round(s0, 3), "px_m": round((s1 - s0) / (620.0 * 3.0), 5), "person_m": PERSON_M, "bld_m": BLD_M,
               "road": [[round(x, 3), round(z, 3)] for x, z in pts],
               "props": props(field, (s0, s1), town),
               "town": town_layout(town),
               "streets": town.street_lines(),
-              "mountains": [{"x": -172.0, "z": -128.0, "size": 0.5, "rot": 0}, {"x": -47.0, "z": -132.0, "size": 0.5, "rot": 0},
-                            {"x": 78.0, "z": -126.0, "size": 0.5, "rot": 0}, {"x": 150.0, "z": -124.0, "size": 0.5, "rot": 0},
-                            {"x": -182.0, "z": -30.0, "size": 0.5, "rot": -90}, {"x": 182.0, "z": -130.0, "size": 0.5, "rot": 90}]}
+              "mountains": [{"x": -215.0, "z": -128.0, "size": 0.5, "rot": 0}, {"x": -90.0, "z": -132.0, "size": 0.5, "rot": 0},
+                            {"x": 35.0, "z": -126.0, "size": 0.5, "rot": 0}, {"x": 120.0, "z": -130.0, "size": 0.5, "rot": 0},
+                            {"x": -222.0, "z": -30.0, "size": 0.5, "rot": -90}, {"x": 222.0, "z": -130.0, "size": 0.5, "rot": 90}]}
     (OUT / "layout.json").write_text(json.dumps(layout))
     for s in SEASONS:
         ground(s, field, pts, town)
