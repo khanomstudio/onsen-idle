@@ -6195,6 +6195,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		if _dragged:
 			var k: float = _scene3d.drag_ratio() if _scene3d != null and _scene3d.visible else 1.0
 			_scroll_by(-mm.relative.x * k)
+			if _scene3d != null and _scene3d.visible:   # 3D では上下にも動かせる（奥の住まいの通りまで）
+				_scene3d.pan_depth(mm.relative.y)
 
 
 ## 画面のpxで景色を動かす（正なら右の方を見る）

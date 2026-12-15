@@ -34,6 +34,15 @@ func _ready() -> void:
 				gs.annexes.append(f[0])
 			if f.size() >= 4:
 				gs.annex_place[f[0]] = [float(f[1]), float(f[2]), int(f[3])]
+	if args.has("staff"):   # --staff=N 従業員を N 人にする（家が建つかの確かめ用）
+		var base: Dictionary = gs.staff[0]
+		for nm in gs.NAMES:
+			if gs.staff.size() >= int(args["staff"]):
+				break
+			if not gs._name_taken(nm):
+				var m := base.duplicate(true)
+				m["name"] = nm
+				gs.staff.append(m)
 	var main: Node = load("res://scenes/main.tscn").instantiate()
 	add_child(main)
 	await get_tree().process_frame
@@ -43,6 +52,11 @@ func _ready() -> void:
 	if args.has("hour"):
 		main._scene3d.debug_hour = float(args["hour"])
 	main._on_tab("inn")   # 宿のタブをもう一度押す＝枠をしまって景色だけ
+	if args.has("look"):   # --look=x:z カメラの見る所
+		var f := str(args["look"]).split(":")
+		main._scene3d.debug_look = Vector3(float(f[0]), 1.5, float(f[1]))
+	if args.has("lookd"):   # --lookd=m 上下のドラッグで奥へずらしたところ
+		main._scene3d.look_d = float(args["lookd"])
 	if args.has("zoom"):
 		main._scene3d.zoom = float(args["zoom"])
 	if args.has("scroll"):

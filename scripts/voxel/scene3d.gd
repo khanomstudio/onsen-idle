@@ -41,6 +41,8 @@ const TIMES := {
 var scene: Node2D                   # 2D の景色（inn_scene.gd）
 var debug_hour := -1.0              # 確かめ用：0 以上なら、この時刻の光にする
 var debug_season := ""              # 確かめ用：spring / summer / autumn / winter
+var look_d := 0.0                   # 上下のドラッグで、カメラを奥（+）・手前へずらす（m）
+var debug_look := Vector3.INF       # 確かめ用：カメラの見る所（INF なら道に沿う）
 var zoom := 1.0                     # ホイールで変える（1 より大きいと引いて広く、小さいと寄る）
 var _zoom_shown := 1.0              # なめらかに追いかける今の倍率
 var _vp: SubViewport
@@ -76,6 +78,8 @@ var _fences := {}                   # 風呂の竹垣：建物のキー → [Nod
 var _sign_font: Font
 var _mirrors := {}                  # 2D の絵の instance id → {"node", "key", "sprite"}
 var _slow := 0.0
+var _homes: Node3D                  # 従業員の家（雇った順に、住まいの通りの敷地へ）
+var _homes_key := ""
 
 
 func setup(scene_2d: Node2D) -> void:
@@ -120,6 +124,8 @@ func setup(scene_2d: Node2D) -> void:
 	_vp.add_child(_cam)
 	_terrain = Node3D.new()
 	_world.add_child(_terrain)
+	_homes = Node3D.new()
+	_world.add_child(_homes)
 	for b in BUILDINGS:
 		var m := MeshInstance3D.new()
 		m.mesh = VoxMesh.load_mesh(VOX + BUILDINGS[b], S)
@@ -225,6 +231,7 @@ func _process(delta: float) -> void:
 	_sync_mirrors()
 	_sync_signs()
 	_sync_fences()
+	_sync_homes()
 	_sync_walkers(delta)
 	_hide_trees()
 	_hide_2d()
@@ -299,6 +306,77 @@ func _sync_season() -> void:
 		mm.position = Vector3(mt["x"], -0.5, mt["z"])
 		mm.rotation_degrees.y = float(mt.get("rot", 0))
 		_terrain.add_child(mm)
+
+
+# ---------------------------------------------------------------- 従業員の家
+
+## 雇った人ごとに一軒。名前ごとに違う家（art/vox/home/<ローマ字>.vox）を、雇った順に真ん中に近い敷地から建てる
+func _sync_homes() -> void:
+	var lots: Array = _layout.get("homes", [])
+	var names: Array = []
+	for m in GameState.staff:
+		names.append(str(m.get("name", "")))
+	var key := "%s|%s" % [_season, ",".join(names)]
+	if key == _homes_key or _season == "":
+		return
+	_homes_key = key
+	for c in _homes.get_children():
+		c.queue_free()
+	for i in mini(names.size(), lots.size()):
+		var art := home_art(names[i])
+		var path := VOX + "home/%s.vox" % art
+		if _season == "winter" and FileAccess.file_exists(VOX + "home/%s_winter.vox" % art):
+			path = VOX + "home/%s_winter.vox" % art
+		if not FileAccess.file_exists(path):
+			continue
+		var lot: Dictionary = lots[i]
+		var root := Node3D.new()
+		root.position = Vector3(lot["x"], 0.0, lot["z"])
+		root.rotation_degrees.y = float(lot["rot"])
+		var hm := MeshInstance3D.new()
+		hm.mesh = VoxMesh.load_mesh(path, S, true)
+		root.add_child(hm)
+		# 表札：敷地の角の柱に、生成りの板と墨の名前
+		var half_d := float(lot["d"]) / 2.0
+		var corner := Vector3(-float(lot["w"]) / 2.0 + 0.5, 0.0, half_d + 0.15)
+		var post := MeshInstance3D.new()
+		var pm := BoxMesh.new()
+		pm.size = Vector3(0.12, 1.3, 0.12)
+		var wood := StandardMaterial3D.new()
+		wood.albedo_color = Color8(84, 56, 38)
+		pm.material = wood
+		post.mesh = pm
+		post.position = corner + Vector3(0, 0.65, 0)
+		root.add_child(post)
+		var plate := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = Vector3(0.9, 0.34, 0.05)
+		var face := StandardMaterial3D.new()
+		face.albedo_color = Color8(236, 220, 176)
+		bm.material = face
+		plate.mesh = bm
+		plate.position = corner + Vector3(0, 1.45, 0.02)
+		root.add_child(plate)
+		var lb := Label3D.new()
+		lb.font = _sign_font
+		lb.font_size = 96
+		lb.pixel_size = 0.0028
+		lb.shaded = true
+		lb.double_sided = false
+		lb.outline_size = 0
+		lb.modulate = Color8(40, 26, 20)
+		lb.text = names[i]
+		lb.position = plate.position + Vector3(0, 0, 0.03)
+		root.add_child(lb)
+		_homes.add_child(root)
+
+
+## 名前 → 家の .vox の名前（ローマ字）。表にない名前（子孫など）は、名前から決まる家を借りる
+static func home_art(name_: String) -> String:
+	if GameState.NAME_ART.has(name_):
+		return GameState.NAME_ART[name_]
+	var arts: Array = GameState.NAME_ART.values()
+	return arts[absi(name_.hash()) % arts.size()]
 
 
 # ---------------------------------------------------------------- 光（パソコンの時刻）
@@ -646,7 +724,7 @@ func _can_place(aid: String, r: Rect2) -> bool:
 			for q: Vector2 in samples:
 				if _seg_dist(q, a, b) < lim:
 					return false
-	for t in _layout.get("town", []):   # 町の家（回っている四角）
+	for t in _layout.get("town", []) + _layout.get("homes", []):   # 町の家と、従業員の家の敷地（回っている四角）
 		var tw := float(t.get("w", 0.0))
 		if tw <= 0.0:
 			continue
@@ -1489,12 +1567,21 @@ func _fit_camera(delta: float) -> void:
 	_sun.directional_shadow_max_distance = maxf(80.0, _cam.size * 3.0)
 	var center := (g.affine_inverse() * get_global_rect().get_center()).x
 	var at := _road_at(center)
-	var target: Vector3 = at[0] + at[2] * 7.0 + Vector3(0, 1.5, 0)   # 道より少し奥（建物）を真ん中に
+	var target: Vector3 = at[0] + at[2] * (7.0 + look_d) + Vector3(0, 1.5, 0)   # 道より少し奥（建物）を真ん中に
+	if debug_look != Vector3.INF:
+		target = debug_look
 	if _cam_target == Vector3.INF or delta <= 0.0:
 		_cam_target = target
 	else:
 		_cam_target = _cam_target.lerp(target, minf(1.0, delta * 6.0))
 	_cam.position = _cam_target + _cam.global_transform.basis.z * CAM_DIST
+
+
+## 上下のドラッグ：景色を下へ引くと奥（裏通り・住まいの通り）が見える
+func pan_depth(dy_px: float) -> void:
+	if size.y <= 0.0:
+		return
+	look_d = clampf(look_d + dy_px * _cam.size / size.y / sin(deg_to_rad(-CAM_PITCH)), -12.0, 80.0)
 
 
 ## ホイール：寄る（steps < 0）・引く（steps > 0）

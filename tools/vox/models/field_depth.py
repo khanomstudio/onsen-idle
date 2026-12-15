@@ -39,6 +39,11 @@ FRONT_ST = (-18.0, 2.2)       # 表の通り（手前）
 LANE_HALF = 1.6               # 横丁の幅の半分
 LANE_GAP = 24.0               # 横丁の間隔（m）
 TOWN_D = (-31.0, 50.0)        # 町の奥行きの範囲（これより外は田畑と林）
+HOME_ST = (64.0, 1.8)         # 住まいの通り：裏通りのさらに奥。雇った人の家がここに建つ
+HOME_D = 74.0                 # 住まいの通りの奥側の家の、いちばん奥
+HOME_LOT = (7.2, 6.6)         # 家一軒の敷地（m）。homes.py の LOT_W, LOT_D と同じ
+HOME_GAP = 2.0                # 家と家のあいだ
+HOME_PAD = 30.0               # 住まいの通りは、町のはしよりこれだけ長く続く
 CORE_CLEAR = (-9.0, 22.0)     # 宿場の区間で、ゲームの建物と見通しのために空けておく d
 SEASONS = ("spring", "summer", "autumn", "winter")
 
@@ -151,8 +156,8 @@ def ponds():
 
 def paddies():
     """田んぼ（四角）：(x0, z0, x1, z1)。宿場の外の手前と奥に"""
-    return [(-200, -30, -159, 0), (-111, -78, -54, -96), (-32, -76, 48, -94), (155, -36, 200, -6),
-            (-95, 28, -32, 44), (41, 26, 111, 42), (-190, 40, -133, 60), (133, 30, 196, 50), (-48, 50, 32, 62), (-196, -90, -152, -112)]
+    return [(-200, -30, -159, 0), (-111, -98, -54, -114), (-32, -98, 48, -114), (155, -36, 200, -6),
+            (-95, 28, -32, 44), (41, 26, 111, 42), (-190, 40, -133, 60), (133, 30, 196, 50), (-48, 50, 32, 62), (-196, -97, -152, -114)]
 
 
 def ground(season, field, pts, town):
@@ -315,9 +320,9 @@ class Town:
             core = s0 - 6 < sl < s1 + 6
             if core:
                 self.lanes.append((sl, FRONT_ST[0], -ROAD_HALF))
-                self.lanes.append((sl, BACK_ST[0], TOWN_D[1]))
+                self.lanes.append((sl, BACK_ST[0], HOME_ST[0]))
             else:
-                self.lanes.append((sl, TOWN_D[0], TOWN_D[1]))
+                self.lanes.append((sl, TOWN_D[0], HOME_ST[0]))
 
     def frame(self, s):
         i = int(np.clip(np.searchsorted(self.S, s), 2, len(self.S) - 3))
@@ -342,17 +347,20 @@ class Town:
         earth = np.zeros(along.shape, bool)
         for d, h in (BACK_ST, FRONT_ST):
             stone |= inside & (np.abs(side - d) < h)
+        earth_home = (along >= self.sa - HOME_PAD) & (along <= self.sb + HOME_PAD) & (np.abs(side - HOME_ST[0]) < HOME_ST[1])
         for (sl, d0, d1) in self.lanes:
             earth |= (np.abs(along - sl) < LANE_HALF) & (side >= d0) & (side <= d1)
+        earth |= earth_home
         return stone, earth & ~stone
 
     def street_lines(self):
         """通り・横丁の折れ線（x, z の列）と幅の半分。Godot で客の歩く道と、施設を置けない所に使う"""
         out = []
-        for d, h in (BACK_ST, FRONT_ST):
+        for d, h in (BACK_ST, FRONT_ST, HOME_ST):
             pts = []
-            s = self.sa
-            while s <= self.sb + 0.01:
+            pad = HOME_PAD if d == HOME_ST[0] else 0.0
+            s = self.sa - pad
+            while s <= self.sb + pad + 0.01:
                 p, _, n = self.frame(s)
                 q = p + n * d
                 pts.append([round(float(q[0]), 2), round(float(q[1]), 2)])
@@ -370,16 +378,18 @@ class Town:
         return out
 
     def in_town(self, s, d, pad=0.0):
-        return self.sa - pad <= s <= self.sb + pad and TOWN_D[0] - pad <= d <= TOWN_D[1] + pad
+        if d > TOWN_D[1] + pad:                            # 住まいの通りのあたりは長い
+            return self.sa - HOME_PAD - pad <= s <= self.sb + HOME_PAD + pad and d <= HOME_D + pad
+        return self.sa - pad <= s <= self.sb + pad and TOWN_D[0] - pad <= d <= HOME_D + pad
 
-    def free(self, s0, s1, d0, d1):
+    def free(self, s0, s1, d0, d1, pad=0.0):
         """この四角（s, d）に家を建ててよいか：通り・横丁・宿場の空き地に重ならない"""
         lo, hi = min(d0, d1), max(d0, d1)
-        if s0 < self.sa or s1 > self.sb:
+        if s0 < self.sa - pad or s1 > self.sb + pad:
             return False
         if lo < ROAD_HALF + 0.4 and hi > -ROAD_HALF - 0.4:
             return False
-        for d, h in (BACK_ST, FRONT_ST):
+        for d, h in (BACK_ST, FRONT_ST, HOME_ST):
             if lo < d + h + 0.4 and hi > d - h - 0.4:
                 return False
         for (sl, a, b) in self.lanes:
@@ -390,7 +400,30 @@ class Town:
         for (a0, a1, b0, b1) in self.taken:
             if s0 < a1 and s1 > a0 and lo < b1 and hi > b0:
                 return False
-        return lo >= TOWN_D[0] and hi <= TOWN_D[1]
+        return lo >= TOWN_D[0] and hi <= HOME_D
+
+    def homes(self):
+        """住まいの通りの両側に、家の敷地を並べる。宿場の真ん中に近い順（雇った順にここから埋まる）"""
+        out = []
+        w, dep = HOME_LOT
+        for sigma in (-1, +1):
+            front = HOME_ST[0] + sigma * (HOME_ST[1] + 0.4)
+            s = self.sa - HOME_PAD + 1.0
+            while s < self.sb + HOME_PAD:
+                k = min(self.speed(s + w / 2, front), self.speed(s + w / 2, front + sigma * dep))
+                ws = w / max(k, 0.2)
+                if self.free(s, s + ws, front, front + sigma * dep, HOME_PAD):
+                    lot = []
+                    self.place(lot, "home", (w * 10, dep * 10, 0), s + ws / 2, front, sigma)
+                    lot[0]["s"] = round(s + ws / 2, 2)
+                    out.append(lot[0])
+                    self.taken.append((s, s + ws, min(front, front + sigma * dep), max(front, front + sigma * dep)))
+                    s += ws + HOME_GAP
+                else:
+                    s += 0.5
+        mid = (self.s0 + self.s1) / 2
+        out.sort(key=lambda h: abs(h["s"] - mid))
+        return out
 
     def place(self, out, name, dims, s_mid, front_d, sigma):
         """正面の真ん中を (s_mid, front_d) に、sigma の向き（+：奥へ建つ）に建てる"""
@@ -495,6 +528,7 @@ def main():
               "village_s0": round(s0, 3), "px_m": round((s1 - s0) / (620.0 * 3.0), 5), "person_m": PERSON_M, "bld_m": BLD_M,
               "road": [[round(x, 3), round(z, 3)] for x, z in pts],
               "props": props(field, (s0, s1), town),
+              "homes": town.homes(),
               "town": town_layout(town),
               "streets": town.street_lines(),
               "mountains": [{"x": -215.0, "z": -128.0, "size": 0.5, "rot": 0}, {"x": -90.0, "z": -132.0, "size": 0.5, "rot": 0},
@@ -508,7 +542,7 @@ def main():
         write_vox(OUT / f"cedar_{s}.vox", cedar_vox(s))
         write_vox(OUT / f"mountain_{s}.vox", mountain_vox(s))
         print(s)
-    print("road %.1f m, village %.1f-%.1f m, px_m %.4f, props %d, town %d" % (len(pts) * 0.25, s0, s1, layout["px_m"], len(layout["props"]), len(layout["town"])))
+    print("road %.1f m, village %.1f-%.1f m, px_m %.4f, props %d, town %d, homes %d" % (len(pts) * 0.25, s0, s1, layout["px_m"], len(layout["props"]), len(layout["town"]), len(layout["homes"])))
 
 
 if __name__ == "__main__":
