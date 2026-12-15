@@ -30,6 +30,15 @@ SPECS = {
     "guest_girl": dict(hair="twin", hc=(80, 50, 36), kimono=(240, 204, 90), obi=(220, 90, 110), small=True),
     "guest_granny": dict(hair="bald_bun", hc=(226, 224, 220), kimono=(132, 98, 76), obi=(80, 60, 50)),
     "guest_traveler": dict(hair="short", hc=(50, 40, 36), kimono=(190, 170, 130), obi=(110, 80, 60), hat="kasa"),
+    # 町の人（3D の町を歩いて、普請の施設へ行く。客とは別の人）
+    "town_merchant": dict(hair="short", hc=(44, 38, 36), kimono=(70, 90, 110), obi=(200, 180, 120), hat="hachimaki"),
+    "town_musume": dict(hair="bun", hc=(40, 30, 28), kimono=(220, 90, 80), obi=(250, 220, 140)),
+    "town_monk": dict(hair="bald_bun", hc=(200, 180, 160), kimono=(60, 56, 52), obi=(180, 140, 60)),
+    "town_hikyaku": dict(hair="spiky", hc=(36, 30, 28), kimono=(240, 236, 226), obi=(60, 80, 140), hat="hachimaki"),
+    "town_farmer": dict(hair="short", hc=(70, 52, 40), kimono=(150, 120, 80), obi=(90, 70, 50), hat="kasa"),
+    "town_kid": dict(hair="twin", hc=(50, 36, 30), kimono=(120, 190, 210), obi=(240, 120, 140), small=True),
+    "town_obasan": dict(hair="bun", hc=(120, 110, 104), kimono=(90, 120, 90), obi=(200, 170, 120)),
+    "town_ronin": dict(hair="long", hc=(30, 28, 30), kimono=(60, 50, 80), obi=(140, 40, 40)),
 }
 
 

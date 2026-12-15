@@ -6,6 +6,9 @@ class_name VoxMesh
 
 const GLOW_MIN := 225
 
+const DISK_CACHE := "user://voxcache"
+const VERSION := "greedy1"   # メッシュの作り方を変えたら上げる（古いとっておきを使わない）
+
 static var _cache := {}
 
 
@@ -15,6 +18,13 @@ static func load_mesh(path: String, size := 0.1, center := false, min_z := -1) -
 	var key := "%s|%f|%s|%d" % [path, size, center, min_z]
 	if _cache.has(key):
 		return _cache[key]
+	# 作ったメッシュは user:// にとっておき、次からはそれを読む（.vox が変わったら作り直す）
+	var disk := "%s/%s.res" % [DISK_CACHE, ("%s|%s" % [FileAccess.get_md5(path), key.get_slice("|", 1) + key.get_slice("|", 2) + key.get_slice("|", 3) + VERSION]).md5_text()]
+	if ResourceLoader.exists(disk):
+		var saved := ResourceLoader.load(disk, "ArrayMesh") as ArrayMesh
+		if saved != null:
+			_cache[key] = saved
+			return saved
 	var vox := read(path)
 	if vox.is_empty():
 		push_warning("VoxMesh: 読めない " + path)
@@ -28,6 +38,8 @@ static func load_mesh(path: String, size := 0.1, center := false, min_z := -1) -
 		voxels = cut
 	var mesh := build(voxels, vox["palette"], size, center)
 	_cache[key] = mesh
+	DirAccess.make_dir_recursive_absolute(DISK_CACHE)
+	ResourceSaver.save(mesh, disk)
 	return mesh
 
 
@@ -69,14 +81,11 @@ static func is_glow(c: Color) -> bool:
 	return c.r8 >= GLOW_MIN and c.g8 >= 170 and c.b8 < c.g8 - 20
 
 
-# 面：.vox の向き、4隅（.vox の座標、ボクセルの原点から）
-const FACES := [
-	[Vector3i(1, 0, 0), [Vector3(1, 0, 0), Vector3(1, 1, 0), Vector3(1, 1, 1), Vector3(1, 0, 1)]],
-	[Vector3i(-1, 0, 0), [Vector3(0, 1, 0), Vector3(0, 0, 0), Vector3(0, 0, 1), Vector3(0, 1, 1)]],
-	[Vector3i(0, 1, 0), [Vector3(1, 1, 0), Vector3(0, 1, 0), Vector3(0, 1, 1), Vector3(1, 1, 1)]],
-	[Vector3i(0, -1, 0), [Vector3(0, 0, 0), Vector3(1, 0, 0), Vector3(1, 0, 1), Vector3(0, 0, 1)]],
-	[Vector3i(0, 0, 1), [Vector3(0, 0, 1), Vector3(1, 0, 1), Vector3(1, 1, 1), Vector3(0, 1, 1)]],
-	[Vector3i(0, 0, -1), [Vector3(0, 1, 0), Vector3(1, 1, 0), Vector3(1, 0, 0), Vector3(0, 0, 0)]],
+# 面の向き（.vox の座標）と、その面を並べる2つの軸（u, v）
+const DIRS := [
+	[Vector3i(1, 0, 0), 0, 1, 2], [Vector3i(-1, 0, 0), 0, 1, 2],
+	[Vector3i(0, 1, 0), 1, 0, 2], [Vector3i(0, -1, 0), 1, 0, 2],
+	[Vector3i(0, 0, 1), 2, 0, 1], [Vector3i(0, 0, -1), 2, 0, 1],
 ]
 
 
@@ -84,6 +93,7 @@ static func _to_godot(v: Vector3) -> Vector3:
 	return Vector3(v.x, v.z, -v.y)
 
 
+## 見える面を、同じ色・同じ向きの隣どうしで大きな四角にまとめて作る（面の数がぐっと減り、描くのが軽い）
 static func build(voxels: Dictionary, palette: PackedColorArray, size: float, center: bool) -> ArrayMesh:
 	var lo := Vector3i(1 << 20, 1 << 20, 1 << 20)
 	var hi := -lo
@@ -96,24 +106,66 @@ static func build(voxels: Dictionary, palette: PackedColorArray, size: float, ce
 	# 2つの面：ふつう（光が当たる）と発光
 	var parts := [[PackedVector3Array(), PackedVector3Array(), PackedColorArray(), PackedInt32Array()],
 		[PackedVector3Array(), PackedVector3Array(), PackedColorArray(), PackedInt32Array()]]
-	for p: Vector3i in voxels:
-		var col: Color = palette[(int(voxels[p]) - 1 + 256) % 256]
-		var part: Array = parts[1 if is_glow(col) else 0]
-		var base := Vector3(p) + offset
-		for f in FACES:
-			var nb: Vector3i = p + f[0]
-			if voxels.has(nb):
+	for di in DIRS.size():
+		var d: Vector3i = DIRS[di][0]
+		var ax: int = DIRS[di][1]
+		var au: int = DIRS[di][2]
+		var av: int = DIRS[di][3]
+		var slices := {}   # 面の高さ（ax の座標） → { Vector2i(u, v): 色番号 }
+		for p: Vector3i in voxels:
+			if voxels.has(p + d):
 				continue
-			var verts: PackedVector3Array = part[0]
-			var start := verts.size()
-			var n := _to_godot(Vector3(f[0]))
-			for c: Vector3 in f[1]:
-				verts.append(_to_godot(base + c) * size)
-				part[1].append(n)
-				part[2].append(col)
-			var idx: PackedInt32Array = part[3]
-			# Godot は時計回りが表
-			idx.append_array([start, start + 2, start + 1, start, start + 3, start + 2])
+			var k: int = p[ax]
+			if not slices.has(k):
+				slices[k] = {}
+			slices[k][Vector2i(p[au], p[av])] = voxels[p]
+		var nrm := _to_godot(Vector3(d))
+		var plane_add := 1 if (d[ax] > 0) else 0
+		for k: int in slices:
+			var cells: Dictionary = slices[k]
+			var keys: Array = cells.keys()
+			keys.sort_custom(func(a: Vector2i, b: Vector2i) -> bool: return a.y < b.y or (a.y == b.y and a.x < b.x))
+			var used := {}
+			for c: Vector2i in keys:
+				if used.has(c):
+					continue
+				var ci: int = cells[c]
+				var w := 1
+				while cells.get(Vector2i(c.x + w, c.y), -1) == ci and not used.has(Vector2i(c.x + w, c.y)):
+					w += 1
+				var h := 1
+				var grow := true
+				while grow:
+					for i in w:
+						var q := Vector2i(c.x + i, c.y + h)
+						if cells.get(q, -1) != ci or used.has(q):
+							grow = false
+							break
+					if grow:
+						h += 1
+				for j in h:
+					for i in w:
+						used[Vector2i(c.x + i, c.y + j)] = true
+				var col: Color = palette[(ci - 1 + 256) % 256]
+				var part: Array = parts[1 if is_glow(col) else 0]
+				var corners := []
+				for uv in [Vector2i(c.x, c.y), Vector2i(c.x + w, c.y), Vector2i(c.x + w, c.y + h), Vector2i(c.x, c.y + h)]:
+					var v := Vector3.ZERO
+					v[ax] = k + plane_add
+					v[au] = uv.x
+					v[av] = uv.y
+					corners.append(_to_godot(v + offset) * size)
+				if (corners[1] - corners[0]).cross(corners[2] - corners[0]).dot(nrm) < 0.0:
+					corners.reverse()
+				var verts: PackedVector3Array = part[0]
+				var start := verts.size()
+				for v: Vector3 in corners:
+					verts.append(v)
+					part[1].append(nrm)
+					part[2].append(col)
+				var idx: PackedInt32Array = part[3]
+				# Godot は時計回りが表
+				idx.append_array([start, start + 2, start + 1, start, start + 3, start + 2])
 	var mesh := ArrayMesh.new()
 	for i in 2:
 		var part: Array = parts[i]
